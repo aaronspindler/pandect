@@ -1,5 +1,5 @@
 {% if unavailable %}
-<p class="chat-unavailable" role="status">{{ unavailable }}{% if replace_selection %} <a href="{% url 'core:chat:choose' case.pk %}">Choose evidence for a new chat</a>{% elif is_owner %} <a href="{% url 'cases:case_settings' case.pk %}">Open Case settings</a>.{% endif %}</p>
+<p class="chat-unavailable" role="status">{{ unavailable }} <a href="{% url 'core:search:results' case.pk %}?local_only=1">Search this case locally</a>.{% if replace_selection %} <a href="{% url 'core:chat:choose' case.pk %}">Choose evidence for a new chat</a>{% elif is_owner %} <a href="{% url 'cases:case_settings' case.pk %}">Open Case settings</a>.{% endif %}</p>
 {% endif %}
 {% if route_token or form.is_bound %}
 <form class="chat-composer" method="post" data-unsaved-form{% if form.is_bound %} data-live-dirty{% endif %} aria-label="{% if thread %}Ask a follow-up{% else %}Ask the evidence{% endif %}">

@@ -9,11 +9,11 @@ from django.dispatch import receiver
 
 from cases.models import Case
 from core.evidence.types import KINDS
-from core.models import ExtractedPassage, HostedSearchIndex
+from core.models import ExtractedPassage, HostedSearchIndex, HostedSearchSource
 from phone.models import CallEvidenceAttachment
 
 from .entity_labels import entity_label_changed, entity_label_dependents
-from .lifecycle import changed, remove_sources, retire
+from .lifecycle import changed, recheck_reply_notes, remove_sources, retire
 
 RECORDS = {
     "people.Person": "person",
@@ -87,6 +87,10 @@ def deleting_case(sender, instance, **kwargs):
             ),
         )
 
+    # Retained and quarantined indexes have no FK to the deleted case. Leave
+    # only their opaque cleanup targets, never local links into case material.
+    HostedSearchSource.objects.filter(index__case_key=instance.pk).delete()
+
 
 def source_identity(sender, instance):
     label = sender._meta.label
@@ -114,7 +118,9 @@ def source_changed(sender, instance, raw=False, created=False, **kwargs):
     evidence_changes = getattr(instance, "_search_evidence_changes", set())
     if surface == "original" and not (created or evidence_changes):
         return
-    if not changed(case_id, surface, kind, [instance.pk]):
+    # Imports have fixed export-row boundaries and publish with add_sources.
+    message = instance if created and kind == "text-message" else None
+    if not changed(case_id, surface, kind, [instance.pk], new_message=message):
         return
     if getattr(instance, "_search_label_changed", False) and not created:
         for related_surface, related_kind, queryset in entity_label_dependents(
@@ -206,3 +212,51 @@ def derived_removed(sender, instance, origin=None, **kwargs):
         "possible-trip" if surface == "trip" else "",
         instance.pk,
     )
+
+
+@receiver(post_save, sender="core.ImportantNote")
+def note_saved(sender, instance, raw=False, **kwargs):
+    if not raw:
+        changed(instance.item.case_id, "note", "", [instance.pk])
+
+
+@receiver(post_delete, sender="core.ImportantNote")
+def note_deleted(sender, instance, origin=None, **kwargs):
+    if not isinstance(origin, Case):
+        _removed(origin, instance.item.case_id, "note", "", instance.pk)
+
+
+@receiver(post_save, sender="core.AnalysisReview")
+def review_saved(sender, instance, raw=False, **kwargs):
+    if raw:
+        return
+    if instance.comment.strip():
+        changed(instance.case_id, "review", "", [instance.pk])
+    else:
+        recheck_reply_notes(instance.case_id)
+
+
+@receiver(post_delete, sender="core.AnalysisReview")
+def review_deleted(sender, instance, origin=None, **kwargs):
+    if not isinstance(origin, Case):
+        _removed(origin, instance.case_id, "review", "", instance.pk)
+
+
+@receiver(post_save, sender=Case)
+def case_description_saved(
+    sender, instance, raw=False, created=False, update_fields=None, **kwargs
+):
+    if (
+        raw
+        or created
+        or (update_fields and not {"name", "description"}.intersection(update_fields))
+    ):
+        return
+    if instance.description:
+        changed(instance.pk, "case", "", [instance.pk])
+    elif HostedSearchIndex.objects.filter(
+        case_key=instance.pk, retired=False, hostedsearchsource__surface="case"
+    ).exists():
+        remove_sources(instance.pk, "case", "", [instance.pk])
+    else:
+        recheck_reply_notes(instance.pk)

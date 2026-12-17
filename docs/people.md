@@ -6,10 +6,9 @@ Matching names or contact details establish neither identity nor a link.
 ## Investigator workflow
 
 Open **Case Tools → People**. Owners and editors can **Add person** with at
-least one name, phone number or email. All case members can browse and, when
-enabled, use [hosted search](cloudflare-search.md). If hosted search is off
-or unavailable, the directory filters this case locally by name, phone number,
-email, social platform or username. Return links retain search
+least one name, phone number or email. All case members can filter the
+directory locally by name, phone number, email, address, notes, social
+platform or username. Return links retain search
 and page during record changes. The full-page edit form also links back to
 the person being edited.
 
@@ -81,8 +80,8 @@ From [Repeated identifiers](analysis.md#findings-and-related-records), a
 matching username opens its row even when the list spans several pages.
 **Back to comparison** returns to the cited occurrence.
 
-Each exact platform/username pair is allowed once per person. Hosted People
-search includes these fields. Viewers inspect. Owners and editors edit or
+Each exact platform/username pair is allowed once per person. The local People
+filter includes these fields. Viewers inspect. Owners and editors edit or
 confirm removal. Stale edits retain drafts, and changed removal targets need
 fresh review. Deleting the person or case removes its social accounts.
 

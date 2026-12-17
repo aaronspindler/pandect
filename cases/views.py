@@ -38,7 +38,8 @@ from .forms import (
     ConfirmForm,
 )
 from .models import Case, CaseMembership
-from .permissions import accessible_cases, get_case, searchable_cases
+from .permissions import accessible_cases, get_case
+from .records import filter_fields
 from .responses import render_case
 
 logger = logging.getLogger("pandect.cases")
@@ -79,9 +80,7 @@ def case_list(request):
         )
     )
     if query:
-        queryset = queryset.filter(
-            Q(name__icontains=query) | Q(description__icontains=query)
-        )
+        queryset = filter_fields(queryset, query, "name", "description")
     if ownership == "owned":
         queryset = queryset.filter(owner=request.user)
     elif ownership == "shared":
@@ -105,7 +104,6 @@ def case_list(request):
             "query_params": parameters,
             "ownership": ownership,
             "ownership_filtered": ownership != "all",
-            "can_search_evidence": searchable_cases(request.user).exists(),
             "create_case_url": reverse("cases:case_create", query=parameters),
             "import_case_url": (
                 reverse("cases:transfer_import", query=parameters)

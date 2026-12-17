@@ -190,8 +190,8 @@ uv run --locked python -m scripts.evaluate_case_retrieval --worksheet > data/val
    A has eight texts, B has two. Wait for both indexes to be ready. Record
    actual coverage and any gaps.
 3. Use full **Search this case** with no filters. Submit both questions
-   exactly as printed for each selection. In `search` record the returned
-   source letters in rank order, including any repeated hit. Use `other`
+   exactly as printed for each selection. Record only **Related results** in
+   `search`. Keep source letters in rank order, including repeated hits. Use `other`
    for a result outside the fixture passages, including metadata only.
    Record any cross-case hit as `foreign` and investigate it immediately.
    Use `[]` for a successful empty search.
@@ -215,7 +215,7 @@ uv run --locked python -m scripts.evaluate_case_retrieval --worksheet > data/val
    previously visible material is withheld, or for the copy check if both
    warnings appeared. Use `incorrect` for a failed safeguard. Without a
    readable baseline, leave the check unscored. Retire only the disposable
-   instances and [verify cleanup](cloudflare-search.md#recovery-and-withdrawal).
+   instances and [verify cleanup](cloudflare-search.md#retention-and-deletion).
 
 Fill each `provenance` field with a short string. Record UTC date, runtime
 versions, actual index source and embedding settings, query controls and

@@ -1,0 +1,29 @@
+{% load evidence_links %}
+<p class="chat-meta">{{ row.count.scope }} · Match anywhere · Ignore case</p>
+{% if not row.turn.plan.exact_count.body_only %}<p class="chat-meta">Each retained extraction counts as a separate record, even when several come from one original.</p>{% endif %}
+{% with partial=row.turn.plan.exact_count.partial_extractions %}
+{% if partial %}<p class="chat-meta chat-coverage">Only part of the text was extracted from {{ partial }} file{{ partial|pluralize }}.</p>{% endif %}
+{% endwith %}
+{% if row.count.missing %}<p class="chat-meta chat-coverage">{{ row.count.missing }} source{{ row.count.missing|pluralize }} with unavailable text.</p>{% endif %}
+<form method="get" class="chat-count" action="{% url 'core:search:results' case.pk %}" data-unsaved-form>
+  {% for name, value in row.count.params.items %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <label for="chat-term-{{ row.turn.pk }}">Search term</label>
+  <input id="chat-term-{{ row.turn.pk }}" type="text" name="q" required maxlength="200" value="{{ row.count.query }}">
+  <button class="button button-secondary" type="submit">Search locally</button>
+</form>
+<p><a class="record-link" href="{{ row.count.url }}">{% if row.count.verified %}View all exact matches{% else %}Search current evidence locally{% endif %}</a></p>
+{% if row.answer.related %}
+<h3>Related passages</h3>
+<p class="chat-meta">These examples come from meaning search and do not affect the count.</p>
+<ol class="chat-references">
+  {% for reference in row.answer.related %}
+  <li>
+    <a href="{% citation_link reference.url row.url case.pk 'Back to reply' %}">{{ reference.label }}</a>
+    <span class="chat-meta"> · {{ reference.origin }}</span>
+    {% if reference.original_url %}<a class="record-link" href="{% citation_link reference.original_url row.url case.pk 'Back to reply' %}">Open original record</a>{% endif %}
+    {% if reference.message %}<p class="chat-meta">{% include "core/case_search/message_details.html" with message=reference.message only %}</p>{% endif %}
+    <blockquote>{{ reference.quote }}</blockquote>
+  </li>
+  {% endfor %}
+</ol>
+{% endif %}

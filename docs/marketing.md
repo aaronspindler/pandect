@@ -154,9 +154,13 @@ Describe supported features, optional setup, and planned work clearly. Explain
 which services need operator setup and what they may receive. Show how owners
 can turn off the case's optional external services and how operators can block
 those services across the installation.
-Case Search uses a private Cloudflare index per enabled case. **Search evidence
-across cases** queries eligible cases the investigator can access. Describe
-coverage and link to the original sources. See [Cloudflare AI Search](cloudflare-search.md).
+Case search covers one case at a time. Exact text search works locally.
+When enabled, [Cloudflare AI Search](cloudflare-search.md) automatically indexes
+eligible text and metadata in a private case index. Submitting a search also
+requests related passages unless the investigator chooses **Local only**.
+Describe coverage and link to the original sources. Explain that disabling
+external services retains the index until the owner requests deletion and
+Cloudflare confirms removal.
 Public pages use **Case Chat** for the workspace's [Evidence chat](analysis.md#evidence-chat).
 Use the workspace label when giving navigation instructions.
 

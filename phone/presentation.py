@@ -56,15 +56,19 @@ def message_destination(message):
     return str(message.recipient)
 
 
+def message_time_label(instant, day=None):
+    if day:
+        return date_format(day, "d M Y") + " · Date only"
+    if instant:
+        return date_format(timezone.localtime(instant), "d M Y, H:i:s T")
+    return "Time not recorded"
+
+
 def _message_label(message, body):
-    timestamp = "Time not recorded"
-    if message.date_only:
-        if message.recorded_day:
-            timestamp = date_format(message.recorded_day, "d M Y") + " · Date only"
-    elif message.occurred_at:
-        timestamp = date_format(
-            timezone.localtime(message.occurred_at), "d M Y, H:i:s T"
-        )
+    timestamp = message_time_label(
+        None if message.date_only else message.occurred_at,
+        message.recorded_day if message.date_only else None,
+    )
     excerpt = message_excerpt(body, voice_note=message.voice_note_id is not None)
     return f"{excerpt} · {message.sender} · {timestamp}"
 

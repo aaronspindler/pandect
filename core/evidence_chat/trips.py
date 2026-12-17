@@ -15,6 +15,12 @@ def _material(case, trip, start, size):
     inputs = citation_inputs(case, trip)
     if not inputs:
         return None
+    ranges = []
+    fields = citation_fields(trip, inputs)
+    suffix = corpus.lines(fields, value_ranges=ranges)
+    # The last line describes the uncertainty common to every inferred trip.
+    if fields[-1][0] == "Interpretation":
+        ranges.pop()
     material = corpus.make_material(
         "trip",
         "possible-trip",
@@ -28,7 +34,8 @@ def _material(case, trip, start, size):
             trip.generation.method_version,
             [[str(item.pk), item.sha256] for item in inputs],
         ],
-        suffix=corpus.lines(citation_fields(trip, inputs)),
+        suffix=suffix,
+        value_ranges=ranges,
         start=start,
         size=size,
     )

@@ -1,8 +1,9 @@
 """One same-case evidence boundary for readers, search, reports and workers."""
 
 import re
+from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
-from itertools import pairwise
+from itertools import batched, pairwise
 
 from django.core.exceptions import ValidationError
 from django.db.models import CharField, Count, F, Func, Q, Value
@@ -25,6 +26,23 @@ IMPORT_DOCUMENT = {
     "vehicle-location": "import_batch__document",
     "text-message": "communication_context__source_document",
 }
+
+
+def ranked_originals(querysets, excerpts):
+    """Recheck eligible originals in search order, including multi-source findings."""
+    for batch in batched(excerpts, 50, strict=False):
+        ids = defaultdict(list)
+        for kind, key in batch:
+            if kind in querysets:
+                ids[kind].append(key)
+        eligible = {}
+        for kind, keys in ids.items():
+            for item in querysets[kind].filter(pk__in=keys).order_by():
+                pk = item["id"] if isinstance(item, dict) else item.pk
+                eligible[kind, str(pk)] = item
+        for key in batch:
+            if key in eligible:
+                yield key[0], eligible[key]
 
 
 def same_case_evidence(queryset):
@@ -85,20 +103,25 @@ def scoped_evidence(case, kind):
     return same_case_evidence(model.objects.filter(case=case))
 
 
+def inactive_at_cutoff(kind, through):
+    """An archived original or export is unavailable even without a time limit."""
+    inactive = Q(is_archived=True)
+    if through:
+        inactive |= Q(created_at__gt=through) | Q(archive_changed_at__gt=through)
+        if kind == "text-message":
+            inactive |= Q(communication_context__created_at__gt=through)
+    if document := IMPORT_DOCUMENT.get(kind):
+        inactive |= Q(**{document + "__is_archived": True})
+        if through:
+            inactive |= Q(**{document + "__created_at__gt": through}) | Q(
+                **{document + "__archive_changed_at__gt": through}
+            )
+    return inactive
+
+
 def active_at_cutoff(rows, kind, through):
     """Exclude late additions and restorations, including the source export."""
-    rows = rows.filter(is_archived=False, created_at__lte=through).exclude(
-        archive_changed_at__gt=through
-    )
-    if kind == "text-message":
-        rows = rows.exclude(communication_context__created_at__gt=through)
-    if document := IMPORT_DOCUMENT.get(kind):
-        rows = rows.exclude(
-            Q(**{document + "__is_archived": True})
-            | Q(**{document + "__created_at__gt": through})
-            | Q(**{document + "__archive_changed_at__gt": through})
-        )
-    return rows
+    return rows.exclude(inactive_at_cutoff(kind, through))
 
 
 def scoped_direct_messages(case):

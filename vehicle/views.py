@@ -4,9 +4,9 @@ from functools import partial
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import F, Q, Value
+from django.db.models import F, TextField, Value
 from django.db.models.deletion import RestrictedError
-from django.db.models.functions import Concat
+from django.db.models.functions import Cast, Concat
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_safe
@@ -14,7 +14,12 @@ from django.views.decorators.vary import vary_on_headers
 
 from cases.deletion import CASCADE_CONFLICT, CaseDeletionBlocked, delete_case_record
 from cases.permissions import case_context, get_case
-from cases.records import edit_case_record, list_case_records, log_record_change
+from cases.records import (
+    edit_case_record,
+    filter_fields,
+    list_case_records,
+    log_record_change,
+)
 from config.access import product_login_required
 from core.analysis.reports import report
 from core.evidence.citation_navigation import citation_navigation_context
@@ -39,12 +44,15 @@ _log_vehicle_change = partial(log_record_change, logger, Vehicle)
 
 
 def _search_vehicles(vehicles, query):
-    return vehicles.alias(name=Concat("make", Value(" "), "model")).filter(
-        Q(name__icontains=query)
-        | Q(license_plate__icontains=query)
-        | Q(vin__icontains=query)
-        | Q(color__icontains=query)
-        | Q(year__icontains=query)
+    return filter_fields(
+        vehicles,
+        query,
+        Concat("make", Value(" "), "model"),
+        "license_plate",
+        "vin",
+        "color",
+        "notes",
+        Cast("year", TextField()),
     )
 
 

@@ -98,30 +98,38 @@ def _record_rows(model, objects, using):
 
 
 def _hosted_deletion_entries(plan, collector):
-    from core.models import HostedSearchIndex, HostedSearchItem
+    from core.models import HostedSearchIndex, HostedSearchItem, HostedSearchSource
 
     indexes = HostedSearchIndex.objects.filter(
-        case_key=plan.item.case_id, retired=False
+        case_key=plan.item.case_id, retired=False, r2_bucket=""
     )
     if transaction.get_connection().in_atomic_block:
         indexes = indexes.select_for_update()
     active_ids = bounded_rows(indexes.values_list("id", flat=True), collector)
     if not active_ids:
         return
-    refresh_receipts = HostedSearchItem.objects.filter(
-        source__index_id__in=active_ids,
-        source__surface="original",
-        source__kind="text-message",
-        source__source_key__in=plan.refresh_message_ids,
-    )
-    for pk in refresh_receipts.values_list("pk", flat=True).iterator():
-        yield {
-            "action": "Refresh hosted passage",
-            "type": "Cloudflare search passage",
-            "name": "Refresh the surviving message from its current sources",
-            "id": str(pk),
-        }
+
+    def message_receipts(keys):
+        # A grouped message's passage belongs to the first message in its group.
+        members = HostedSearchSource.objects.filter(
+            index_id__in=active_ids,
+            surface="original",
+            kind="text-message",
+            source_key__in=keys,
+            group_leader__isnull=False,
+        )
+        return HostedSearchItem.objects.filter(
+            Q(source__source_key__in=keys)
+            | Q(source_id__in=members.values("group_leader_id")),
+            source__index_id__in=active_ids,
+            source__surface="original",
+            source__kind="text-message",
+        )
+
+    withdrawn = set()
     surfaces = {
+        "importantnote": "note",
+        "analysisreview": "review",
         "analysisresult": "report",
         "analysisfinding": "finding",
         "extractedpassage": "passage",
@@ -139,17 +147,33 @@ def _hosted_deletion_entries(plan, collector):
         if kind:
             receipts = receipts.filter(source__kind=kind)
         for group in collected_querysets(model, objects, collector.using):
-            for pk in (
-                receipts.filter(source__source_key__in=group.values("pk"))
-                .values_list("pk", flat=True)
-                .iterator()
-            ):
+            keys = group.values("pk")
+            affected = (
+                message_receipts(keys)
+                if kind == "text-message"
+                else receipts.filter(source__source_key__in=keys)
+            )
+            for pk in affected.values_list("pk", flat=True).iterator():
+                if kind == "text-message":
+                    if pk in withdrawn:
+                        continue
+                    withdrawn.add(pk)
                 yield {
                     "action": "Queue hosted removal",
                     "type": "Cloudflare search passage",
                     "name": "Private passage and indexing receipt",
                     "id": str(pk),
                 }
+
+    refresh = message_receipts(plan.refresh_message_ids)
+    for pk in refresh.values_list("pk", flat=True).iterator():
+        if pk not in withdrawn:
+            yield {
+                "action": "Refresh hosted passage",
+                "type": "Cloudflare search passage",
+                "name": "Refresh the surviving message from its current sources",
+                "id": str(pk),
+            }
 
 
 def _record_name(model, row):

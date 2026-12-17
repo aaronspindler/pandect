@@ -133,7 +133,7 @@ def nearby_sources(
 
         yield from trip_links(case, loc, question, through, filters)
         return
-    if loc["surface"] == "report":
+    if loc["surface"] in ("report", "note"):
         for dep in loc["dependencies"]:
             yield "original", dep["kind"], dep["id"]
         return
@@ -273,6 +273,11 @@ def linked_materials(case, locator, question, *, through, filters):
             and datetime.fromisoformat(current.locator["start_at"]) >= filters["end"]
         ):
             return []
+    elif surface == "note":
+        from core.case_search.annotations import read
+
+        item = None
+        current = read(case, surface, pk, 0, 1, through=through, filters=filters)
     elif surface == "report":
         # Reopen the exact selected report and validate its whole population
         # before any of its source messages can enter the model context.

@@ -142,7 +142,7 @@ def _refs(token, case, actor, *, salt=SELECTION_SALT):
 
 def _picker_url(case, token, params=None, *, review=False):
     query = QueryDict(mutable=True)
-    for name in ("q", "type", "page", "important"):
+    for name in ("q", "type", "page", "important", "local_only"):
         if params and params.get(name):
             query[name] = params[name]
     if token:
@@ -231,13 +231,21 @@ def packet_picker(request, case_id):
                 )
             else:
                 return redirect(_picker_url(case, token, filters, review=True))
-    for key in set(filters) - {"q", "type", "page", "important"}:
+    for key in set(filters) - {"q", "type", "page", "important", "local_only"}:
         del filters[key]
     if not sources:
         token = ""
     elif [source["ref"] for source in sources] != list(refs):
         token = _signed_refs(case, request.user, sources)
-    if request.method == "POST" and not error and not editing and not checked:
+    local_only = filters.get("local_only") == "1"
+    search = action == "filter" and filters.get("q", "").strip() and not error
+    if (
+        request.method == "POST"
+        and not error
+        and not editing
+        and not checked
+        and not search
+    ):
         return redirect(_picker_url(case, token, filters))
     # Draft text and pending choices travel only in POST bodies.
     draft = _remaining_draft(data, refs, sources) if editing else None
@@ -245,10 +253,32 @@ def packet_picker(request, case_id):
     context = collection_context(
         case, filters, actor=request.user, important_only=important_only
     )
+    related = None
+    additional = []
+    if search and not local_only:
+        from core.case_search.discovery import related_sources
+
+        related = related_sources(
+            case, request.user, context["query"], kind=context["selected_kind"]
+        )
+        if related and related.evidence:
+            # Apply the same active, type and Important constraints to both lists.
+            candidates = collection_context(
+                case,
+                filters,
+                actor=request.user,
+                important_only=important_only,
+                results=related,
+            )["rows"]
+            current = {(row["kind"], row["id"]) for row in context["rows"]}
+            additional = [
+                row for row in candidates if (row["kind"], row["id"]) not in current
+            ]
     selected = {source["ref"] for source in sources}
     pending = {source["ref"] for source in checked} | overflow
     visible = set()
-    for row in context["rows"]:
+    page_rows = context["rows"] + additional
+    for row in page_rows:
         row["ref"] = f"{row['kind']}:{row['id']}"
         visible.add(row["ref"])
         row["selected"] = row["ref"] in selected
@@ -263,6 +293,9 @@ def packet_picker(request, case_id):
         | {
             "nav_section": "evidence",
             "selection": token,
+            "local_only": local_only,
+            "related": related,
+            "additional": additional,
             "important_only": important_only,
             "mark_counts": packet_mark_counts(case) if important_only else None,
             "draft": draft,
@@ -278,9 +311,7 @@ def packet_picker(request, case_id):
             "limit": MAX_EXHIBITS,
             "can_add_sources": can_add_sources,
             "can_add_from_page": can_add_sources
-            and (
-                bool(elsewhere) or any(not row["selected"] for row in context["rows"])
-            ),
+            and (bool(elsewhere) or any(not row["selected"] for row in page_rows)),
             "error": error,
         },
     )

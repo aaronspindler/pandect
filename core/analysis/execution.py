@@ -31,6 +31,8 @@ MAP_TILES = "map_tiles"
 GEOGRAPHIC_DESTINATIONS = {*GEOGRAPHIC, MAP_TILES}
 
 TEXT_MODEL_CHOICE_PREFIXES = ("openai/", "anthropic/")
+WORKERS_TEXT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+STRUCTURED_CHAT_ADAPTER = "gateway-5"
 
 OPENAI_TEXT_MODELS = {
     "text_topics": "gpt-6-luna",
@@ -74,6 +76,13 @@ def gateway_execution(purpose, operation, *, case=None):
     if operation == TRANSCRIPTION_COMPARISON:
         operation = "transcription"
     execution = _selected_gateway_execution(purpose, operation, case)
+    if (
+        operation == "evidence_chat"
+        and execution["api"] == "workers-ai"
+        and execution["model"] == WORKERS_TEXT_MODEL
+    ):
+        # A resumed turn must use the same JSON contract as its initial step.
+        execution["adapter_version"] = STRUCTURED_CHAT_ADAPTER
     if case is not None and purpose == "text":
         set_reasoning_effort(execution, case.external_analysis_efforts.get(operation))
     return execution
@@ -163,7 +172,7 @@ def _default_gateway_execution(purpose, operation):
         }
     elif purpose == "text":
         if provider == "workers-ai" and execution["model"] == "auto":
-            execution["model"] = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+            execution["model"] = WORKERS_TEXT_MODEL
         execution["inference_settings"] = {"max_tokens": 4096, "temperature": 0}
     return execution
 

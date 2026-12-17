@@ -42,6 +42,7 @@ class BaseAnalysisForm(forms.Form):
         sources_cursor="",
         sources_reverse=False,
         selected_sources=(),
+        related=None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
@@ -68,29 +69,49 @@ class BaseAnalysisForm(forms.Form):
         self.sources_reverse = sources_reverse
         from core.case_search.discovery import discover
 
-        results = discover(case, actor, query)
-        self.search_notice = results.notice
+        self.matches = discover(case, actor, query)
+        self.search_notice = self.matches.notice
+        self.related = related
+        extractions = (
+            CLAIM_EXTRACTIONS
+            if operation in {"claim_comparison", "source_dependence"}
+            else EXTRACTIONS_BY_KIND
+        )
         self.source_page = source_choices(
             case,
             operation,
-            "" if results.notice else query,
+            "" if self.search_notice else query,
             evidence=evidence,
-            matched=results.evidence,
+            matched=self.matches,
             page=sources_page,
             cursor=sources_cursor,
             reverse=sources_reverse,
             selected=selected[: settings.PANDECT_ANALYSIS_MAX_SOURCES],
-            extractions_by_kind=CLAIM_EXTRACTIONS
-            if operation in {"claim_comparison", "source_dependence"}
-            else EXTRACTIONS_BY_KIND,
+            extractions_by_kind=extractions,
         )
         current = dict(self.source_page)
+        if not self.search_notice:
+            self.matches.load_excerpts(case, actor, query, current)
+        self.related_choices = {}
+        if related and related.evidence:
+            choices = source_choices(
+                case,
+                operation,
+                query,
+                evidence=evidence,
+                matched=related,
+                extractions_by_kind=extractions,
+            )
+            self.related_choices = {
+                token: label for token, label in choices if token not in current
+            }
+            current.update(self.related_choices)
         self.retained_sources = [
             (value, label)
             for value, label in self.source_page.retained
             if value not in current
         ]
-        choices = [*self.source_page, *self.retained_sources]
+        choices = [*current.items(), *self.retained_sources]
         self.fields["sources"].choices = choices
         available = dict(choices)
         self.unavailable_sources = [

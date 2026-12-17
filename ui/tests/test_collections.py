@@ -59,7 +59,7 @@ class CollectionFragmentTests(EvidenceViewTestMixin, TestCase):
         response = self.client.get(routes[0][0], HTTP_X_PANDECT_LIVE="collection")
         self.assertNotContains(response, self.case.name)
 
-    def test_people_and_vehicles_fall_back_to_case_fields_without_hiding_rows(self):
+    def test_people_and_vehicles_always_filter_case_fields_locally(self):
         from vehicle.models import Vehicle
 
         self.person.first_name = "Local"
@@ -107,16 +107,10 @@ class CollectionFragmentTests(EvidenceViewTestMixin, TestCase):
                             self.assertEqual(
                                 list(response.context["page_obj"]), [expected]
                             )
-                            if configured:
-                                self.assertContains(
-                                    response, "Showing local field matches."
-                                )
-                            else:
-                                self.assertNotContains(response, "ranked passages")
-                if code == "search_disabled":
-                    hits.assert_not_called()
+                            self.assertNotContains(response, "ranked passages")
+                hits.assert_not_called()
 
-    def test_unavailable_search_is_explained_in_each_replaceable_collection(self):
+    def test_collection_filtering_never_sends_queries_to_hosted_search(self):
         self.case.external_ai_enabled = False
         self.case.save(update_fields=["external_ai_enabled"])
         source = self.text()
@@ -127,6 +121,7 @@ class CollectionFragmentTests(EvidenceViewTestMixin, TestCase):
             (self.url("list"), {}),
             (self.url("detail", source), {}),
         ]
+        request = self.enterContext(patch("core.case_search.hosted.hits"))
         for code in ("search_disabled", "search_unavailable"):
             if code == "search_unavailable":
                 self.enterContext(indexed(self.case, []))
@@ -142,8 +137,8 @@ class CollectionFragmentTests(EvidenceViewTestMixin, TestCase):
                         response = self.client.get(
                             url, params | {"q": "dispatch"}, headers=headers
                         )
-                        self.assertContains(response, NOTICES[code], count=1)
-                        self.assertNotContains(response, "No matching ")
+                        self.assertNotContains(response, NOTICES[code])
+                        request.assert_not_called()
                         cleared = self.client.get(url, params, headers=headers)
                         self.assertNotContains(cleared, NOTICES[code])
 

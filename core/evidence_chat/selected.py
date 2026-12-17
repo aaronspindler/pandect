@@ -16,7 +16,7 @@ from core.evidence.queries import scoped_evidence
 from phone.saved_sessions import saved_row, valid_sessions
 
 from . import corpus
-from .engine_counts import LITERAL_QUERY, QUERY
+from .engine_counts import LITERAL_QUERY, QUERY, count_terms
 from .search_scope import review_filter_problem, review_population, search_filters
 
 MAX_CHOICES = 8
@@ -41,6 +41,7 @@ def check_question(question):
         or search_filters(question, "UTC")
         or QUERY.fullmatch(" ".join(question.split()))
         or LITERAL_QUERY.fullmatch(question)
+        or count_terms(question)
     ):
         raise ValidationError(
             "Ask about this selection without a population review, count or search "
@@ -178,7 +179,7 @@ def _session(case, key, bounds, through):
     ]
 
 
-def _derived(case, kind, key, extra, through, saved, sources_by_run):
+def _derived(case, kind, key, extra, through, saved, sources_by_run, *, legacy_text):
     if kind == "document":
         surface = "passage"
         rows = documents(case, through=through, saved=saved).filter(
@@ -208,7 +209,14 @@ def _derived(case, kind, key, extra, through, saved, sources_by_run):
     locators = []
     for entry in items:
         material = corpus.material(
-            case, surface, "", entry, False, sources=sources, through=through
+            case,
+            surface,
+            "",
+            entry,
+            False,
+            sources=sources,
+            through=through,
+            legacy_text=legacy_text,
         )
         if not material:
             raise ValidationError(UNAVAILABLE)
@@ -228,7 +236,7 @@ def _derived(case, kind, key, extra, through, saved, sources_by_run):
     return row, locators
 
 
-def resolve(case, choices, *, through=None, saved=False):
+def resolve(case, choices, *, through=None, saved=False, legacy_findings=False):
     """Rebuild every selected entry. A changed or missing member invalidates the set."""
     if not isinstance(choices, list) or not choices:
         raise ValidationError("Choose at least one item for this chat.")
@@ -244,7 +252,14 @@ def resolve(case, choices, *, through=None, saved=False):
             row, locators = _session(case, key, extra, through)
         else:
             row, locators = _derived(
-                case, kind, key, extra, through, saved, sources_by_run
+                case,
+                kind,
+                key,
+                extra,
+                through,
+                saved,
+                sources_by_run,
+                legacy_text=saved and legacy_findings and kind == "finding",
             )
         if len(selection.locators) + len(locators) > MAX_ENTRIES:
             raise ValidationError(TOO_LARGE)
@@ -265,16 +280,25 @@ def resolve(case, choices, *, through=None, saved=False):
 
 def checked(turn, *, saved=False):
     snapshot = turn.plan["selected_evidence"]
+    retained = list(turn.sources.order_by("locator__position")[: MAX_ENTRIES + 1])
+    # Older selections hashed the JSON finding text before origin and review
+    # were recorded. Reproduce that format only for a pinned saved reply.
+    legacy_findings = saved and any(
+        isinstance(src.locator, dict)
+        and src.locator.get("surface") == "finding"
+        and "origin" not in src.locator
+        for src in retained
+    )
     try:
         selection = resolve(
             turn.case,
             snapshot["choices"],
             through=timezone.now() if saved else turn.created_at,
             saved=saved,
+            legacy_findings=legacy_findings,
         )
     except KeyError, TypeError, ValidationError:
         raise AnalysisError("source_changed") from None
-    retained = list(turn.sources.order_by("locator__position")[: MAX_ENTRIES + 1])
     if (
         snapshot != selection.snapshot
         or len(retained) != turn.total

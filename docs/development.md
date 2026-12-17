@@ -136,11 +136,12 @@ For independent capacity, start one worker process per queue with its own
 
 [`.env.example`](../.env.example) enables local debug and leaves Cloudflare
 credentials blank. New cases start with **External services** on. Imported
-cases start with it off. Before configuring providers, review the
-[case controls](cases.md#external-ai-and-hosted-search) and the separate setup
-for [search](cloudflare-search.md#configure-the-production-namespace),
-[Evidence chat](cloudflare-agent.md#configure-the-private-route), and
-[models](analysis.md#external-ai-configuration).
+cases start with it off. Direct uploads are disabled by default. Local case
+search works without Cloudflare. Review the
+[case controls](cases.md#external-ai-and-hosted-search) and separate setup
+for [private search](cloudflare-search.md#configure-the-private-index),
+[Evidence chat](cloudflare-agent.md#configure-the-private-route) and
+[models](analysis.md#external-ai-configuration) before enabling providers.
 
 | Variable | Behavior |
 | --- | --- |

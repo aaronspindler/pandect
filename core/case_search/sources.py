@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from django.db.models import Case, CharField, F, Q, Value, When
+from django.db.models import Case, CharField, F, Func, Q, Value, When
 from django.db.models.functions import Coalesce, Concat, NullIf, Trim
 
 from core.analysis.catalogue import finding_queryset
@@ -21,17 +21,33 @@ LABELS = {
     "possible-trip": "Possible trip",
     "report": "Saved analysis",
     "finding": "Finding",
+    "note": "Investigator note",
+    "review": "Review reason",
+    "case": "Case details",
 }
 TYPE_CHOICES = tuple(LABELS.items())
+
+
+# Person.__str__ strips each component independently, including Unicode
+# whitespace. The candidate query must retain every rendered full name.
+_NAME_WHITESPACE = "".join(chr(cp) for cp in range(0x3001) if chr(cp).isspace())
 
 
 def name(prefix=""):
     def field(key):
         return F(prefix + key)
 
+    def part(key):
+        return Func(
+            field(key),
+            Value(_NAME_WHITESPACE),
+            function="btrim",
+            output_field=CharField(),
+        )
+
     return Coalesce(
         NullIf(
-            Trim(Concat(field("first_name"), Value(" "), field("last_name"))), Value("")
+            Trim(Concat(part("first_name"), Value(" "), part("last_name"))), Value("")
         ),
         NullIf(field("email"), Value("")),
         field("phone_number"),
@@ -67,7 +83,7 @@ def sources(case, kind):
         return Source(qs, F("title"), original_date_fields(kind))
     if kind == "finding":
         return Source(
-            finding_queryset(case, {}),
+            finding_queryset(case, {}, include_search_details=True),
             F("label"),
             (("result__run__created_at", "Analysis requested"),),
         )

@@ -380,7 +380,11 @@ class CaseCollaborationBrowserTests(CaseBrowserTestCase):
                         exact=True,
                     ).click()
                     self.capture(page, engine, "collaboration-remove")
-                    page.get_by_role("checkbox").check()
+                    page.get_by_role(
+                        "checkbox",
+                        name="I understand and want to continue.",
+                        exact=True,
+                    ).check()
                     page.get_by_role(
                         "button", name="Remove collaborator", exact=True
                     ).click()

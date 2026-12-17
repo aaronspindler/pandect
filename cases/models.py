@@ -46,6 +46,10 @@ class Case(models.Model):
         default=True, db_default=True, editable=False
     )
     external_ai_revision = models.UUIDField(default=uuid4, editable=False)
+    # A confirmed deletion survives cleanup and blocks automatic re-creation.
+    search_index_deleted = models.BooleanField(
+        default=False, db_default=False, editable=False
+    )
     deletion_requested_at = models.DateTimeField(null=True, editable=False)
     deletion_error = models.CharField(
         max_length=16, blank=True, default="", db_default="", editable=False
@@ -88,6 +92,7 @@ class CaseActivity(models.Model):
     people = models.BigIntegerField(db_default=0)
     vehicles = models.BigIntegerField(db_default=0)
     important = models.BigIntegerField(db_default=0)
+    search = models.BigIntegerField(db_default=0)
 
     def __str__(self):
         return f"Activity in case {self.case_id}"

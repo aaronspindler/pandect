@@ -109,8 +109,6 @@ installation and confirm the source is on the supported
 [migration baseline](architecture.md#primary-keys-and-the-initial-schema).
 Case transfer requires `PANDECT_MEDIA_BACKEND=filesystem`. Web and worker
 must share private media storage, transfer settings and the same app revision.
-[R2-backed search](cloudflare-search.md#use-r2-for-bulk-indexing) can still
-use a separate prefix in R2.
 Apply the additive migrations through the regular release procedure before
 enabling either process. The application image includes `age` and
 `age-keygen`. For a host install, add these commands to the web and worker
@@ -163,6 +161,12 @@ expanded metadata. Both versions support up to 10,000 original files. Check
 the limits at both installations before transferring a large case. A package
 with linked audio or video from a message HTML import requires a receiving
 version that supports those attachment links.
+
+The destination checks saved Evidence chat counts locally before publishing
+the case. It shares one result across identical searches and allows up to
+128 distinct searches and 45 seconds for the package. Only matching totals
+and coverage are tied to the new case revision. A count that cannot be
+verified stays unavailable. Import does not contact a search or model provider.
 
 The shared staging budget defaults to 40 GiB, enough for two version 2
 imports. A standard export reserves 8 GiB and an import reserves 16 GiB.
@@ -359,6 +363,33 @@ drain older workers. Connect replacement workers directly to PostgreSQL or
 use session pooling. See [interrupted imports and trips](background-tasks.md#interrupted-imports-and-trips)
 for the connection requirement and recovery of older running attempts.
 
+Before applying `cases.0020_search_rebuild` and `core.0067_search_delivery`,
+drain incompatible search deliveries and stop the old workers. Keep direct
+search disabled while qualifying the new workers. These migrations preserve
+legacy search receipts and the original media backend. Do not start an old
+worker against the new outbox. Use the paired backup for a rollback that would
+otherwise lose deletion holds or pending cleanup records.
+
+Allow space and time for the concurrent trigram builds in
+`core.0068_exact_search_trigrams`. They use PostgreSQL 18 Unicode case folding.
+A retry reuses completed indexes and checks their definitions and validity.
+If it reports an invalid or conflicting index, inspect that index before
+rebuilding it. The `cases.0021_search_activity` triggers invalidate stale search
+pages on changes to notes, places, trips, message context and extraction
+failures. The bounded
+`core.0069_report_suggestion_search` backfill restores searchable projections
+for saved report suggestions and preserves existing rows.
+
+`core.0070_merge_search` joins this history with
+`core.0067_hosted_search_source_availability`, which records when the worker
+can no longer verify a previously indexed source. Review `migrate --plan`
+and run the normal upgrade from either history. Keep both `0067` migrations
+under their full names. Django runs the missing operations before the empty
+merge migration. Verify availability and delivery records before restarting
+indexing. Follow the
+[search qualification and rollback guide](cloudflare-search.md#upgrade-qualification-and-rollback)
+before activating direct uploads.
+
 Use the [Celery queue cutover](#celery-queue-cutover) when upgrading a release
 that uses the PostgreSQL task queue. For a release that already uses Celery with
 a separate publisher, follow [direct dispatch cutover](#switch-to-direct-task-dispatch).
@@ -441,13 +472,13 @@ have already started. The application cannot recall data previously sent.
 
 ## Private Cloudflare R2 media storage
 
-Pandect uses one private R2 bucket and shared S3 credentials for original media
-stored in R2 and [R2-backed case search](cloudflare-search.md#use-r2-for-bulk-indexing).
-Media uses the `evidence/` prefix and search passages use case index prefixes
-under `ai-search/`. Keep the bucket private with its `r2.dev` URL disabled and
+Pandect can store original media under `evidence/` in a private R2 bucket.
+[Case search](cloudflare-search.md) uploads derived text directly to Cloudflare
+AI Search and requires no staging bucket or S3 credentials.
+Keep the media bucket private with its `r2.dev` URL disabled and
 no public bucket domain. Create a Cloudflare R2
 [account API token](https://developers.cloudflare.com/r2/api/tokens/) with
-**Object Read & Write** scoped to the shared bucket. Set these values in both web
+**Object Read & Write** scoped to the media bucket. Set these values in both web
 and worker. In Dokploy, the Applications can reference shared values from the
 Project Environment using `${{project.VARIABLE_NAME}}`.
 
@@ -459,9 +490,23 @@ Project Environment using `${{project.VARIABLE_NAME}}`.
 | `PANDECT_R2_ACCESS_KEY_ID` | R2 S3 Access Key ID. |
 | `PANDECT_R2_SECRET_ACCESS_KEY` | R2 S3 Secret Access Key. |
 
-The media backend can stay on `filesystem` while R2-backed case search uses the
-shared bucket. Enable that source through the
-[AI Search service token setting](cloudflare-search.md#use-r2-for-bulk-indexing).
+Direct indexing starts off. Set `PANDECT_CLOUDFLARE_SEARCH_DIRECT_ENABLED=true`
+on web and workers only after synthetic qualification and separate approval.
+Drain older workers before changing the route. Leave prior search instances, staging prefixes,
+receipts and original media intact during verification. Review legacy search
+copies separately and obtain specific authorization before any live removal.
+The former `PANDECT_CLOUDFLARE_SEARCH_R2_TOKEN_ID` is no longer read. Keep all
+credentials needed by the active media backend.
+
+[Passage ranking](cloudflare-search.md#passage-ranking) is an optional
+Workers AI transfer. Keep
+`PANDECT_CLOUDFLARE_SEARCH_PASSAGE_RANKING=false` until the route,
+retention, privacy and usage limits have been qualified. The comparison
+can now send verified excerpts from any searchable material in the case.
+The earlier `PANDECT_CLOUDFLARE_SEARCH_QUESTION_RANKING` flag has no effect.
+Set the new flag consistently on web and workers. Changing the comparison
+route or scope requires resubmitting interrupted Chat turns. The private
+index remains intact.
 
 Pandect uses the account's HTTPS R2 S3 endpoint. It creates short-lived signed
 GET URLs for server-side reads and continues checking case access on every

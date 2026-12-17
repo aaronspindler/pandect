@@ -1,5 +1,6 @@
 """Compare one page of the private instance with current, case-scoped receipts."""
 
+from django.db.models import Q
 from django.utils import timezone
 
 from core.models import HostedSearchItem, HostedSearchSource
@@ -17,43 +18,29 @@ def restart_inventory(checkpoint):
     checkpoint.save(update_fields=["page", "repair_item"])
 
 
-def has_unsent_r2_changes(index):
-    state = index.r2_sync
-    return bool(
-        index.r2_bucket
-        and state.get("staged_at")
-        and not (state.get("job") or state.get("source_retry_at"))
+def reset_failures(items):
+    errors = items.filter(status="error")
+    errors.filter(Q(remote_id="") | Q(upload_failures__gt=0)).update(
+        status="recover",
+        attempt_started_at=None,
+        upload_failures=0,
+        upload_retry_at=None,
     )
+    return errors.update(status="repair", attempt_started_at=None)
 
 
 def restart(index, checkpoint):
-    if has_unsent_r2_changes(index):
-        # The reserved changes may already be in R2. Seal and confirm this
-        # source sync before the full recheck discards its staging budget.
-        index.failures, index.error_code = 0, ""
-        checkpoint.page = 0
-        checkpoint.save(update_fields=["page"])
-        return
     items = HostedSearchItem.objects.filter(source__index=index)
     # An interrupted upload may have reached the provider before its receipt committed.
-    items.filter(status="queued").update(status="recover")
-    items.filter(status="error", remote_id="").update(
-        status="recover", attempt_started_at=None
+    reset_failures(items)
+    items.filter(status__in=("queued", "recover")).update(
+        status="recover", upload_retry_at=None, upload_failures=0
     )
-    items.filter(status="error").update(status="queued", attempt_started_at=None)
     items.filter(status="completed").update(status="check")
     lifecycle.reset_delete_retries(items)
     HostedSearchSource.objects.filter(index=index).update(dirty=True, offset=0)
     index.provisioned = False
     index.phase, index.cursor, index.failures, index.error_code = 0, None, 0, ""
-    if index.r2_bucket:
-        # Re-stage the desired objects and resubmit on the same immutable keys.
-        # Preserve completed receipts as readable until their new write is staged.
-        items.filter(status="poll").update(status="recover")
-        items.filter(status="delete").update(r2_removed=False)
-        index.r2_sync = {}
-        checkpoint.r2_cursor = ""
-        checkpoint.save(update_fields=["r2_cursor"])
     restart_inventory(checkpoint)
 
 
@@ -89,12 +76,21 @@ def remove_obsolete(case, index, items, checkpoint):
     match = receipt_key(row)
     if row["id"] != remote_id or row["key"] != checkpoint.pending_delete_key:
         raise HostedSearchError("search_inventory_changed")
+    if match[2] and row.get("source_id") != "builtin":
+        raise HostedSearchError("search_inventory_unmanaged")
     if item := items.filter(pk=match[1]).first():
-        if item.pk != checkpoint.repair_item or item.filename != row["key"]:
+        if (
+            item.pk != checkpoint.repair_item
+            or item.filename != row["key"]
+            or (item.remote_id and item.remote_id != remote_id)
+        ):
             raise HostedSearchError("search_inventory_changed")
+        if not item.remote_id:
+            lifecycle.verify_remote_content(index, item, remote_id)
         if (
             row.get("next_action") != "DELETE"
             and row.get("status") == "completed"
+            and lifecycle.usable_chunks(row)
             and material.matches_passage(case, item, row)
         ):
             return False
@@ -110,8 +106,8 @@ def remove_obsolete(case, index, items, checkpoint):
 
 
 def queue_repair(checkpoint, item):
-    item.status, item.attempt_started_at = "queued", None
-    item.save(update_fields=["status", "attempt_started_at"])
+    item.status, item.attempt_started_at, item.remote_id = "queued", None, ""
+    item.save(update_fields=["status", "attempt_started_at", "remote_id"])
     checkpoint.repair_item = item.pk
     checkpoint.save(
         update_fields=["repair_item", "pending_delete_id", "pending_delete_key"]
@@ -133,7 +129,7 @@ def confirm_repair(case, index, item):
         or not material.matches_passage(case, item, row)
     ):
         raise HostedSearchError("search_inventory_changed")
-    lifecycle.receipt(item, row)
+    lifecycle.receipt(index, item, row)
 
 
 def compare_page(case, index, checkpoint, items):
@@ -178,6 +174,8 @@ def compare_page(case, index, checkpoint, items):
     by_key = {item.pk.hex: item for item in items.filter(pk__in=keys)}
     for match, row in zip(matches, rows, strict=True):
         item = by_key.get(match[1])
+        if item and item.remote_id and item.remote_id != row["id"]:
+            raise HostedSearchError("search_inventory_changed")
         if item is None or item.filename != row["key"]:
             if not is_signed_receipt(index, match):
                 raise HostedSearchError("search_inventory_unmanaged")
@@ -200,8 +198,13 @@ def compare_page(case, index, checkpoint, items):
             continue
         if row.get("next_action") == "DELETE":
             raise HostedSearchError("search_inventory_changed")
-        if row.get("status") == "completed" and not material.matches_passage(
-            case, item, row
+        retry_failed = item.status == "repair" and (
+            row.get("status") in ("error", "outdated", "skipped")
+            or (row.get("status") == "completed" and not lifecycle.usable_chunks(row))
+        )
+        if retry_failed or (
+            row.get("status") == "completed"
+            and not material.matches_passage(case, item, row)
         ):
             if item.pk == repaired:
                 raise HostedSearchError("search_inventory_changed")
@@ -209,7 +212,7 @@ def compare_page(case, index, checkpoint, items):
             # local receipt and replace the old remote file only after its 404.
             stage_removal(checkpoint, row, item)
             return False
-        lifecycle.receipt(item, row)
+        lifecycle.receipt(index, item, row)
         waiting = waiting or item.status == "poll"
     if waiting:
         # Revisit the page after ordinary polling, once indexed metadata exists.
@@ -221,7 +224,7 @@ def compare_page(case, index, checkpoint, items):
         # Pagination alone cannot prove absence. Confirm omissions by ID/key
         # before restoring anything, and reject a listing that skipped a live
         # item even if the provider's total happens to match our receipt count.
-        if item := items.filter(status="check").order_by("pk").first():
+        if item := items.filter(status__in=("check", "repair")).order_by("pk").first():
             active_case(index)
             if (
                 item.remote_id

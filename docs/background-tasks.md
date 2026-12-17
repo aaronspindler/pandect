@@ -173,12 +173,31 @@ for interrupted deliveries.
 
 ## Hosted search indexing
 
-With search configured, creating or enabling a case queues preparation of
-its private index. The worker syncs passages and records coverage. Archiving
-and deletion invalidate local retrieval immediately. Disabling external
-services retires the index and pauses remote cleanup. Pandect retains a
-cleanup record for use after re-enabling services or deleting the case.
-See [index recovery and withdrawal](cloudflare-search.md#recovery-and-withdrawal).
+Enabling external services records delivery in the same transaction as the
+owner's decision. The worker discovers eligible sources in bounded pages and
+commits opaque passage keys before a direct Cloudflare upload. An empty case
+needs no remote instance. Each delivery checks the current grant, destination
+and instance identity. A repeated token cannot publish superseded work.
+
+At startup a worker on the default queue schedules a paged check for enabled
+cases without a current index. Five minutes later a recovery pass checks
+queued indexes for abandoned delivery claims. It preserves scheduled retries,
+skips locked indexes and verifies any uncertain upload by its original key.
+This also applies after a plain worker restart. Neither pass runs while the
+direct route is disabled or the installation is in air-gap mode.
+
+Processing shows fully indexed sources, missing extractions, pending changes,
+failed passages, removals and the last time a passage became usable. If work
+remains pending for an hour without progress, inspect the oldest pending change
+and the provider error before resuming. An uncertain upload is checked by exact
+key, metadata and file contents before retry. Temporary throttling defers work.
+An exhausted plan limit requires operator review before retrying.
+
+Archiving and deletion invalidate local retrieval immediately. Disabling services
+stops transfers and retains the index. Re-enabling reconciles it. An explicit
+owner deletion creates a separate receipt scoped to the old instance. Cleanup
+can outlive a case and completes only after Cloudflare confirms absence.
+See [hosted search](cloudflare-search.md).
 
 ## Saved vehicle trips
 
@@ -360,7 +379,7 @@ disappears. A claim on the delivery UUID allows only one attempt to start.
 Crashes can leave `RUNNING` jobs with effects already completed. Confirm the
 original worker stopped, review effects and follow the operation-specific
 recovery before retrying. Failed and interrupted delivery records remain
-inspectable. See [search recovery](cloudflare-search.md#recovery-and-withdrawal)
+inspectable. See [search recovery](cloudflare-search.md#indexing-and-recovery)
 for the indexing retry schedule.
 
 Exhausted database retries mark an unclaimed delivery failed when PostgreSQL is

@@ -8,12 +8,13 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404
+from django.urls import reverse
 from django.utils import timezone
 
 from cases.permissions import get_case, require_verified_email
 from core.analysis.errors import AnalysisError
 from core.analysis.published import archived_result_ids
-from core.evidence.queries import scoped_evidence
+from core.evidence.queries import active_at_cutoff, scoped_evidence
 from core.evidence.types import KINDS
 from core.models import AnalysisResult, ChatMatch, ChatSource, ChatTurn, EvidenceChat
 
@@ -94,6 +95,9 @@ def submit_turn(
         ):
             return existing
         raise ValidationError("This submission reference has already been used.")
+    from core.case_search.exact import source_revision
+
+    from .engine_counts import count_terms
     from .investigation import processing_coverage
 
     execution, revision = _route(case, expected_route)
@@ -135,6 +139,10 @@ def submit_turn(
             filters={},
             narrative=True,
         )
+    elif count := count_terms(question):
+        plan["count_revision"] = source_revision(
+            case, body_only=count[1] == "text-message"
+        )
     try:
         with transaction.atomic():
             turn = ChatTurn.objects.create(
@@ -170,6 +178,10 @@ def validate_retry(case, turn, selected_route, *, lock=False):
         raise ValidationError("Ask a new question to use active evidence.")
     if code := review_restart_code(turn):
         raise AnalysisError(code)
+    if turn.plan.get("count_revision") and turn.error_code == "source_changed":
+        raise ValidationError(
+            "Case material changed. Ask the question again to count current evidence."
+        )
     if "selected_evidence" in turn.plan:
         selected.checked(turn)
     if turn.chat.turns.filter(ordinal__gt=turn.ordinal).exists():
@@ -258,10 +270,26 @@ def _citation(case, source, ref, *, read=None):
         or end != start + len(quote)
     ):
         return None
-    return corpus.cite(case, source.locator, start, quote, read=read)
+    from core.case_search.exact import origin_label
+
+    citation = corpus.cite(
+        case, source.locator, start, quote, read=read, with_attribution=True
+    )
+    if citation:
+        loc = source.locator
+        citation["origin"] = origin_label(loc)
+        if (
+            loc["surface"] in ("finding", "passage")
+            and loc["kind"] in KINDS
+            and loc["evidence_id"]
+        ):
+            citation["original_url"] = reverse(
+                "core:evidence:detail", args=[case.pk, loc["kind"], loc["evidence_id"]]
+            )
+    return citation
 
 
-def inspect_turn(turn, *, read=None):
+def inspect_turn(turn, *, read=None, for_annotation=False):
     """Resolve source links against active evidence without changing saved replies."""
     from .history import recalled_sources_available
 
@@ -269,6 +297,21 @@ def inspect_turn(turn, *, read=None):
         return {}
     if turn.chat.case_id != turn.case_id or review_restart_code(turn):
         return None
+    if turn.plan.get("exact_count"):
+        from core.case_search.exact import source_revision
+
+        saved = turn.plan.get("count_revision")
+        body_only = turn.plan["exact_count"]["body_only"]
+        if saved != source_revision(turn.case, body_only=body_only):
+            # An investigator can still open a note they just added to this
+            # count. Verify the prior corpus and every citation, and never
+            # expose the old total to the reader or to another model call.
+            if (
+                not for_annotation
+                or body_only
+                or saved != source_revision(turn.case, notes_through=turn.created_at)
+            ):
+                return None
     read = read or corpus.read_saved_window
     selection = None
     if "selected_evidence" in turn.plan:
@@ -297,9 +340,9 @@ def inspect_turn(turn, *, read=None):
         for kind in KINDS:
             originals |= Q(
                 evidence_kind=kind,
-                evidence_id__in=scoped_evidence(turn.case, kind)
-                .filter(is_archived=False)
-                .values("pk"),
+                evidence_id__in=active_at_cutoff(
+                    scoped_evidence(turn.case, kind), kind, None
+                ).values("pk"),
             )
         results = AnalysisResult.objects.filter(case=turn.case, run__case=turn.case)
         available = (
@@ -309,7 +352,8 @@ def inspect_turn(turn, *, read=None):
         )
         manifest = turn.sources.exclude(status="context")
         if manifest.exclude(
-            available & ~Q(result_id__in=archived_result_ids(turn.case))
+            available
+            & ~Q(result_id__in=archived_result_ids(turn.case, include_imports=True))
         ).exists():
             return None
     if run_id := turn.plan.get("saved_extraction"):
@@ -324,6 +368,7 @@ def inspect_turn(turn, *, read=None):
     resolved = []
     claims = answer.get("claims", [])
     keys = {ref["key"] for claim in claims for ref in claim["citations"]}
+    keys.update(ref["key"] for ref in answer.get("related", ()))
     sources = {
         source.key: source
         for source in turn.sources.filter(case_id=turn.case_id, key__in=keys)
@@ -343,18 +388,42 @@ def inspect_turn(turn, *, read=None):
         ]
         if not citations or any(c is None for c in citations):
             return None
-        resolved.append({"text": claim["text"], "citations": citations})
+        resolved.append(
+            {
+                "text": claim["text"],
+                "citations": citations,
+                "hypothesis": any(
+                    c["origin"] == "Unreviewed AI hypothesis" for c in citations
+                ),
+                "quotes_original": any(
+                    sources[ref["key"]].locator["surface"] == "original"
+                    for ref in claim["citations"]
+                ),
+            }
+        )
+    related = [
+        _citation(turn.case, sources.get(ref["key"]), ref, read=read)
+        for ref in answer.get("related", ())
+    ]
+    if any(c is None for c in related):
+        return None
+    if for_annotation:
+        return {}
     return {
         **({"selected_rows": selection.rows} if selection else {}),
         "claims": resolved,
+        "related": related,
         "summary": answer.get("summary", ""),
         "clarification": answer.get("clarification", ""),
         "lead": answer.get("lead", ""),
     }
 
 
-def reply_available(turn):
-    return turn.status == "complete" and inspect_turn(turn) is not None
+def reply_available(turn, *, read=None, for_annotation=False):
+    return (
+        turn.status == "complete"
+        and inspect_turn(turn, read=read, for_annotation=for_annotation) is not None
+    )
 
 
 def match_page(turn, page):

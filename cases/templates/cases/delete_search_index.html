@@ -1,0 +1,31 @@
+{% extends "ui/base.html" %}
+{% block title %}Delete search index{% endblock %}
+{% block content %}
+<div class="form-layout">
+  <p class="breadcrumb"><a class="back-link" href="{% url 'cases:case_settings' case.pk %}#ai-processing">Back to case settings</a></p>
+  <div class="page-header">
+    <div>
+      <p class="eyebrow">Private search index</p>
+      <h1>Delete the search index for {{ case.name }}?</h1>
+    </div>
+  </div>
+  <div class="form-panel">
+    {% if stale %}
+      <p class="message error" role="alert">The index or case settings changed. Return to case settings to review the current index.</p>
+    {% else %}
+      <p>Pandect will stop semantic search immediately and request deletion of the private Cloudflare index, including its text and metadata. Exact search, original evidence and saved case records stay available.</p>
+      <p>Cloudflare namespace <strong>{{ index.namespace }}</strong> · Index <code>{{ index.instance }}</code></p>
+      {% if not allowed %}<p><strong>Remote deletion will remain pending.</strong> Cloudflare cannot receive the request while transfers are blocked or the destination is unavailable.</p>{% endif %}
+      <p>{% if case.external_ai_enabled %}To build a new index, disable external services, then enable them again.{% else %}Enabling external services will build a new index.{% endif %}</p>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="confirmation" value="{{ confirmation }}">
+        <div class="form-actions">
+          <button class="button button-danger" type="submit">Delete search index</button>
+          <a class="button" href="{% url 'cases:case_settings' case.pk %}#ai-processing">Cancel</a>
+        </div>
+      </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -33,19 +33,18 @@
   {% if links %}
   <details class="disclosure"{% if context_open %} open{% endif %}>
     <summary>Add supporting or contrary records</summary>
-    {% if search_permitted %}
-    {% include "ui/components/search_scope.html" %}
+    {% include "core/case_search/source_scope.html" %}
     <div class="analysis-picker">
-      <div class="field"><label for="sighting-context-query">Search case evidence</label><input type="search" id="sighting-context-query" name="context_query" value="{{ context_query }}" maxlength="200"></div>
+      <div class="field"><label for="sighting-context-query">Search case evidence</label><input type="search" id="sighting-context-query" aria-describedby="source-search-scope" name="context_query" value="{{ context_query }}" maxlength="200"></div>
       <button class="button button-secondary" type="submit" name="browse_context" value="search">Find records</button>
     </div>
-    {% endif %}
+    {% include "core/case_search/source_status.html" with query=context_query %}
     {% if context_query %}<button class="button button-secondary" type="submit" name="browse_context" value="clear">Clear search</button>{% endif %}
-    {% if search_notice %}<p>Showing records without keyword filtering.</p>{% endif %}
     {% for record in context_records %}
     <fieldset>
       <legend>{{ record.title }}</legend>
-      <p class="muted">{{ record.label }}</p>
+      <p class="muted">{{ record.label }}{% if record.related %} · Related source{% elif record.match %} · Exact match{% endif %}</p>
+      {% include "core/case_search/source_match.html" with match=record.match only %}
       <div class="field-checkbox">
         <label><input type="radio" name="context_{{ record.token }}" value=""{% if not record.role %} checked{% endif %}> Neither</label>
         <label><input type="radio" name="context_{{ record.token }}" value="supporting"{% if record.role == 'supporting' %} checked{% endif %}> Supporting</label>

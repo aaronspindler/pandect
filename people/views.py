@@ -17,7 +17,12 @@ from django.views.decorators.vary import vary_on_headers
 
 from cases.deletion import CASCADE_CONFLICT, CaseDeletionBlocked, delete_case_record
 from cases.permissions import case_context, get_case
-from cases.records import edit_case_record, list_case_records, log_record_change
+from cases.records import (
+    edit_case_record,
+    filter_fields,
+    list_case_records,
+    log_record_change,
+)
 from config.access import product_login_required
 from core.analysis.catalogue import catalogue_page
 from core.evidence.citation_navigation import citation_navigation_context
@@ -38,17 +43,17 @@ _log_person_change = partial(log_record_change, logger, Person)
 
 
 def _search_people(people, query):
-    return (
-        people.alias(full_name=Concat("first_name", Value(" "), "last_name"))
-        .filter(
-            Q(full_name__icontains=query)
-            | Q(phone_number__icontains=query)
-            | Q(email__icontains=query)
-            | Q(social_accounts__username__icontains=query)
-            | Q(social_accounts__platform__icontains=query)
-        )
-        .distinct()
-    )
+    return filter_fields(
+        people,
+        query,
+        Concat("first_name", Value(" "), "last_name"),
+        "phone_number",
+        "email",
+        "address",
+        "notes",
+        "social_accounts__username",
+        "social_accounts__platform",
+    ).distinct()
 
 
 @product_login_required

@@ -17,7 +17,7 @@ from core.analysis.source_selection import (
     selection_uuid,
 )
 from core.analysis.sources import selection
-from core.evidence.queries import scoped_evidence
+from core.evidence.queries import ranked_originals, scoped_evidence
 from core.evidence.types import CALL_KINDS, KIND_LABELS
 from core.models import AnalysisResult, AnalysisReview
 from phone.models import CallEvidenceAttachment
@@ -245,6 +245,7 @@ def _source_choices(
             raise Http404("Source page not found.") from None
     # Adjacent originals can cite the same geocode result. Keep only the last one.
     candidates = lru_cache(maxsize=1)(_accepted_candidates)
+    querysets = {}
     for kind in reversed(kinds) if reverse else kinds:
         if evidence is not None and kind != evidence[0]:
             continue
@@ -262,7 +263,16 @@ def _source_choices(
         if evidence is not None:
             queryset = queryset.filter(pk=evidence[1].pk)
         if query:
-            queryset = queryset.filter(pk__in=(matched or {}).get(kind, ()))
+            if matched is None:
+                return
+            if matched.index is None:
+                queryset = queryset.filter(pk__in=matched.evidence.get(kind, ()))
+            if kind in matched.deferred and (
+                kind in CALL_KINDS or kind in extractions_by_kind
+            ):
+                queryset = queryset.annotate(
+                    matched_original=Q(pk__in=matched.deferred[kind])
+                )
         if kind in CALL_KINDS and operation in CALL_RECORDING_OPERATIONS:
             parent = "phone_call" if kind == "phone-call" else "facetime"
             audio = CallEvidenceAttachment.objects.filter(
@@ -278,52 +288,76 @@ def _source_choices(
             if reverse
             else queryset.order_by("-created_at", "pk")
         )
-        for item in queryset.iterator(chunk_size=25):
-            at_cursor = parts is not None and kind == parts[0] and item.pk == focused.pk
-            cursor_phase = (
-                (2 if len(parts) >= 4 else 1 if len(parts) == 3 else 0)
-                if at_cursor
-                else None
-            )
-            caption = f"{KIND_LABELS[kind]} · {item.title}"
-            for phase in (2, 1, 0) if reverse else (0, 1, 2):
-                if cursor_phase is not None and (
-                    (phase > cursor_phase) if reverse else (phase < cursor_phase)
+        querysets[kind] = queryset
+    if matched is not None and matched.index is not None:
+        items = ranked_originals(querysets, matched.excerpts)
+    else:
+        items = (
+            (kind, item)
+            for kind, queryset in querysets.items()
+            for item in queryset.iterator(chunk_size=25)
+        )
+    for kind, item in items:
+        at_cursor = parts is not None and kind == parts[0] and item.pk == focused.pk
+        cursor_phase = (
+            (2 if len(parts) >= 4 else 1 if len(parts) == 3 else 0)
+            if at_cursor
+            else None
+        )
+        caption = f"{KIND_LABELS[kind]} · {item.title}"
+        original = f"{kind}:{item.pk}"
+        # A direct hit on the original can offer its compatible versions
+        # as context. A version-only hit can never offer its siblings.
+        versions = None
+        if query and not (
+            getattr(item, "matched_original", False) or matched.match(original)
+        ):
+            versions = matched.source_hits.get((kind, str(item.pk)), {})
+        for phase in (2, 1, 0) if reverse else (0, 1, 2):
+            if cursor_phase is not None and (
+                (phase > cursor_phase) if reverse else (phase < cursor_phase)
+            ):
+                continue
+            seek = at_cursor and phase == cursor_phase
+            if phase == 0:
+                if (
+                    not (kind in CALL_KINDS and operation in CALL_RECORDING_OPERATIONS)
+                    and not seek
+                    and not versions
                 ):
-                    continue
-                seek = at_cursor and phase == cursor_phase
-                if phase == 0:
-                    if (
-                        not (
-                            kind in CALL_KINDS
-                            and operation in CALL_RECORDING_OPERATIONS
-                        )
-                        and not seek
-                    ):
-                        yield f"{kind}:{item.pk}", caption
-                elif phase == 1 and kind in CALL_KINDS:
-                    yield from _addition_choices(
-                        case,
-                        item,
-                        kind,
-                        caption,
-                        None
-                        if operation == "source_dependence"
-                        else operation in CALL_RECORDING_OPERATIONS,
-                        parts if seek else None,
-                        reverse,
-                    )
-                elif phase == 2 and kind in extractions_by_kind:
-                    yield from _extraction_choices(
-                        case,
-                        item,
-                        kind,
-                        caption,
-                        extractions_by_kind[kind],
-                        parts if seek else None,
-                        reverse,
-                        candidates,
-                    )
+                    yield original, caption
+                continue
+            if versions == {}:
+                # A note or finding cites this parent, with no typed hit.
+                continue
+            if phase == 1 and kind in CALL_KINDS:
+                choices = _addition_choices(
+                    case,
+                    item,
+                    kind,
+                    caption,
+                    None
+                    if operation == "source_dependence"
+                    else operation in CALL_RECORDING_OPERATIONS,
+                    parts if seek else None,
+                    reverse,
+                )
+            elif phase == 2 and kind in extractions_by_kind:
+                choices = _extraction_choices(
+                    case,
+                    item,
+                    kind,
+                    caption,
+                    extractions_by_kind[kind],
+                    parts if seek else None,
+                    reverse,
+                    candidates,
+                )
+            else:
+                continue
+            for token, label in choices:
+                if versions is None or token in versions:
+                    yield token, label
 
 
 def _retained_labels(case, operation, tokens, evidence, extractions_by_kind):

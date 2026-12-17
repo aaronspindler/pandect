@@ -5,6 +5,7 @@ from hashlib import sha256
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from uuid import uuid4, uuid5
 
 from allauth.account.models import EmailAddress
@@ -29,6 +30,7 @@ from cases.transfer_validation import validate
 from core.analysis.catalogue import project_result
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.worker import process_run
+from core.case_search import material
 from core.evidence.deletion import plan_deletion
 from core.evidence.retention import set_archive_attribution
 from core.evidence_chat import corpus, services
@@ -37,6 +39,7 @@ from core.evidence_chat.trips import read_trip_material
 from core.models import (
     AnalysisFinding,
     AnalysisResult,
+    AnalysisReview,
     AnalysisRun,
     ChatSource,
     ChatTurn,
@@ -48,6 +51,7 @@ from core.models import (
 from core.storage import original_upload_path
 from document.models import DocumentEvidence
 from geo.models import (
+    PointOfInterest,
     VehicleLocationEvidence,
     VehicleLocationGpsLink,
     VehicleLocationImport,
@@ -72,6 +76,7 @@ from phone.models import (
     ScreenshotMessageContext,
     TextMessageEvidence,
 )
+from socialmedia.models import SocialAccount
 from text.analysis.written_communication import iter_written_reference_snapshots
 from text.models import TextEvidence, WrittenAttribution
 from vehicle.models import Vehicle
@@ -294,6 +299,172 @@ class TransferGraphTests(TestCase):
             reexported["records"]["core.importantnote"][0]["author_id"],
             graph["records"]["core.importantnote"][0]["author_id"],
         )
+
+    def _search_turn(self):
+        return ChatTurn.objects.create(
+            case=self.case,
+            chat=EvidenceChat.objects.create(
+                case=self.case, title="Source checks", created_by=self.owner
+            ),
+            asked_by=self.editor,
+            ordinal=1,
+            question="Which case details are recorded?",
+            status=ChatTurn.Status.COMPLETE,
+            submission_id=uuid4(),
+        )
+
+    def test_roundtrip_preserves_search_citations_and_their_typed_targets(self):
+        self.case.description = "Synthetic case details."
+        self.case.save(update_fields=["description"])
+        person = Person.objects.create(case=self.case, first_name="Harper")
+        other = Person.objects.create(case=self.case, first_name="Quinn")
+        account = SocialAccount.objects.create(
+            person=person, platform="Example", username="synthetic_handle"
+        )
+        vehicle = Vehicle.objects.create(case=self.case, make="Example")
+        poi = PointOfInterest.objects.create(
+            person=person, created_by=self.owner, latitude=12, longitude=34
+        )
+        note = ImportantNote.objects.create(
+            item=ImportantItem.objects.create(
+                case=self.case, evidence_kind="text", evidence_id=self.text.pk
+            ),
+            author=self.editor,
+            body="Recorded separately.",
+        )
+        result = AnalysisResult.objects.create(
+            case=self.case,
+            run=AnalysisRun.objects.create(
+                case=self.case,
+                requested_by=self.editor,
+                operation="entities",
+                method_version="1",
+                status="complete",
+                inputs=snapshot_sources(
+                    self.case, [{"kind": "text", "id": self.text.pk}]
+                ),
+            ),
+            data={"items": []},
+        )
+        review = AnalysisReview.objects.create(
+            case=self.case,
+            result=result,
+            reviewed_by=self.editor,
+            decision="unresolved",
+            comment="Requires another source.",
+        )
+        turn = self._search_turn()
+        citations = []
+        for surface, kind, target in (
+            ("case", "", self.case),
+            ("review", "", review),
+            ("note", "", note),
+            ("record", "person", person),
+            ("record", "vehicle", vehicle),
+            ("record", "poi", poi),
+            ("social", "person", account),
+        ):
+            source = SimpleNamespace(surface=surface, kind=kind, source_key=target.pk)
+            found = material.read(self.case, source)
+            source_row(turn, found.locator, "context").save()
+            quote = found.text.splitlines()[0]
+            citations.append(
+                {
+                    "key": found.locator["key"],
+                    "start": 0,
+                    "end": len(quote),
+                    "quote": quote,
+                }
+            )
+        turn.answer = {"claims": [{"text": "Sources on file.", "citations": citations}]}
+        turn.save(update_fields=["answer"])
+        graph, _ = capture(self.case)
+        self.assertEqual(graph["unavailable"], [])
+        self.assertEqual(graph["available_replies"], [str(turn.pk)])
+        with DiskRecords.open(1024**2) as records:
+            large, _ = capture(self.case, records=records)
+            validate(large)
+
+        def edit_source(target):
+            changed = deepcopy(graph)
+            source = next(
+                row
+                for row in changed["records"]["core.chatsource"]
+                if row["locator"]["pk"] == str(target.pk)
+            )
+            return changed, source
+
+        for target in (self.case, review, note, person, vehicle, poi, account):
+            with self.subTest(target=target._meta.label):
+                changed, source = edit_source(target)
+                source["evidence_id"] = str(other.pk)
+                with self.assertRaisesMessage(
+                    GraphError, "does not match its search locator"
+                ):
+                    validate(changed)
+        changed, source = edit_source(review)
+        source["locator"]["item_index"] = 0
+        with self.assertRaisesMessage(GraphError, "different target"):
+            validate(changed)
+        changed, source = edit_source(note)
+        source["locator"]["dependencies"] = []
+        with self.assertRaisesMessage(GraphError, "different target"):
+            validate(changed)
+        changed, source = edit_source(account)
+        source["evidence_id"] = source["locator"]["evidence_id"] = str(other.pk)
+        source["record_key"] = source["locator"]["record_key"] = f"person:{other.pk}"
+        with self.assertRaisesMessage(GraphError, "different person"):
+            validate(changed)
+        self.case.delete()
+        with transaction.atomic():
+            restored = insert(graph, self.importer, "Renamed case", {})
+        available = services.inspect_turn(ChatTurn.objects.get(pk=turn.pk))
+        self.assertEqual(
+            [ref["quote"] for ref in available["claims"][0]["citations"]],
+            [ref["quote"] for ref in citations],
+        )
+        self.assertEqual(capture(restored)[0]["unavailable"], [])
+
+    def test_account_citation_cannot_cross_case_or_cascade_to_another_case(self):
+        foreign = Case.objects.create(owner=self.owner, name="Unrelated case")
+        person = Person.objects.create(case=foreign, first_name="Case outsider")
+        account = SocialAccount.objects.create(
+            person=person, platform="Example", username="other_handle"
+        )
+        found = material.read(
+            foreign,
+            SimpleNamespace(surface="social", kind="person", source_key=account.pk),
+        )
+        # Even a valid local person ID cannot authorize a foreign account.
+        local = Person.objects.create(case=self.case, first_name="Local")
+        found.locator.update(evidence_id=str(local.pk), record_key=f"person:{local.pk}")
+        source_row(self._search_turn(), found.locator, "context").save()
+        with self.assertRaisesMessage(GraphError, "outside the source case"):
+            capture(self.case)
+        self.case.delete()
+        self.assertTrue(
+            SocialAccount.objects.filter(pk=account.pk, person__case=foreign).exists()
+        )
+
+    def test_reply_note_requires_its_original_chat_turn(self):
+        target = self._search_turn()
+        note = ImportantNote.objects.create(
+            item=ImportantItem.objects.create(case=self.case, chat_turn=target),
+            author=self.owner,
+            body="Compare these dates.",
+        )
+        turn = self._search_turn()
+        found = material.read(
+            self.case, SimpleNamespace(surface="note", kind="", source_key=note.pk)
+        )
+        source_row(turn, found.locator, "context").save()
+        graph, _ = capture(self.case)
+        graph["records"]["core.chatsource"][0]["locator"]["chat_turn_id"] = str(turn.pk)
+        with self.assertRaisesMessage(GraphError, "different target"):
+            validate(graph)
+        graph["records"]["core.importantitem"][0]["chat_turn_id"] = str(turn.pk)
+        with self.assertRaisesMessage(GraphError, "cites a note on itself"):
+            validate(graph)
 
     def test_roundtrip_preserves_written_attribution_and_saved_paste(self):
         writer = Person.objects.create(case=self.case, first_name="Case writer")

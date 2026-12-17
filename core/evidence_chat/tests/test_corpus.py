@@ -63,7 +63,8 @@ class CorpusTests(EvidenceTestMixin, TestCase):
                 side="right",
             )
         cutoff = timezone.now()
-        first.archive_changed_at = cutoff + timedelta(microseconds=1)
+        changed_after_cutoff = cutoff + timedelta(microseconds=1)
+        first.archive_changed_at = changed_after_cutoff
         first.archive_changed_by = self.owner
         first.save()
         (locator,) = discover(
@@ -71,7 +72,7 @@ class CorpusTests(EvidenceTestMixin, TestCase):
         )
         self.assertIn(corpus.dependency("image", second.pk), locator["dependencies"])
         self.assertNotIn(corpus.dependency("image", first.pk), locator["dependencies"])
-        clock.archive_changed_at = cutoff + timedelta(microseconds=1)
+        clock.archive_changed_at = changed_after_cutoff
         clock.archive_changed_by = self.owner
         clock.save()
         self.assertIsNone(read_window(self.case, locator, through=cutoff))

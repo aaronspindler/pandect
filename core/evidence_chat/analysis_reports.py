@@ -74,6 +74,7 @@ def read_analysis_material(
     *,
     through=None,
     strict_storage=False,
+    check_files=True,
     historical=False,
 ):
     if through is None and not historical:
@@ -127,6 +128,7 @@ def read_analysis_material(
             include_archived=False,
             through=through,
             strict_storage=strict_storage,
+            check_files=check_files,
             with_content=run.operation in {"style_profiles", "style_change"},
         )
         members = sorted({(source.kind, str(source.item.pk)) for source in sources})[
@@ -137,18 +139,26 @@ def read_analysis_material(
         return None
     method = OPERATIONS[run.operation].label
     _, _, measures = result.measurements.partition("\n")
+    ranges = []
     heading = corpus.lines(
         [
             ("Method", method),
             ("Method version", run.method_version),
             ("Outcome", run.get_status_display()),
             ("Selected inputs", selected_count),
-            (
-                "Coverage",
-                "Selected inputs only. Open Processing for the full saved result.",
-            ),
-        ]
+        ],
+        value_ranges=ranges,
     )
+    heading += (
+        "\nCoverage: Selected inputs only. Open Processing for the full saved result."
+    )
+    # Keep the exact saved citation text. Match only the value of each metric.
+    offset = len(heading) + 1
+    for line in measures.splitlines():
+        label, separator, value = line.rpartition(": ")
+        if separator and value:
+            ranges.append((offset + len(label) + len(separator), offset + len(line)))
+        offset += len(line) + 1
     material = corpus.make_material(
         "report",
         run.operation,
@@ -164,6 +174,7 @@ def read_analysis_material(
         ),
         version=[str(result.pk), run.equivalence_key, run.status],
         suffix=heading + ("\n" + measures if measures else ""),
+        value_ranges=ranges,
         gap="The saved analysis has partial coverage."
         if run.status == "partial"
         else "",

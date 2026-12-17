@@ -27,7 +27,6 @@ from core.analysis.errors import AnalysisError
 from core.analysis.identifier_links import RULES, add_links, review_history, save_review
 from core.analysis.navigation import add_finding_returns
 from core.analysis.published import EARLIER_IDENTIFIER_CANDIDATES
-from core.case_search.discovery import discover
 from core.models import AnalysisFindingSource, AnalysisReview
 
 IDENTIFIERS = {
@@ -178,12 +177,7 @@ def connections(request, case_id):
     form = IdentifierForm(request.GET, case=case)
     valid = form.is_valid()
     filters = form.cleaned_data if valid else {}
-    findings = identifier_queryset(
-        case, {key: value for key, value in filters.items() if key != "q"}
-    )
-    results = discover(case, request.user, filters.get("q"), kind="finding")
-    if filters.get("q") and not results.notice:
-        findings = findings.filter(pk__in=results.findings)
+    findings = identifier_queryset(case, filters)
     if filters.get("identifier_type"):
         findings = findings.filter(match_kind=filters["identifier_type"])
     if not valid:
@@ -223,7 +217,6 @@ def connections(request, case_id):
     )
     context = case_context(case, request.user) | {
         "nav_section": "connections",
-        "search_notice": results.notice,
         "form": form,
         "filters": filters,
     }

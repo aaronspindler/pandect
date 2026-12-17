@@ -138,7 +138,8 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         )
         self.assertNotContains(response, "Review background map provider")
 
-    def test_poi_actions_keep_the_selected_trip_and_its_filters(self):
+    @patch("core.case_search.hosted.hits")
+    def test_poi_actions_keep_the_selected_trip_and_its_filters(self, hosted):
         self.client.force_login(self.editor)
         filters = {
             "q": "Synthetic",
@@ -153,7 +154,11 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         }
         origin = {"from_trip": self.trip.pk} | filters
         detail_with_search = self.client.get(self.detail_url, filters)
-        self.assertContains(detail_with_search, "POI search is unavailable")
+        self.assertEqual(detail_with_search.context["query"], "Synthetic")
+        self.assertEqual(detail_with_search.context["points"], [])
+        self.assertContains(detail_with_search, "No matching POIs")
+        self.assertContains(detail_with_search, "Clear POI search")
+        self.assertNotContains(detail_with_search, "POI search is unavailable")
         self.assertEqual(
             detail_with_search.context["poi_clear_url"],
             reverse(
@@ -197,7 +202,13 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         poi = PointOfInterest.objects.get(person=self.person)
         poi_url = reverse("geo:poi_detail", args=(self.case.pk, poi.pk), query=origin)
         self.assertRedirects(created, poi_url)
-        self.enterContext(indexed(self.case, [("record", "poi", poi.pk)]))
+        # Search the newly added point without publishing it. Switching on
+        # related search must leave the trip's local map filter unchanged.
+        self.assertEqual(self.client.get(trip_url).context["points"][0]["url"], poi_url)
+        self.enterContext(indexed(self.case, []))
+        no_match = self.client.get(self.detail_url, filters | {"q": "Other place"})
+        self.assertEqual(no_match.context["points"], [])
+        self.assertContains(no_match, "No matching POIs")
         selected_trip = self.client.get(trip_url)
         self.assertEqual(selected_trip.context["points"][0]["url"], poi_url)
         detail = self.client.get(poi_url)
@@ -222,6 +233,7 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
             trip_url,
         )
         self.assertFalse(PointOfInterest.objects.filter(pk=poi.pk).exists())
+        hosted.assert_not_called()
 
     def test_unavailable_trip_origin_returns_to_filtered_map(self):
         self.state.current_generation = None
@@ -799,13 +811,13 @@ class PersonPOIMapTests(MapCaseFixtures, TestCase):
             0,
         )
 
-    def test_unavailable_poi_search_keeps_the_list_browsable(self):
+    def test_offline_poi_search_filters_local_records(self):
         self.client.force_login(self.viewer)
         response = self.client.get(self.url, {"q": "Unavailable search"})
-        self.assertEqual(response.context["poi_page"].paginator.count, 1)
-        self.assertContains(response, "POI search is unavailable")
+        self.assertEqual(response.context["poi_page"].paginator.count, 0)
+        self.assertNotContains(response, "POI search is unavailable")
         self.assertContains(response, "Clear POI search")
-        self.assertNotContains(response, "No matching POIs")
+        self.assertContains(response, "No matching POIs")
         self.assertNotContains(response, "Secret person")
 
     def test_poi_pagination_and_polar_coordinates_remain_explicit(self):

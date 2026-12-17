@@ -9,7 +9,7 @@ from playwright.sync_api import expect
 
 from cases.models import Case
 from config.tests.browser_base import BrowserTestCase
-from core.evidence_chat import ai
+from core.evidence_chat import ai, investigation, jobs, services
 from core.evidence_chat.checkpoints import evidence_versions, source_row
 from core.evidence_chat.corpus import discover
 from core.evidence_chat.tests.selected_fixtures import mixed_choices
@@ -348,6 +348,67 @@ class ChatBrowserTests(BrowserTestCase):
                     self.db(ChatTurn.objects.filter(question=draft).exists)
                 )
                 self.assertEqual(self.db(EvidenceChat.objects.count), 1)
+
+    def test_count_terms_can_be_edited_and_searched_locally(self):
+        self.mock_question_route()
+        with (
+            patch("core.evidence_chat.checkpoints.enqueue_turn"),
+            patch("core.case_search.hosted.search", return_value=[]),
+        ):
+            turn = services.submit_turn(
+                self.owner,
+                self.case.pk,
+                'How many records mention "driver"?',
+                submission_id=uuid4(),
+            )
+            turn = jobs._claim(turn.pk, turn.delivery_token)
+            investigation.step(turn, {"operation": "start"})
+        url = self.url(
+            "core:chat:reply",
+            case_id=self.case.pk,
+            chat_id=turn.chat_id,
+            turn_id=turn.pk,
+        )
+        for browser in self.engines:
+            with (
+                self.subTest(browser=browser),
+                self.browser_page(browser, java_script_enabled=False) as (_, page),
+            ):
+                self.sign_in(page)
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.goto(url)
+                expect(
+                    page.get_by_text("1 matching record · 1 occurrence")
+                ).to_be_visible()
+                term = page.get_by_role("textbox", name="Search term", exact=True)
+                expect(term).to_have_value("driver")
+                self.capture(page, browser, "local-count")
+                page.get_by_role("link", name="View all exact matches").press("Enter")
+                expect(page).to_have_url(re.compile("local_only=1"))
+                expect(page.get_by_text("1 occurrence in 1 record.")).to_be_visible()
+                page.goto(url)
+                term.fill("blank")
+                page.get_by_role("button", name="Search locally").press("Enter")
+                expect(page).to_have_url(re.compile("q=blank"))
+                self.assertIn("local_only=1", page.url)
+                self.assertNotIn("revision=", page.url)
+                expect(page.get_by_text("1 occurrence in 1 record.")).to_be_visible()
+                page.goto(
+                    self.url(
+                        "core:chat:detail", case_id=self.case.pk, chat_id=turn.chat_id
+                    )
+                )
+                page.set_viewport_size({"width": 320, "height": 844})
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+                follow_up = page.get_by_role("textbox", name="Follow-up question")
+                for field in (term, follow_up):
+                    expect(field).to_be_visible()
+                    self.assertGreater(field.bounding_box()["width"], 160)
+                follow_up.focus()
+                self.capture(page, browser, "follow-up-large-text")
 
     def test_offline_reader_opens_exact_source_with_javascript_disabled(self):
         ChatTurn.objects.bulk_create(

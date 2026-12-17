@@ -4,12 +4,16 @@ NOTICES = {
     "search_disabled": "External services are off for this case or installation.",
     "search_configuration": "Cloudflare AI Search needs an operator configuration.",
     "search_preparing": "Cloudflare is indexing this case. More passages may follow.",
+    "search_deadline": "Related search timed out. Try again.",
     "search_unavailable": "Cloudflare AI Search is unavailable. Try again later.",
     "search_original_missing": (
         "Search coverage is incomplete. An original file is missing."
     ),
     "search_storage_unavailable": (
         "Search coverage is incomplete. Check access to original files and retry."
+    ),
+    "search_quota": (
+        "Cloudflare search has reached a plan limit. Check capacity before retrying."
     ),
     "search_rate_limit": "Cloudflare AI Search is busy. Try again shortly.",
     "search_view_budget": "Search has reached its request limit. Try again shortly.",
@@ -38,7 +42,7 @@ def search_notice(code):
 def coverage_notice(index):
     if index.get("coverage_incomplete"):
         return "The case coverage check did not finish."
-    if index["reason"]:
+    if index.get("reason"):
         return index["reason"]
     counts = index.get("coverage", {})
     gaps = [
@@ -53,4 +57,4 @@ def coverage_notice(index):
     ]
     if gaps:
         return "Case sources · " + " · ".join(gaps) + "."
-    return index["label"] if index["status"] != "ready" else ""
+    return index.get("label", "") if index["status"] != "ready" else ""

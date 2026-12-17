@@ -370,7 +370,11 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                 expect(
                     page.get_by_role("heading", name=f"Delete DELETE-{engine}?")
                 ).to_be_visible()
-                page.get_by_role("checkbox").check()
+                page.get_by_role(
+                    "checkbox",
+                    name="I understand this permanently deletes this vehicle record.",
+                    exact=True,
+                ).check()
                 page.get_by_role("button", name="Permanently delete vehicle").click()
                 expect(
                     page.get_by_role("heading", name="Vehicles", exact=True)

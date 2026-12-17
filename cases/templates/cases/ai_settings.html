@@ -6,13 +6,31 @@
   {% endif %}
   <p>{% if airgap %}Saved case setting{% else %}Case setting{% endif %} · <strong>{% if case.external_ai_enabled %}Enabled{% else %}Disabled{% endif %}</strong></p>
   {% if not airgap and case.external_ai_enabled %}
-    {% if not hosted_search_configured and not evidence_chat_endpoint and not external_destinations %}
-      <p>External services are permitted. No search, chat or analysis destinations are configured.</p>
+    {% if not hosted_search_available and not evidence_chat_endpoint and not external_destinations %}
+      <p>External services are permitted. No search, chat or analysis destinations are available.</p>
     {% else %}
-      <p>Eligible case material may be sent for {% if hosted_search_configured %}Cloudflare AI Search{% if evidence_chat_endpoint or external_destinations %}, {% endif %}{% endif %}{% if evidence_chat_endpoint %}Evidence chat{% if external_destinations %} and {% endif %}{% endif %}{% if external_destinations %}configured processing tasks{% endif %}.</p>
+      <p>Eligible case material may be sent for {% if hosted_search_available %}Cloudflare AI Search{% if evidence_chat_endpoint or external_destinations %}, {% endif %}{% endif %}{% if evidence_chat_endpoint %}Evidence chat{% if external_destinations %} and {% endif %}{% endif %}{% if external_destinations %}configured processing tasks{% endif %}.</p>
     {% endif %}
   {% endif %}
   {% if case.external_ai_enabled %}<p>Providers may retain data they already received.</p>{% endif %}
+  {% if hosted_search_configured or has_search_index or case.search_index_deleted or search_cleanup_pending or legacy_search_retained %}
+    <h3>Private search index</h3>
+    {% if case.search_index_deleted %}
+      <p>Semantic search is off after a deletion request. {% if case.external_ai_enabled %}To rebuild, disable external services, then enable them again.{% else %}Enabling external services requests a fresh index when Cloudflare is available.{% endif %}</p>
+    {% elif hosted_search_configured %}
+      <p>When enabled, Pandect automatically sends all eligible case text and filtering metadata to Cloudflare AI Search. This includes notes and unreviewed AI suggestions. Original files stay in their current storage.</p>
+    {% endif %}
+    {% if has_search_index %}
+      <p>Disabling external services retains the private index. Enabling them again reconciles changes made while search was off.</p>
+      <p><a href="{% url 'cases:delete_search_index' case.pk %}">Delete search index</a></p>
+    {% endif %}
+    {% if search_cleanup_pending %}
+      <p><strong>Remote deletion pending.</strong> Cloudflare has yet to confirm removal. Cleanup waits while transfers are blocked.</p>
+    {% endif %}
+    {% if legacy_search_retained %}
+      <p>A previous search destination is inactive. Ask the operator to review any retained copies separately.</p>
+    {% endif %}
+  {% endif %}
   {% if remote_media %}<p>Remote file storage stays active at either setting.</p>{% endif %}
   <form method="post" action="{% url 'cases:case_ai_settings' case.pk %}">
     {% csrf_token %}
@@ -33,16 +51,15 @@
       {% if hosted_search_configured %}
         <div class="ai-destination">
           <h3>Cloudflare AI Search</h3>
-          <p>Private case index for eligible evidence passages, source descriptions, findings, reports, and case records. Legacy notes on people, vehicles, and places of interest can be indexed. Dated notes on Important items stay in Pandect.</p>
-          {% if hosted_search_bucket %}
-            <p class="muted">Search passages are staged under <code>ai-search/</code> in the private Cloudflare R2 bucket <strong>{{ hosted_search_bucket }}</strong>.</p>
-          {% endif %}
+          <p class="muted">Namespace <code>{{ hosted_search_namespace }}</code></p>
+          {% if search_question_ranking %}<p>Cloudflare Workers AI may compare searches with excerpts from any eligible source in this case to rank related results. This can incur additional charges.</p>{% endif %}
+          <p>Cloudflare receives search questions and stores derived text and metadata in a private case index. This can include evidence passages, descriptions, case records, reports, findings, legacy notes and dated notes on Important items.</p>
         </div>
       {% endif %}
       {% if evidence_chat_endpoint %}
         <div class="ai-destination">
           <h3>Evidence chat</h3>
-          <p>Questions, relevant passages, and findings go to the Cloudflare Agent and its configured model. Evidence chat excludes legacy notes.</p>
+          <p>Questions, relevant passages, and findings go to the Cloudflare Agent and its configured model. Relevant notes can be included. Unreviewed AI suggestions are labelled as hypotheses.</p>
           <p class="muted">{{ evidence_chat_endpoint }}</p>
         </div>
       {% endif %}

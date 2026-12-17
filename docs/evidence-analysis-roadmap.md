@@ -14,9 +14,11 @@ and runtime identities. Measure interpretation separately from quotation
 agreement. Mocked tests alone cannot establish quality.
 
 Evaluate paraphrases, negation, ambiguous references and irrelevant hits on
-representative sanitized cases. Current [search](cloudflare-search.md) retrieves
-source-linked passages per case, including on the All cases page. Future work
-includes broader event-date inference, entity resolution and extending the
+representative sanitized cases. [Case search](cloudflare-search.md) finds
+literal matches and related passages within the open case. Use the
+[retrieval exercise](validation.md#case-search-qualification) to check whether
+each result leads to the right source. Future work includes broader event-date
+inference, entity resolution and extending the
 [Investigation graph](analysis.md#investigation-graph) beyond saved citations.
 
 **Complete when:** investigators can inspect sources for every candidate link or
@@ -141,7 +143,7 @@ in a screenshot was sent.
 Upgrades do not start a bulk recheck. After upgrading the web app and workers,
 check each case with previously archived exports, individual imported records
 or screenshot sources. Finish or recover any
-[earlier recheck](cloudflare-search.md#recovery-and-withdrawal). A case owner
+[earlier recheck](cloudflare-search.md#indexing-and-recovery). A case owner
 or editor should then start a fresh run in
 **Processing → Recheck and resync index**. Wait for completion and verify that
 no removals remain pending.

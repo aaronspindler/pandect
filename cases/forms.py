@@ -2,6 +2,7 @@ from zoneinfo import available_timezones
 
 from allauth.account.models import EmailAddress
 from django import forms
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
@@ -17,6 +18,8 @@ from core.analysis.execution import (
 )
 from core.analysis.gateway import gateway_route_configured
 from core.analysis.model_catalog import reasoning_efforts
+from core.case_search import ranking
+from core.case_search.cloudflare import configured_destination
 
 from .models import Case, CaseInvitation, CaseMembership
 
@@ -239,6 +242,10 @@ class CaseAISettingsForm(forms.Form):
                 str(case.pk),
                 str(case.external_ai_revision),
                 case.external_ai_enabled,
+                case.search_index_deleted,
+                settings.PANDECT_AIRGAP,
+                configured_destination(),
+                ranking.execution(),
                 saved,
                 case.external_analysis_efforts,
             ],

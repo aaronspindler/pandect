@@ -15,6 +15,7 @@ from core.analysis.sightings import candidate_links
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.tests.testing import mock_worker_operation
 from core.analysis.worker import process_run
+from core.case_search.discovery import Discovery
 from core.evidence.deletion import plan_deletion
 from core.models import AnalysisResult, AnalysisReview, AnalysisRun, ImportantItem
 from core.tests.testing import EvidenceViewTestMixin
@@ -78,6 +79,34 @@ class SightingWorkflowTests(EvidenceViewTestMixin, TestCase):
             self.inspect_url("sighting_review", run),
             {"decision": decision, "revision": revision},
         )
+
+    def test_incomplete_search_labels_unfiltered_observations_and_context(self):
+        anchor = self.observation("Anchor observation", associated=True)
+        self.observation("Other observation", associated=True)
+        url = reverse("core:analysis:sighting_create", args=[self.case.pk])
+        notice = "The local search did not finish."
+        with patch(
+            "core.analysis.sighting_views.discover",
+            return_value=Discovery(notice=notice),
+        ):
+            page = self.client.get(url, {"q": "absent"})
+            self.assertContains(page, notice)
+            self.assertContains(page, "Unfiltered sources")
+            self.assertNotContains(page, "Exact matches")
+            self.assertContains(page, "Other observation")
+            context = self.client.post(
+                url,
+                {
+                    "anchor": f"person-location:{anchor.pk}",
+                    "submission_id": str(uuid4()),
+                    "browse_context": "search",
+                    "context_query": "absent",
+                    "local_only": "1",
+                },
+            )
+            self.assertContains(context, notice)
+            self.assertContains(context, "<legend>Other observation</legend>")
+            self.assertNotContains(context, "Exact match")
 
     def test_sighting_validation_links_to_the_direct_connection_fieldset(self):
         anchor = self.observation("Anchor observation", associated=True)

@@ -21,9 +21,10 @@ Organize people, vehicles, and records in private cases. Invite collaborators,
 compare conversations, inspect possible trips, and share selected evidence with
 source references.
 
-Built-in tools can extract text from documents and compare records with external
-services off. When configured services are on for the case, you can search case
-material, ask Evidence chat for cited answers, read scans, and transcribe recordings.
+With external services off, you can still extract text from documents, search a
+case for exact wording and compare records. When configured services are on for
+the case, you can find related passages, ask Evidence chat for cited answers,
+read scans and transcribe recordings.
 Pandect is available to self-host under the AGPL-3.0-only license. Managed hosting
 is planned.
 

@@ -37,6 +37,7 @@
     <ol class="chat-references" start="{{ matches_page.start_index }}">
     {% for item in matches_page %}<li>{% for citation in item.citations %}
       <a href="{% citation_link citation.url matches_citation_origin case.pk 'Back to reply' %}">{{ citation.label }}</a>
+      {% if citation.origin %}<span class="chat-meta"> · {{ citation.origin }}</span>{% endif %}
       {% if citation.original_url %}<a class="record-link" href="{% citation_link citation.original_url matches_citation_origin case.pk 'Back to reply' %}">Open original record</a>{% endif %}
       <blockquote>{{ citation.quote }}</blockquote>
     {% empty %}This match is unavailable because its source could not be verified.{% endfor %}</li>{% endfor %}

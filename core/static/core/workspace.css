@@ -115,9 +115,9 @@
   right:auto;
 }
 
-@container collection-toolbar (max-width:20rem) {
-  .evidence-search-row { flex-wrap:wrap; }
-  .evidence-search-row > .collection-query { flex-basis:100%; flex-wrap:wrap; }
+@container collection-toolbar (max-width:22rem) {
+  .evidence-search-row { flex-wrap:wrap; align-items:center; }
+  .evidence-search-row > .collection-query { flex-basis:11rem; flex-wrap:wrap; }
   .evidence-search-row .collection-query > label {
     position:static;
     flex-basis:100%;

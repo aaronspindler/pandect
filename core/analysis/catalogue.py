@@ -1,9 +1,9 @@
 """Complete, case-scoped browsing of retained finding projections."""
 
-from itertools import batched
 from urllib.parse import urlencode
 
 from django import forms
+from django.apps import apps
 from django.conf import settings
 from django.core.paginator import Paginator
 from django.db import transaction
@@ -17,7 +17,7 @@ from django.db.models import (
     TextField,
     Value,
 )
-from django.db.models.functions import Cast
+from django.db.models.functions import Cast, Greatest, StrIndex, Substr
 from django.http import Http404
 
 from core.analysis.address_estimates import address_estimate
@@ -38,7 +38,7 @@ from core.analysis.passages import (
     with_cited_original_text,
 )
 from core.analysis.presentation import participant_names, participant_text
-from core.analysis.projection import finding_values, is_timing_only
+from core.analysis.projection import is_timing_only
 from core.analysis.published import (
     IDENTIFIER_WARNINGS,
     SUCCESSFUL,
@@ -50,8 +50,12 @@ from core.analysis.published import (
     unqualified_identifiers,
 )
 from core.analysis.ranking import rank_findings
+from core.analysis.report_suggestions_v1 import (
+    publish_details,
+    publish_rows,
+    search_details_query,
+)
 from core.analysis.sources import original_text_range
-from core.case_search.discovery import discover
 from core.evidence.queries import person_evidence, scoped_evidence
 from core.evidence.source_clocks import message_event_time
 from core.evidence.types import KIND_LABELS, KINDS
@@ -139,37 +143,9 @@ def project_result(result):
             or not is_run_detail(operation, item)
         )
     )
-    published = False
-    for chunk in batched(items, 500, strict=False):
-        findings = [
-            AnalysisFinding(
-                case_id=result.case_id,
-                result=result,
-                item_index=index,
-                **finding_values(operation, item, inputs=inputs),
-            )
-            for index, item in chunk
-        ]
-        AnalysisFinding.objects.bulk_create(findings, batch_size=500)
-        references = (
-            AnalysisFindingSource(
-                case_id=result.case_id,
-                finding=finding,
-                source_id=key,
-                kind=inputs[key]["kind"],
-                evidence_id=inputs[key]["evidence_id"],
-                attachment_id=inputs[key].get("attachment_id"),
-                source_sha256=inputs[key]["sha256"],
-            )
-            for finding, (_, item) in zip(findings, chunk, strict=True)
-            for key in dict.fromkeys(item.get("source_ids", []))
-            if key in inputs
-        )
-        for source_chunk in batched(references, 500, strict=False):
-            AnalysisFindingSource.objects.bulk_create(source_chunk, batch_size=500)
-        published = True
-    if published:
+    if publish_rows(apps, result, items, inputs):
         materialize_catalogue_visibility(result.findings.all())
+    publish_details(apps, result)
 
 
 class FindingScopeForm(forms.Form):
@@ -274,6 +250,8 @@ def finding_queryset(
     person=None,
     labels=None,
     include_run_details=False,
+    include_search_details=False,
+    through=None,
     case_wide_latest=False,
 ):
     """Return filtered items before pagination."""
@@ -286,11 +264,22 @@ def finding_queryset(
         result__run__case=case,
         result__run__status__in=SUCCESSFUL,
         hidden_from_catalogue=False,
-        catalogue_visibility__in=visibility,
     ).filter(
         Q(result__run__previous_run__isnull=True)
         | Q(result__run__previous_run__case=case)
     )
+    visible = Q(catalogue_visibility__in=visibility)
+    if include_search_details:
+        queryset = queryset.alias(search_item=raw_finding_item())
+        visible |= search_details_query()
+        # Geocoding publishes its coordinate candidates as run details. Keep
+        # them out of ordinary Findings and exclude lookup diagnostics.
+        visible |= Q(
+            catalogue_visibility=AnalysisFinding.CatalogueVisibility.RUN_DETAIL,
+            result__run__operation="geocode_locations",
+            search_item__values__has_keys=["latitude", "longitude"],
+        )
+    queryset = queryset.filter(visible)
     if filters.get("history") != "all":
         if case_wide_latest:
             queryset = queryset.filter(
@@ -304,8 +293,17 @@ def finding_queryset(
             )
     if filters.get("weak") != "1":
         queryset = queryset.exclude(TIMING_ONLY_FINDINGS)
-    if filters.get("q"):
-        queryset = queryset.filter(pk__in=filters.get("finding_ids", ()))
+    if query := filters.get("q"):
+        if "finding_ids" in filters:
+            queryset = queryset.filter(pk__in=filters["finding_ids"])
+        else:
+            # The latest/all-runs scope belongs to this catalogue. Use its retained
+            # field projection so earlier results are searchable when requested.
+            from core.case_search.exact import fold
+
+            queryset = queryset.alias(matching_text=fold("search_text")).filter(
+                matching_text__contains=query.casefold()
+            )
     if method := filters.get("method"):
         queryset = queryset.filter(result__run__operation=method)
     if labels is not None:
@@ -332,7 +330,12 @@ def finding_queryset(
                 )
             sources = sources.filter(related)
         queryset = queryset.filter(Exists(sources))
-    return queryset.exclude(result_id__in=archived_result_ids(case)).order_by(
+    # Search verifies the complete input set, including imported children
+    # whose source export has been withdrawn since the question's cutoff.
+    unavailable = archived_result_ids(
+        case, through=through, include_imports=include_search_details
+    )
+    return queryset.exclude(result_id__in=unavailable).order_by(
         "-result__run__created_at", "-result__run_id", "item_index", "pk"
     )
 
@@ -661,10 +664,6 @@ def catalogue_page(
     form = CatalogueForm(params, case=case)
     valid = form.is_valid()
     filters = form.cleaned_data if valid else {}
-    results = discover(case, actor, filters.get("q"), kind="finding")
-    if results.notice:
-        filters = {key: value for key, value in filters.items() if key != "q"}
-    filters["finding_ids"] = results.findings
     case_wide = (
         person is None
         and labels is None
@@ -696,8 +695,12 @@ def catalogue_page(
     by_value = filters.get("sort") == "value"
     if by_value or filters.get("evidence"):
         queryset = rank_findings(queryset, case, by_value=by_value)
+    excerpt = F("preview")
+    if valid and (term := filters.get("q")):
+        offset = StrIndex("matching_text", Value(term.casefold()))
+        excerpt = Substr("search_text", Greatest(offset - 80, Value(1)), 300)
     queryset = queryset.annotate(
-        excerpt=F("preview"),
+        excerpt=excerpt,
         run_id=F("result__run_id"),
         important=marked_finding(case),
     ).only("id", "case_id", "result_id", "item_index", "label", "weak", "preview")
@@ -712,10 +715,6 @@ def catalogue_page(
     page.object_list = finding_rows(
         case, page.object_list, show_weak=show_timing_only, navigation=navigation
     )
-    if results.findings:
-        for row in page.object_list:
-            if not row["unavailable"]:
-                row["excerpt"] = results.findings.get(str(row["id"]), row["excerpt"])
     visibility_query = query.copy()
     if show_timing_only:
         visibility_query.pop("weak", None)
@@ -743,7 +742,6 @@ def catalogue_page(
         "page_obj": page,
         "rows": page.object_list,
         "timing_only_count": timing_only_count,
-        "search_notice": results.notice,
         "show_timing_only": show_timing_only,
         "timing_visibility_url": "?" + urlencode(visibility_query),
         "pagination_query": query,

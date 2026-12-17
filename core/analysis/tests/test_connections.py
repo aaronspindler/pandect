@@ -309,46 +309,26 @@ class ConnectionTests(EvidenceViewTestMixin, TestCase):
             1,
         )
 
-    def test_disabled_search_keeps_scoped_groups_and_structural_filters(self):
+    def test_offline_identifier_search_applies_scoped_local_filters(self):
         self.match(self.note)
         self.match(self.text())
         self.case.external_ai_enabled = False
         self.case.save(update_fields=["external_ai_enabled"])
-        response = self.client.get(self.url, {"q": "old", "identifier_type": "email"})
-        self.assertNotContains(response, "Find an identifier")
-        self.assertContains(response, "Showing identifiers without keyword filtering")
+        response = self.client.get(
+            self.url, {"q": "shared", "identifier_type": "email"}
+        )
+        self.assertContains(response, "Find an identifier")
+        self.assertNotContains(
+            response, "Showing identifiers without keyword filtering"
+        )
         self.assertContains(response, "Clear search")
         self.assertEqual(len(response.context["groups"]), 1)
-        narrowed = self.client.get(self.url, {"q": "old", "identifier_type": "phone"})
+        narrowed = self.client.get(
+            self.url, {"q": "shared", "identifier_type": "phone"}
+        )
         self.assertEqual(len(narrowed.context["groups"]), 0)
 
     def test_identifier_filter_searches_actual_values_and_preserves_group_scope(self):
-        from unittest.mock import patch
-
-        from core.case_search.discovery import Discovery
-        from core.models import AnalysisFinding
-
-        def search_results(case, actor, query, **kwargs):
-            found = Discovery()
-            if query == "shared":
-                found.findings.update(
-                    {
-                        str(pk): query
-                        for pk in AnalysisFinding.objects.filter(case=case).values_list(
-                            "id", flat=True
-                        )
-                    }
-                )
-            return found
-
-        from core.case_search.tests.fixtures import CONFIG
-
-        self.enterContext(self.settings(PANDECT_CLOUDFLARE_SEARCH=CONFIG))
-        self.case.external_ai_enabled = True
-        self.case.save(update_fields=["external_ai_enabled"])
-        self.enterContext(
-            patch("core.analysis.connections.discover", side_effect=search_results)
-        )
         self.match(self.note)
         self.match(self.text())
         response = self.client.get(

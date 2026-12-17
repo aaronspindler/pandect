@@ -21,6 +21,10 @@
       ([name, value]) => value.length <= 500 && (accountFilters.has(name) ||
         (Object.hasOwn(selectors, name) && new RegExp("^(?:" + selectors[name] + ")$").test(value)))
     ));
+    const search = document.getElementById("case-search");
+    if (query.size && search && current.pathname === new URL(search.action).pathname) {
+      query.set("local_only", "1");
+    }
     const anchor = /^#[a-zA-Z0-9_-]{1,100}$/.test(current.hash) ? current.hash : "";
     const destination = current.pathname + (query.size ? "?" + query : "") + anchor;
     const accountUrl = new URL(accountLink.href);
@@ -98,7 +102,8 @@
   function acceptPage(page) {
     return page.body.dataset.workspaceCase === caseId && !needsDocument(page) &&
       page.getElementById("main-content") &&
-      !!page.getElementById("case-search") === !!document.getElementById("case-search");
+      page.getElementById("case-search")?.elements.local_only.type ===
+        document.getElementById("case-search")?.elements.local_only.type;
   }
   function applyPage(page, url, {restore, preserve, keepList}) {
     const oldMain = document.getElementById("main-content");
@@ -137,6 +142,7 @@
     if (search && new URL(search.action).pathname === url.pathname) {
       const incomingQuery = page.getElementById("case-search-query");
       if (incomingQuery) search.elements.q.value = incomingQuery.value;
+      search.elements.local_only.checked = page.getElementById("case-search").elements.local_only.checked;
     }
     const versions = page.getElementById("case-activity-versions");
     if (versions) document.querySelector(".case-header").prepend(versions);
@@ -180,7 +186,7 @@
     try {
       await htmx.ajax("GET", url.pathname + url.search, {
         source: driver, target: region || "#main-content",
-        headers: live ? {"X-Pandect-Live": "1"} : {},
+        headers: live ? {"X-Pandect-Live": "1"} : restore || preserve ? {"X-Pandect-Restore": "1"} : {},
         handler: (_, {xhr}) => {
           if (superseded() || document.querySelector("dialog[open]")) return;
           if (xhr.status !== 200 || new URL(xhr.responseURL).pathname !== url.pathname) return;

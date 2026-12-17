@@ -6,10 +6,9 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 
 from cases.models import Case
-from core.case_search.cloudflare import HostedSearchError, configured_destination
+from core.case_search.cloudflare import configured_destination
 from core.case_search.indexing import prepare_case_search, search_index_status
-from core.case_search.lifecycle import enqueue
-from core.case_search.r2 import configured_source
+from core.case_search.lifecycle import enqueue, queue_discovery
 from core.models import HostedSearchIndex
 
 
@@ -22,25 +21,35 @@ class Command(BaseCommand):
         parser.add_argument("--retry", action="store_true")
         parser.add_argument("--confirm-interrupted", type=UUID, metavar="TOKEN")
         parser.add_argument("--cleanup", action="store_true")
-        parser.add_argument("--use-r2", action="store_true")
+        parser.add_argument(
+            "--initialize",
+            action="store_true",
+            help="Queue discovery of uninitialized enabled cases after an upgrade.",
+        )
 
     def handle(
-        self, *, case_id, status, retry, confirm_interrupted, cleanup, use_r2, **options
+        self,
+        *,
+        case_id,
+        status,
+        retry,
+        confirm_interrupted,
+        cleanup,
+        initialize,
+        **options,
     ):
-        if use_r2:
-            if not case_id or status or retry or confirm_interrupted or cleanup:
-                raise CommandError("Use --use-r2 with a single --case.")
-            destination = configured_destination()
-            try:
-                if not destination or not configured_source(destination["account"]):
-                    raise CommandError("Configure the private R2 search source first.")
-            except HostedSearchError as exc:
-                raise CommandError(
-                    "The R2 search configuration is incomplete."
-                ) from exc
+        if initialize:
+            if case_id or status or retry or confirm_interrupted or cleanup:
+                raise CommandError("Use --initialize on its own.")
+            if queue_discovery():
+                self.stdout.write("Queued discovery of enabled private indexes.")
+            return
         if cleanup:
             if settings.PANDECT_AIRGAP:
                 raise CommandError("The installation is in air-gap mode.")
+            destination = configured_destination()
+            if not destination:
+                raise CommandError("Configure Cloudflare AI Search first.")
             with transaction.atomic():
                 retired = HostedSearchIndex.objects.select_for_update().filter(
                     ~Exists(
@@ -50,6 +59,9 @@ class Command(BaseCommand):
                         )
                     ),
                     retired=True,
+                    cleanup_requested=True,
+                    r2_bucket="",
+                    account=destination["account"],
                 )
                 if case_id:
                     retired = retired.filter(case_key=case_id)
@@ -62,22 +74,31 @@ class Command(BaseCommand):
             return
         if (status or confirm_interrupted) and not case_id:
             raise CommandError("Select a case with --case.")
-        cases = Case.objects.filter(external_ai_enabled=True).select_related("owner")
+        cases = Case.objects.select_related("owner")
         if case_id:
             cases = cases.filter(pk=case_id)
         if status:
             for receipt in HostedSearchIndex.objects.filter(
                 case_key=case_id, retired=True
             ):
-                self.stdout.write(
-                    f"Private instance cleanup {receipt.status}. {receipt.error_code}"
-                )
+                if receipt.cleanup_requested:
+                    self.stdout.write(
+                        f"Private instance cleanup {receipt.status}. "
+                        f"{receipt.error_code}"
+                    )
+                else:
+                    self.stdout.write("Previous instance retained for operator review.")
             for case in cases:
                 state = search_index_status(case)
                 self.stdout.write(
                     f"{state['label']} Complete passages: {state['passages']}. "
                     f"Delivery: {state['token']}"
                 )
+                if excess := state.get("verification_excess"):
+                    self.stdout.write(
+                        "Current passages exceed the inventory verification "
+                        f"limit by {excess}."
+                    )
             return
         count = sum(
             prepare_case_search(
@@ -85,8 +106,7 @@ class Command(BaseCommand):
                 case.owner,
                 retry=retry,
                 interrupted_token=confirm_interrupted,
-                use_r2=use_r2,
             )
-            for case in cases.iterator()
+            for case in cases.filter(external_ai_enabled=True).iterator()
         )
         self.stdout.write(f"Queued {count} private search indexes.")

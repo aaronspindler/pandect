@@ -129,6 +129,135 @@ CI runs after upload. On failure, keep material local and remove it from every
 outgoing commit before pushing; later deletion is insufficient. Do not force-push
 or rewrite shared history as routine validation.
 
+## Case search qualification
+
+Use isolated PostgreSQL 18 databases. Test a fresh install and two upgrades
+with synthetic records. Start one at `core.0067_hosted_search_source_availability`
+and the other at `core.0069_report_suggestion_search`. Verify that
+`core.0070_merge_search` joins both histories with all earlier operations
+applied once. Check source availability, versions, review reasons, saved citations,
+interrupted deliveries and deletion holds. Keep real credentials out of all
+three runs. Exercise local search with transport and remote storage probes set to
+fail on every call.
+
+```sh
+uv run --locked --env-file .env python manage.py test --settings=config.tests.settings --noinput core.case_search.tests core.evidence_chat.tests
+uv run --locked --env-file .env python manage.py test --settings=config.tests.settings --noinput core.case_search.tests.qualification
+```
+
+The second command is an opt-in exercise over 1,200 generated messages. It
+compares groups of 4, 8 and 16, counts files and UTF-8 bytes, checks every
+message and speaker and reports how many of the 40 labelled exchanges stayed
+together. This measures grouping and attribution only.
+
+For a load trial, generate 100,000 and then one million messages. Compare
+record and occurrence totals and original offsets with an independent literal
+scan. Include a frequent word, a selective word, an absent term, a short name,
+punctuation, overlapping starts and Unicode text. Check the query plan, peak
+memory, first page time and final count time. Repeat during edits, imports
+and revocation. A changed source set must invalidate suspended counts.
+Compare a grouped conversation under **All records** and **Messages**.
+Verify that a slow collection filter shows a notice and offers a complete
+local search without presenting a partial count as final.
+
+With separate approval for a provider trial, run the same fixed questions
+from [the synthetic exercise](../core/case_search/tests/qualification.py)
+in an isolated namespace. Check the first ten verified passages against the
+labelled message bodies. Score a passage only when its visible or expandable
+citation leads to a labelled message and quotes its body. Report preview
+hits separately. Verify sender, timestamp, original, quoted range and case
+for every message. When qualifying passage ranking, require the complete
+labelled reply for all 40 answerable questions in the first ten passages
+without adding unrelated passages to any question. Verify that the
+comparison makes at most one model attempt per lookup. Keep the original
+labels and grouping fixed. Compare both versions on the same completed
+synthetic index. When cited context fills early slots, verify that a
+literal hit survives the cutoff and other previews keep their order.
+Check eligibility in both selection forms even when the list of ranked
+citations stays the same size. With a full list, test adding a second
+message when the last citation adds one original, several originals or
+none. Include a reference to the same original from a report that the
+picker excludes. Check that Chat keeps its individual citations.
+
+Record lost hits and count passages without a labelled body in the
+first ten and across the full page. Count every result on
+questions about absent facts and check how many such questions receive any
+results. Report ambiguous questions separately. Repeat with paraphrases
+and related absent facts chosen before testing. Inspect each miss and any
+increase in irrelevant results. Freeze the code before opening an independently
+prepared set of new conversations and absent details. Report that result
+separately, including failures. Record the model route, attempts, token usage,
+latency and unavailable comparisons. Test the opt-out and invalid quotations
+without sending any case material.
+
+Score the same 40 complete replies separately among Evidence Chat’s six
+related sources and the evidence picker’s 50 sources. A lead-in alone or
+an expandable case result cannot satisfy either check. Count every
+individual citation outside the labelled exchange as unrelated. Require
+no per-question increases and no lost replies. Check both orders of
+context and reply, repeated wording, a partly filled final round, and
+questions about absent details. Compare identical provider responses
+when isolating local ordering from variation in model output. Verify the
+actual Chat turn cutoff and saved source windows separately from generated
+answers. Also score the selectable checkboxes in both the packet and
+analysis pickers. Verify that eligible related originals keep their search
+order across types before the 25-choice limit, including when an older reply
+competes with more recent originals. Confirm that a stale or ineligible hit
+cannot take up a place.
+
+Repeat paired comparisons across original text, conversations, transcripts,
+extractions, file descriptions, records, findings, notes, review reasons
+and AI suggestions. Rotate identical facts and distractors through several
+formats. Include short phrases, multilingual questions, punctuation changes,
+missing details and multi-source questions. Seal the implementation before
+opening independently prepared topics. Preserve labels, complete failures,
+candidate fingerprints and per-question gains and losses. Report the
+proportion of unrelated first results and total unrelated results by path.
+Separate any older requests requiring a different provider ranking.
+
+Check long windows and Unicode offsets. Test that titles and other fields
+cannot push the end of a short matched value out of the citation. Check
+partial fields and values longer than the excerpt separately. Try to
+replace a body citation with a metadata suggestion. Verify that Pandect
+rejects the whole pair and still allows direct metadata matches and
+chunks containing only metadata. Check that a partial match in a title
+cannot hide a body citation, including when comparison is off. Showing
+the body must not give the metadata match body priority at the cutoff. Only the
+explicitly quoted members of a weaker passage can enter the individual
+source budget.
+Check that repeated excerpts cannot supply a quotation or shift its
+citation. Preserve an ordinary standalone answer, the context of a brief
+reply and each matching version alongside its parent. Reversing selected
+passage numbers must preserve their relative vector order. Include
+repeated source windows in a full six-slot Chat ranking. Test a partial
+round of replies with shorter answers, a matching preview and ties across
+passages, with comparison on and off. Compare both displayed citations
+and saved context. Verify ties across workers when a finding cites
+multiple originals.
+
+Validate the native JSON envelope, malformed verdicts and invalid sources
+in Chat. Include contradicted and unstated details, a value attributed to
+the wrong property and a cited window trimmed from verification.
+Try to insert an unsupported detail through a clarification or an
+uncited next check alongside a valid answer. Check a supported claim,
+a true but unrelated claim, conflicting accounts and a question supported
+only by an unreviewed suggestion. Check that each proposed answer phrase
+belongs to the draft and that its basis is present in that claim’s quotes.
+Include a copied value paired with the wrong phrase in the same quote and
+a supported translation. Require one relevance decision and one support
+decision per claim in a single verification request. Count complete
+and partial answers, correct abstentions, withheld claims, unrelated answers,
+unsupported claims and failed turns separately. Record the boundary
+between local orchestration and live provider calls.
+
+Require correct citations and zero unexpected transfers or cross-case
+disclosures. Simulate timeouts, duplicate deliveries, throttling, quota
+exhaustion, edits, withdrawal and confirmed deletion. Then pace 1,500
+synthetic uploads across multiple five-minute windows. Measure time to first
+usable result and complete coverage, the 95th percentile of search latency,
+usage and total cost. Agree a release budget before widening the pilot.
+See [private case search](cloudflare-search.md) for capacity and rollback.
+
 ## Evidence chat qualification
 
 Use the [fictional retrieval and interpretation exercise](retrieval-qualification.md)

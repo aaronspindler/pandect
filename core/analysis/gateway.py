@@ -3,11 +3,13 @@
 import logging
 import re
 import time
+from dataclasses import dataclass
 from functools import partial
 from http.client import HTTPException
 from threading import BoundedSemaphore
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener
+from uuid import UUID
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
@@ -17,7 +19,7 @@ from django.http import Http404
 from core.analysis import chat_usage
 from core.analysis.capacity import reserve_inference
 from core.analysis.errors import AnalysisError
-from core.analysis.execution import gateway_execution
+from core.analysis.execution import STRUCTURED_CHAT_ADAPTER, gateway_execution
 from core.analysis.http import NoRedirect, bounded_transport, provider_failure_status
 from core.analysis.inference_payloads import decode_json, encode_json, evidence_messages
 from core.analysis.model_catalog import (
@@ -39,7 +41,9 @@ def _inference_target(usage):
         return f"AnalysisRun/{usage.run_id}"
     if usage.chat_turn_id:
         return f"ChatTurn/{usage.chat_turn_id}"
-    return f"DailyConversationReport/{usage.daily_report_id}"
+    if usage.daily_report_id:
+        return f"DailyConversationReport/{usage.daily_report_id}"
+    return f"Case/{usage.case_id}"
 
 
 def gateway_configured(purpose, operation):
@@ -189,8 +193,18 @@ def _exchange(request, timeout, limit):
         return None, (error.code, *provider_failure_status(error))
 
 
+@dataclass(frozen=True)
+class SearchRanking:
+    actor_id: UUID
+    execution: dict
+    deadline: float
+
+
 class GatewayClient:
-    def __init__(self, run, authorize, *, chat_turn=None, daily_report=None):
+    def __init__(
+        self, run, authorize, *, chat_turn=None, daily_report=None, ranking=None
+    ):
+        self.ranking = ranking
         self.run = run
         self.authorize = authorize
         self.chat_turn = chat_turn
@@ -199,6 +213,8 @@ class GatewayClient:
         self.deadline = getattr(chat_turn, "gateway_deadline", None)
         if chat_turn is not None and self.deadline is None:
             self.deadline = time.monotonic() + chat_usage.CALLBACK_MODEL_SECONDS
+        if ranking is not None:
+            self.deadline = min(self.deadline or ranking.deadline, ranking.deadline)
 
     def _timeout(self, execution):
         timeout = execution["timeout"]
@@ -209,6 +225,8 @@ class GatewayClient:
         return timeout
 
     def _execution(self):
+        if self.ranking is not None:
+            return self.ranking.execution
         context = self.chat_turn or self.daily_report
         execution = (
             context.execution if context else self.run.parameters.get("_execution")
@@ -225,6 +243,9 @@ class GatewayClient:
                 "chat_turn": self.chat_turn,
                 "operation": "evidence_chat",
             }
+        elif self.ranking is not None:
+            actor_id = self.ranking.actor_id
+            usage_context = {"operation": "search_query"}
         elif self.daily_report is not None:
             actor_id = case.owner_id
             usage_context = {
@@ -257,7 +278,7 @@ class GatewayClient:
             raise AnalysisError("gateway_not_configured")
         timeout = self._timeout(execution)
         url, headers = endpoint_and_headers(execution)
-        if self.chat_turn is not None:
+        if self.deadline is not None:
             headers["cf-aig-request-timeout"] = str(timeout * 1000)
         headers["Content-Type"] = content_type
         request = Request(url, data=body, headers=headers, method="POST")
@@ -336,7 +357,7 @@ class GatewayClient:
         execution = self._execution()
         external = (
             execution.get("location") == "external"
-            if self.chat_turn is not None or self.daily_report is not None
+            if self.run is None
             else self.run.external_processing
         )
         if not external:
@@ -371,7 +392,8 @@ class GatewayClient:
         if len(body) > execution["max_request_bytes"]:
             raise AnalysisError("gateway_input_limit")
         request_size = len(body)
-        for attempt in range(2):
+        attempts = 1 if self.ranking is not None else 2
+        for attempt in range(attempts):
             if attempt:
                 time.sleep(1)
             with transaction.atomic():
@@ -379,8 +401,9 @@ class GatewayClient:
                 self._timeout(execution)
                 reservation = chat_usage.reserve(
                     self.chat_turn,
-                    "answer",
+                    "search" if self.ranking is not None else "answer",
                     request_size,
+                    execution=execution,
                     output_limit=payload.get(output_key, 0),
                 )
                 if reservation:
@@ -409,7 +432,7 @@ class GatewayClient:
                         or (provider == "anthropic" and status == 529)
                     )
                     if (
-                        attempt == 0
+                        attempt + 1 < attempts
                         and retryable
                         and (
                             self.deadline is None
@@ -522,13 +545,25 @@ class GatewayClient:
         return value["text"].strip(), value["partial"]
 
     def infer(self, prompt, schema):
-        try:
-            messages = evidence_messages(prompt, schema)
-        except ValueError, TypeError, RecursionError:
-            raise AnalysisError("gateway_invalid_input") from None
         execution = self._execution()
         api = execution["api"]
-        if api == "messages":
+        # Native Workers AI JSON mode accepts the schema as a request field
+        # and can return the decoded object. Keep other route contracts intact.
+        structured = (
+            self.chat_turn is not None
+            and execution.get("adapter_version") == STRUCTURED_CHAT_ADAPTER
+            and schema is not None
+        )
+        try:
+            messages = evidence_messages(prompt, None if structured else schema)
+        except ValueError, TypeError, RecursionError:
+            raise AnalysisError("gateway_invalid_input") from None
+        if structured:
+            payload = {
+                "messages": messages,
+                "response_format": {"type": "json_schema", "json_schema": schema},
+            }
+        elif api == "messages":
             payload = {"system": messages[0]["content"], "messages": messages[1:]}
         else:
             payload = {"input" if api == "responses" else "messages": messages}
@@ -541,6 +576,8 @@ class GatewayClient:
             response = self._anthropic_text(result)
         else:
             response = result.get("response")
+            if structured and isinstance(response, dict):
+                return response
         if not isinstance(response, str):
             raise AnalysisError("gateway_invalid_response")
         if api == "workers-ai":
@@ -554,6 +591,17 @@ class GatewayClient:
         except ValueError, RecursionError:
             raise AnalysisError("gateway_invalid_response") from None
         if not isinstance(value, (dict, list) if api == "workers-ai" else dict):
+            raise AnalysisError("gateway_invalid_response")
+        return value
+
+    def chat_json(self, payload):
+        """Require one complete text answer with no tool calls."""
+        result = self.request("text", payload)
+        try:
+            value = decode_json(self._chat_text(result))
+        except ValueError, TypeError, RecursionError:
+            raise AnalysisError("gateway_invalid_response") from None
+        if not isinstance(value, dict):
             raise AnalysisError("gateway_invalid_response")
         return value
 

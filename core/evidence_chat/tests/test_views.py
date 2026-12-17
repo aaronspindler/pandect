@@ -464,6 +464,42 @@ class ChatViewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(reader.context["citation_back_url"], reply)
         self.assertContains(reader, ">Back to reply</a>")
 
+    def test_note_on_count_remains_readable_without_exposing_a_stale_total(self):
+        from core.case_search import exact
+        from core.evidence_chat.services import reply_available
+
+        source = self.text()
+        self.form_data["question"] = "How many records mention café?"
+        turn = self._ask()
+        turn.status = "complete"
+        turn.plan["exact_count"] = {
+            "query": "café",
+            "record_type": "",
+            "body_only": False,
+            "records": 1,
+            "occurrences": 1,
+            "complete": True,
+            "missing": 0,
+        }
+        turn.answer = {"summary": "1 matching record · 1 occurrence"}
+        turn.save(update_fields=["status", "plan", "answer"])
+        self.assertTrue(reply_available(turn))
+        mark = reverse("core:important:mark_reply", args=[self.case.pk, turn.pk])
+        self.assertEqual(self.client.post(mark, {"action": "mark"}).status_code, 302)
+        saved = ImportantItem.objects.get(chat_turn=turn)
+        notes = reverse("core:important:notes", args=[self.case.pk, saved.pk])
+        note = "Visit the café to confirm."
+        self.assertEqual(self.client.post(notes, {"body": note}).status_code, 302)
+        self.assertContains(self.client.get(notes), note)
+        self.assertFalse(reply_available(turn))
+        reply = reverse("core:chat:reply", args=[self.case.pk, turn.chat_id, turn.pk])
+        self.assertNotContains(self.client.get(reply), turn.answer["summary"])
+        current = exact.search(self.case, self.users["owner"], "café")
+        self.assertEqual((current.records, current.occurrences), (2, 2))
+        self.client.post(self.url("archive", source))
+        self.assertEqual(self.client.get(notes).status_code, 404)
+        self.assertFalse(exact.search(self.case, self.users["owner"], note).hits)
+
     def test_marks_and_notes_validate_the_whole_reply(self):
         source = self.text()
         locator = next(

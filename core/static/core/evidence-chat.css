@@ -135,6 +135,14 @@
 .chat-reply-body > :last-child { margin-bottom: 0; }
 .chat-answer, .chat-references blockquote { white-space: pre-wrap; }
 .chat-reply-actions { margin-block: .5rem 0; }
+.chat-count {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-block-end: .5rem;
+}
+.chat-count input[type="text"] { flex: 1 1 12rem; min-width: 0; }
 
 .chat-activity, .chat-sources {
   margin-block: .75rem;
@@ -251,9 +259,9 @@
 .chat-scope { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block-end: .5rem; }
 .chat-scope select { width: auto; max-width: 100%; }
 .chat-compose-box {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
   gap: .5rem;
   padding: .5rem;
   border: 1px solid var(--boundary);
@@ -262,7 +270,7 @@
 }
 .chat-compose-box:focus-within { border-color: var(--accent); }
 .chat-compose-box textarea {
-  width: 100%;
+  flex: 1 1 10rem;
   min-height: 44px;
   max-height: 12rem;
   padding: .5rem;
@@ -270,7 +278,7 @@
   resize: vertical;
 }
 .chat-compose-box textarea:focus-visible { outline-offset: -2px; }
-.chat-compose-box .button { border-radius: .75rem; }
+.chat-compose-box .button { margin-inline-start: auto; border-radius: .75rem; }
 .chat-composer-meta { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; column-gap: .75rem; }
 .chat-sharing { display: inline-flex; align-items: center; gap: .375rem; margin-block: .5rem .25rem; color: var(--secondary); font-size: .875rem; }
 .chat-sharing .icon { width: 1rem; height: 1rem; }

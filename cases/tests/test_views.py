@@ -440,6 +440,7 @@ class CaseInterfaceTests(TestCase):
     @override_settings(
         PANDECT_AI_GATEWAY=AUTO_OPENAI,
         PANDECT_CLOUDFLARE_SEARCH={
+            "direct_enabled": True,
             "account": "a" * 32,
             "namespace": "production",
             "token": "synthetic",
@@ -458,11 +459,12 @@ class CaseInterfaceTests(TestCase):
         self.case.save(update_fields=("external_ai_enabled",))
         page = self.client.get(self.url("case_settings"))
         self.assertContains(page, "https://agent.example.test")
+        self.assertContains(page, "legacy notes and dated notes on Important items")
         self.assertContains(
-            page, "Legacy notes on people, vehicles, and places of interest"
+            page, "Unreviewed AI suggestions are labelled as hypotheses"
         )
-        self.assertContains(page, "Dated notes on Important items stay in Pandect.")
-        self.assertContains(page, "Evidence chat excludes legacy notes")
+        self.assertContains(page, "automatically sends all eligible case text")
+        self.assertNotContains(page, "staged")
         self.assertEqual(
             self.client.post(action, self.ai_draft(action="enable")).status_code, 302
         )

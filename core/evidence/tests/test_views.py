@@ -1424,7 +1424,7 @@ class EvidenceViewTests(EvidenceViewTestMixin, TestCase):
                 )
                 self.assertEqual(
                     [row["id"] for row in response.context["rows"]],
-                    [message.pk] if message_count else [],
+                    [],
                 )
                 self.assertEqual(response["X-Pandect-Live"], "collection")
                 self.assertContains(response, heading)

@@ -66,7 +66,12 @@
   }
 
   function reload() {
-    if (["GET", "HEAD"].includes(requestMethod)) location.reload();
+    const search = document.getElementById("case-search");
+    if (search && new URL(search.action).pathname === location.pathname && location.search) {
+      const url = new URL(location.href);
+      url.searchParams.set("local_only", "1");
+      location.replace(url);
+    } else if (["GET", "HEAD"].includes(requestMethod)) location.reload();
     // A fresh read must not replay the request that produced a private form.
     else location.replace(location.pathname + location.search);
   }

@@ -27,6 +27,7 @@ from core.analysis.tests.testing import (
     reprocessing_token,
 )
 from core.analysis.worker import process_run
+from core.case_search.discovery import Discovery
 from core.case_search.tests.fixtures import indexed
 from core.models import AnalysisResult, AnalysisReview, AnalysisRun, CaseAnalysisBatch
 from core.tests.testing import EvidenceViewTestMixin
@@ -103,11 +104,12 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertContains(response, 'type="submit" disabled>Start analysis')
 
-    def test_findings_empty_states_link_to_processing_or_reset(self):
+    @patch("core.case_search.hosted.hits")
+    def test_findings_empty_states_link_to_processing_or_reset(self, hosted):
         self.login("viewer")
         browse = self.analysis_url("browse")
         processing = self.analysis_url("processing")
-        for params in ({}, {"sort": "value"}, {"history": "all"}, {"q": "paused"}):
+        for params in ({}, {"sort": "value"}, {"history": "all"}):
             with self.subTest(params=params):
                 response = self.client.get(browse, params)
                 self.assertContains(response, "No findings yet")
@@ -126,7 +128,23 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(response, 'class="catalogue-menu" data-disclosure open')
         self.assertContains(response, "Try changing or clearing your filters")
         self.assertNotContains(response, "Try a name")
-        self.assertNotContains(response, 'name="q"')
+        self.assertContains(
+            response, '<label for="id_q">Search findings</label>', html=True
+        )
+        self.assertContains(response, 'aria-label="Submit findings search"')
+
+        # The catalogue and case-wide search have different forms. A local query
+        # stays in the catalogue even when no hosted index has been enabled.
+        response = self.client.get(browse, {"q": "paused", "method": "entities"})
+        self.assertContains(response, "No matching findings")
+        self.assertContains(response, "Try different keywords")
+        self.assertNotContains(response, "No findings yet")
+        self.assertEqual(response.context["form"]["q"].value(), "paused")
+        self.assertContains(
+            response, 'id="case-search-query" name="q" type="search" value=""'
+        )
+        self.assertContains(response, 'href="?method=entities">Clear search</a>')
+        self.assertContains(response, f'href="{browse}">Show all findings</a>')
 
         self.enterContext(indexed(self.case, []))
         response = self.client.get(browse, {"q": "Synthetic search"})
@@ -141,6 +159,7 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         self.assertNotContains(response, "No matching findings")
         self.assertContains(response, 'value="Synthetic search"')
         self.assertContains(response, f'href="{browse}">Show all findings</a>')
+        hosted.assert_not_called()
 
     def test_analysis_chooser_defers_source_selection_until_a_task_is_chosen(self):
         self.login("editor")
@@ -160,6 +179,33 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(selected, "Change analysis")
         self.assertNotContains(selected, 'id="analysis-operation"')
         self.assertFalse(AnalysisRun.objects.exists())
+
+    def test_unfinished_local_search_keeps_the_analysis_draft_unfiltered(self):
+        self.login("editor")
+        selected = f"text:{self.note.pk}"
+        other = self.text()
+        notice = "The local search did not finish."
+        with patch(
+            "core.case_search.discovery.discover", return_value=Discovery(notice=notice)
+        ):
+            response = self.client.post(
+                self.analysis_url("create"),
+                {
+                    "operation": "entities",
+                    "q": "absent",
+                    "browse_sources": "search",
+                    "sources": [selected],
+                    "local_only": "1",
+                },
+            )
+        self.assertContains(response, notice)
+        self.assertContains(response, "Unfiltered sources")
+        self.assertNotContains(response, "Exact matches")
+        self.assertNotContains(response, "Other sources on matching records")
+        self.assertNotContains(response, self.foreign.title)
+        form = response.context["form"]
+        self.assertEqual(form["sources"].value(), [selected])
+        self.assertIn(f"text:{other.pk}", dict(form.fields["sources"].choices))
 
     def test_analysis_chooser_filters_methods_and_keeps_the_current_source(self):
         self.login("editor")

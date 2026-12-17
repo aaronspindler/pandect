@@ -59,9 +59,8 @@ POIs. **Show on map** focuses the popup. Escape returns to the control that
 opened it. Observation markers use the same keyboard interaction. Polar positions beyond display
 limits remain in the list without coordinate changes.
 
-**Search POIs** uses [hosted search](cloudflare-search.md) for POI fields such
-as label, address and source. If search is unavailable, the POI section explains
-the issue, shows the unfiltered list, and offers **Clear POI search**.
+**Search POIs** filters local place records by text, including the person,
+label, address and source. **Clear POI search** restores the full list.
 The map plots the current page of up to 100 POIs alongside the trip. Person
 details list 25 POIs per page and preselect the person when adding.
 

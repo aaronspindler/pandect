@@ -5,39 +5,94 @@
 {% block content %}
 <header class="page-header">
   <h1>Case search</h1>
-  <a class="button button-secondary" href="{% url 'core:evidence:list' case.pk %}" data-workspace-link>Browse case evidence</a>
+  <div class="actions">
+    {% if case_search_query %}<a class="record-link" href="{% url 'core:search:results' case.pk %}{% querystring q=None page=None revision=None cursor=None %}" data-workspace-link>Clear search</a>{% endif %}
+    <a class="button button-secondary" href="{% url 'core:evidence:list' case.pk %}" data-workspace-link>Browse case evidence</a>
+  </div>
 </header>
-{% if not search_permitted %}
-<p class="notice" role="status">{{ notice }}</p>
-<p>Filter evidence by type, person or state. You can also look up <a href="{% url 'people:list' case.pk %}">people</a> or <a href="{% url 'vehicle:list' case.pk %}">vehicles</a> locally.</p>
-{% else %}
-<p class="muted">Cloudflare AI Search returns up to {{ result_limit }} ranked passages from indexed case material. Pandect checks each match against its active source.</p>
 {% include 'ui/components/form_errors.html' with form=search_form %}
 {% if search_form.q.errors %}<div id="case-query-errors">{{ search_form.q.errors }}</div>{% endif %}
-{% if not case_search_query and not search_form.errors %}
+<p class="muted">Exact matches use local text, including unreviewed AI suggestions. Archived evidence is excluded.</p>
+<fieldset class="case-search-options">
+  <legend>Exact matching</legend>
+  {% for field in search_form %}{% if field.field.widget.input_type == 'checkbox' %}<label>{{ field }} {{ field.label }}</label>{{ field.errors }}{% endif %}{% endfor %}
+</fieldset>
+<details class="case-search-filters"{% if search_form.errors or filters_applied %} open{% endif %}>
+  <summary>Filter results</summary>
+  <div class="case-search-filter-fields">{% for field in search_form %}{% if field.name != 'q' and not field.is_hidden and field.field.widget.input_type != 'checkbox' %}<div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endif %}{% endfor %}</div>
+  {% if search_form.timezone.errors %}{{ search_form.timezone.errors }}
+  {% elif search_form.timezone.value %}{{ search_form.timezone }}<p class="muted">Dates use {{ search_form.timezone.value }}.</p>{% endif %}
+  <button type="submit" form="case-search" class="button button-secondary">Apply filters</button>
+  {% if filters_applied or search_form.errors %}<a class="button button-secondary" href="{% url 'core:search:results' case.pk %}{% querystring q=case_search_query type=None start=None end=None timezone=None body_only=None page=None revision=None cursor=None local_only='1' %}">Clear filters</a>{% endif %}
+</details>
+{% if case_search_query and not search_form.errors %}
+{% if search_permitted and not local_only and not paging %}<a class="record-link case-search-jump" href="#case-related">Jump to related results</a>{% endif %}
+<span class="visually-hidden" role="status" id="case-exact-status"></span>
+<span class="visually-hidden" role="status" id="case-related-status"></span>
+<div class="case-search-groups">
+  {% partialdef exact inline %}
+  <section id="case-exact" aria-labelledby="exact-heading" data-role="{{ case_role }}"{% if loading %} data-search-group="exact" aria-busy="true"{% endif %}>
+    <h2 id="exact-heading" tabindex="-1">Exact matches</h2>
+    {% if loading %}
+      <p role="status">Searching local text…</p>
+    {% elif exact_unavailable %}
+      <p class="notice" role="status">Local search is unavailable. Try again.</p>
+    {% elif exact.stale %}
+      <p class="notice" role="status">Case material has changed. <a href="{% querystring page=None revision=None cursor=None local_only='1' %}">Refresh exact matches</a></p>
+    {% elif exact.cursor %}
+      <p>Checked {{ exact.scanned }} source{{ exact.scanned|pluralize }}. Found {{ exact.occurrences }} occurrence{{ exact.occurrences|pluralize }} so far.</p>
+      <a class="button button-secondary" data-search-continue href="{% querystring cursor=exact.cursor revision=exact.revision %}">Continue local search</a>
+      {% if exact_rows %}{% include 'core/case_search/rows.html' with rows=exact_rows query=case_search_query only %}{% endif %}
+    {% else %}
+      {% if not exact.complete %}
+        <p class="notice" role="status">
+          Partial count.
+          {% if exact.missing %}Text is unavailable for {{ exact.missing }} source{{ exact.missing|pluralize }}.{% endif %}
+          {% if exact.partial_extractions %}Only part of the text was extracted from {{ exact.partial_extractions }} file{{ exact.partial_extractions|pluralize }}.{% endif %}
+          {% if exact.missing_extractions %}{{ exact.missing_extractions }} source{{ exact.missing_extractions|pluralize }} {{ exact.missing_extractions|pluralize:"has,have" }} no extracted text{% if exact.failed_extractions %}, including {{ exact.failed_extractions }} failed extraction{{ exact.failed_extractions|pluralize }}{% endif %}.{% endif %}
+          <a href="{% url 'core:analysis:processing' case.pk %}">Review processing</a>
+        </p>
+      {% endif %}
+      <p>{{ exact.occurrences }} occurrence{{ exact.occurrences|pluralize }} in {{ exact.records }} record{{ exact.records|pluralize }}.</p>
+      {% if exact_rows %}
+        {% include 'core/case_search/rows.html' with rows=exact_rows query=case_search_query only %}
+      {% elif exact.occurrences %}<p>This page has no results.</p>
+      {% elif not exact.complete %}<p>No exact matches in the available text.</p>
+      {% else %}<p>No exact matches found. Check the spelling or broaden your filters.</p>{% endif %}
+      {% if pages > 1 or page > 1 %}
+      <nav class="pagination" aria-label="Exact matches">
+        {% if page > 1 %}<a class="button button-secondary" href="{% querystring page=page|add:'-1' revision=exact.revision cursor=None %}">Previous</a>{% endif %}
+        <span>Page {{ page }} of {{ pages }}</span>
+        {% if page < pages %}<a class="button button-secondary" href="{% querystring page=page|add:'1' revision=exact.revision cursor=None %}">Next</a>{% endif %}
+      </nav>
+      {% endif %}
+    {% endif %}
+  </section>
+  {% endpartialdef %}
+  {% partialdef related inline %}
+  <section id="case-related" tabindex="-1" aria-labelledby="related-heading" data-role="{{ case_role }}"{% if loading %} data-search-group="related" aria-busy="true"{% endif %}>
+    <h2 id="related-heading" tabindex="-1">Related results</h2>
+    {% if loading %}<p role="status">Looking for related passages…</p>
+    {% elif not search_permitted %}<p role="status">{{ notice }}</p>
+    {% elif local_only %}<p>Local only. Your query stayed in Pandect.</p>
+    {% elif paging %}<p>Submit the query again to refresh related results.</p>
+    {% else %}
+      {% if rows %}
+        <p>{% if rows|length == result_limit %}Top {{ result_limit }} passages{% else %}{{ rows|length }} ranked passage{{ rows|length|pluralize }} returned.{% endif %}</p>
+        {% include 'core/case_search/rows.html' with rows=rows query=case_search_query only %}
+      {% elif not notice and not index.related_unverified %}<p>No verified related passages found.</p>{% endif %}
+      {% include 'core/case_search/coverage.html' %}
+      {% if notice %}<p class="notice case-search-notice" role="status">{{ notice }} <a href="{% url 'core:analysis:processing' case.pk %}#case-search-index-progress">Check indexing status</a></p>{% endif %}
+    {% endif %}
+  </section>
+  {% endpartialdef %}
+</div>
+{% elif not search_form.errors %}
   <section class="case-search-start" aria-labelledby="search-start-heading">
     <h2 id="search-start-heading">Find a passage in this case</h2>
-    <p>Search for a name, place, or phrase such as <em>north entrance</em>.</p>
+    <p>Search for a name, place, or phrase such as <em>north entrance</em>. Exact matches can occur anywhere in the text.</p>
+    {% if notice %}<p role="status">{{ notice }} You can still search locally.</p>
+    {% else %}<p>Submit to also send the query to Cloudflare AI Search for related results, or choose Local only.{% include "ui/components/question_ranking.html" %}</p>{% endif %}
   </section>
-{% endif %}
-<details class="case-search-filters"{% if search_form.errors or filters_applied %} open{% endif %}>
-  <summary>Filter passages</summary>
-  <div class="case-search-filter-fields">{% for field in search_form %}{% if field.name != 'q' %}<div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endif %}{% endfor %}</div>
-  <button type="submit" form="case-search" class="button button-secondary">Apply filters</button>{% if filters_applied or search_form.errors %} <a class="button button-secondary" href="{% url 'core:search:results' case.pk %}{% querystring q=case_search_query type=None start=None end=None %}">Clear filters</a>{% endif %}
-</details>
-{% if rows is not None %}
-<section aria-labelledby="passages-heading">
-  <h2 id="passages-heading">Ranked passages</h2>
-  {% if rows %}
-    <p>{% if rows|length == result_limit %}Top {{ result_limit }} passages{% else %}{{ rows|length }} ranked passage{{ rows|length|pluralize }} returned.{% endif %}</p>
-    {% include 'core/case_search/rows.html' with rows=rows query=case_search_query only %}
-  {% else %}
-    <div class="empty-state"><h3>{% if notice %}No verified matches in the available passages{% else %}No verified passages found{% endif %}</h3><p>Try a shorter phrase or different spelling, or broaden your filters.</p></div>
-  {% endif %}
-</section>
-{% endif %}
-{% if notice %}
-<p class="notice case-search-notice" role="status">{{ notice }} <a href="{% url 'core:analysis:processing' case.pk %}#case-search-index-progress">Check indexing status</a></p>
-{% endif %}
 {% endif %}
 {% endblock %}

@@ -3,7 +3,7 @@
 from django.db.models import OuterRef, Q, Subquery, UUIDField, Value
 from django.db.models.expressions import RawSQL
 
-from core.evidence.queries import scoped_evidence
+from core.evidence.queries import inactive_at_cutoff, scoped_evidence
 from core.evidence.types import KINDS
 from core.models import AnalysisFinding, AnalysisResult, ExtractedPassage
 from image.analysis import PLATE_LINE
@@ -125,10 +125,18 @@ def unqualified_identifiers(case):
     return UNQUALIFIED_PLATES | Q(pk__in=derived)
 
 
-def archived_result_ids(case, *, archived_inputs=None):
+def archived_result_ids(
+    case, *, through=None, include_imports=False, archived_inputs=None
+):
     """Find results that use archived originals, including report-only inputs."""
     if archived_inputs is None:
-        archived_inputs = {kind: Q(is_archived=True) for kind in KINDS}
+        unavailable = Q(is_archived=True)
+        if through:
+            unavailable |= Q(archive_changed_at__gt=through) | Q(created_at__gt=through)
+        archived_inputs = {
+            kind: inactive_at_cutoff(kind, through) if include_imports else unavailable
+            for kind in KINDS
+        }
     sources = [
         scoped_evidence(case, kind)
         .filter(archived)
@@ -137,26 +145,26 @@ def archived_result_ids(case, *, archived_inputs=None):
         .values_list("archive_kind", "pk")
         for kind, archived in archived_inputs.items()
     ]
-    archived = sources[0].union(*sources[1:], all=True).order_by()
-    sql, params = archived.query.sql_with_params()
+    selected = sources[0].union(*sources[1:], all=True).order_by()
+    sql, params = selected.query.sql_with_params()
     return RawSQL(
         f"""
-        WITH archived(kind, evidence_id) AS ({sql})
+        WITH selected(kind, evidence_id) AS ({sql})
         SELECT result.id
-          FROM archived
+          FROM selected
           JOIN core_analysisrun run
             ON run.case_id = %s
            AND run.inputs @> jsonb_build_array(jsonb_build_object(
-               'kind', archived.kind, 'evidence_id', archived.evidence_id::text
+               'kind', selected.kind, 'evidence_id', selected.evidence_id::text
            ))
           JOIN core_analysisresult result ON result.run_id = run.id
          WHERE result.case_id = %s
         UNION
         SELECT finding.result_id
-          FROM archived
+          FROM selected
           JOIN core_analysisfindingsource source
             ON source.case_id = %s
-           AND source.kind = archived.kind AND source.evidence_id = archived.evidence_id
+           AND source.kind = selected.kind AND source.evidence_id = selected.evidence_id
           JOIN core_analysisfinding finding ON finding.id = source.finding_id
          WHERE finding.case_id = %s
         """,

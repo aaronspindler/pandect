@@ -21,22 +21,30 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   a native file picker, manual status refresh, and a receipt on **Case Tools**.
   See [transfer a case](cases.md#transfer-a-case).
 - The case header identifies the active case, current role and owner settings.
-  When hosted search is enabled and configured, **Search this case**
-  sits beside the case name and wraps below it at narrow
-  widths. Ctrl/Cmd+K focuses it. Queries of two or more characters offer up to
-  six quick matches with feedback while they load or when they are unavailable.
-  Arrow keys and Enter select a result, and Escape closes suggestions.
-  **Search all results** submits the typed query with the current filters. **Filter
-  passages** narrows the ranked results by record type or date. Verified
-  passages appear before any case-wide coverage notice. **Check indexing
-  status** opens the source and passage counts in Processing. See
-  [Cloudflare search](cloudflare-search.md) for index coverage and availability.
-- Hide hosted-only keyword fields when the case or installation disables
-  search or the service lacks configuration. If a saved query cannot run,
-  keep the structured filters and results, explain the limitation and allow
-  clearing the query. People and Vehicles can filter local record fields
-  including names, numbers and plates. All cases and the conversation
-  transcript have their own local filters.
+  **Search this case** sits beside the case name and wraps below it on narrow
+  screens. Ctrl/Cmd+K focuses the search field. Two or more characters offer up
+  to six quick matches from a bounded sample of local text. Arrow keys and Enter
+  select a result. Escape closes suggestions. Quick matches respect exact search
+  options and date filters. Typing never sends the query to an external service.
+- **Search all results** submits the query with the current filters. Show the
+  Cloudflare AI Search destination and **Local only** choice before submission
+  when related search is enabled. **Exact matches** and **Related results** load
+  independently in the workspace. Without JavaScript the server renders both.
+  Distinguish unavailable text, partial counts, incomplete indexing, and a
+  completed search with no matches. Keep the source link and attribution on
+  each result. Show verified related passages before the case coverage notice.
+  **Check indexing status** opens the search section in Processing. See
+  [case search](cloudflare-search.md) for coverage.
+- **Filter results** narrows both groups by record type or date. **Whole words**
+  and **Match case** refine the local count. Paging exact matches or returning
+  from a source stays local. **Continue local search** resumes a large search
+  automatically with JavaScript or by link without it. When the source
+  inventory changes, offer to refresh stale counts.
+- Keep text filters available without external services. Evidence, Images,
+  Findings, Repeated identifiers, People, Vehicles, points of interest, the
+  case directory and conversation transcripts all filter locally. If a
+  collection filter cannot finish within its limits, distinguish the
+  unfiltered list from matches and direct the reader to **Search this case**.
 - Live collection filters apply after a 300 ms typing pause where supported.
   They update the URL, count, rows, and pagination, starting at page one.
   Filtering in a split Evidence workspace keeps the original open. Distinguish
@@ -112,7 +120,7 @@ Vehicle headers place **Add a location** and **Import vehicle locations** beside
 - Expand the Evidence total to see counts for every type in the selected state
   (Active, Archived or All), including zero counts. Search, type, person,
   checksum and page do not change that scope. **Search evidence content**
-  explains ranked coverage and offers a way back to structured browsing.
+  matches active evidence locally and offers a way back to structured browsing.
 - Wide collections show **Evidence**, **Type**, **Details**, and **Date and
   time** columns. In a split or narrow pane, stack details below the title.
   Show explicit person roles, archive labels and matched passages when
@@ -391,7 +399,9 @@ contents, and offers **All cases**.
 Method setup carries the selected original and Evidence return context through
 source selection, validation, cancellation and Processing. Analysis source
 search, paging and removal update the picker without replacing task fields or
-open options. Keep sample assignments and grouping choices beside their sources.
+open options. Show local matches and additional related sources separately.
+Provide a link to inspect the matching material before choosing a source.
+Keep sample assignments and grouping choices beside their sources.
 Identify unavailable selections without disclosing their content and require
 removal before starting. When a draft edit interrupts picker navigation, announce the
 interruption and leave the picker controls available to retry. Focus the error

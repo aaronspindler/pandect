@@ -17,6 +17,7 @@ from phone.instagram_parser import (
 )
 from phone.models import CallHistoryRow, CallPersonLink
 
+from .transfer_counts import check_count
 from .transfer_records import (
     CALL_EVIDENCE,
     EVIDENCE,
@@ -390,7 +391,55 @@ def _check_vehicle_locations(instances):
             raise GraphError("A trip source does not match its vehicle generation.")
 
 
+def _check_search_target(source, instances):
+    """Check the additional link behind each retained account, note or review."""
+    locator = source.locator
+    surface = locator.get("surface")
+    if surface == "record" and locator.get("record_surface") == "social":
+        accounts = instances["socialmedia.socialaccount"]
+        pk = record_uuid(locator["pk"])
+        if pk in accounts and accounts[pk].person_id != source.evidence_id:
+            raise GraphError("A saved account belongs to a different person.")
+    if surface in ("case", "record") and (
+        source.result_id or locator.get("chat_turn_id") or locator.get("dependencies")
+    ):
+        raise GraphError("A saved record has unrelated source links.")
+    if surface not in ("review", "note"):
+        return
+    targets = instances[
+        "core.analysisreview" if surface == "review" else "core.importantnote"
+    ]
+    pk = record_uuid(locator["pk"])
+    if pk not in targets:
+        # An explicitly unavailable historical citation has no surviving target.
+        return
+    target = targets[pk]
+    deps = []
+    turn_id = None
+    if surface == "review":
+        result_id, index = target.result_id, target.item_index
+    else:
+        item = target.item
+        result_id, index = item.finding_result_id, item.item_index
+        if item.chat_turn_id:
+            if item.chat_turn_id == source.turn_id:
+                raise GraphError("A saved reply cites a note on itself.")
+            turn_id = str(item.chat_turn_id)
+        if item.evidence_id:
+            deps = [{"kind": item.evidence_kind, "id": str(item.evidence_id)}]
+    if (
+        source.result_id != result_id
+        or type(locator.get("item_index")) is not type(index)
+        or locator.get("item_index") != index
+        or locator.get("chat_turn_id") != turn_id
+        or locator.get("dependencies") != deps
+    ):
+        raise GraphError("A saved annotation cites a different target.")
+
+
 def _check_saved_chats(instances):
+    for row in instances["core.chatsource"].values():
+        _check_search_target(row, instances)
     for row in instances["core.chatmatch"].values():
         if row.turn_id != row.source.turn_id or row.end != row.start + len(row.quote):
             raise GraphError("Invalid saved chat match.")
@@ -415,6 +464,7 @@ def _check_saved_chats(instances):
             != {"execution": row.execution, "plan": row.plan}
         ):
             raise GraphError("Invalid saved chat state in case package.")
+        check_count(row)
 
 
 def _check_saved_analysis(instances):
@@ -555,16 +605,27 @@ def _check_reply(answer):
         ):
             raise GraphError("Invalid saved reply claim.")
         for citation in claim["citations"]:
-            if (
-                type(citation) is not dict
-                or type(citation.get("key")) is not str
-                or type(citation.get("quote")) is not str
-                or type(citation.get("start")) is not int
-                or type(citation.get("end")) is not int
-                or not 0 <= citation["start"] <= citation["end"]
-                or citation["end"] - citation["start"] != len(citation["quote"])
-            ):
-                raise GraphError("Invalid saved reply citation.")
+            _check_citation(citation)
+    related = answer.get("related", [])
+    if type(related) is not list or len(related) > 3:
+        raise GraphError("Invalid related passages in saved reply.")
+    for citation in related:
+        _check_citation(citation)
+        if not citation["quote"].strip() or len(citation["quote"]) > 240:
+            raise GraphError("Invalid related passage in saved reply.")
+
+
+def _check_citation(citation):
+    if (
+        type(citation) is not dict
+        or type(citation.get("key")) is not str
+        or type(citation.get("quote")) is not str
+        or type(citation.get("start")) is not int
+        or type(citation.get("end")) is not int
+        or not 0 <= citation["start"] <= citation["end"]
+        or citation["end"] - citation["start"] != len(citation["quote"])
+    ):
+        raise GraphError("Invalid saved reply citation.")
 
 
 def check_sherlock(instances, reviewed_results):

@@ -1,8 +1,29 @@
 {% load search_matches %}
+{% partialdef hit %}
+  <a class="case-search-hit" href="{{ row.url }}">
+    {% if not passage.messages %}<strong>{{ row.title }}</strong>{% endif %}
+    {% if row.message %}<span class="case-search-meta">{% include "core/case_search/message_details.html" with message=row.message only %}</span>{% endif %}
+    <span class="case-search-meta">{% if passage.messages %}{{ row.title }} · {% endif %}{{ row.origin }}{% if row.message_metadata %} · Message metadata{% endif %}{% if row.first_character %} · Characters {{ row.first_character }}–{{ row.last_character }}{% endif %}</span>
+    <span class="case-search-excerpt">{% if row.match %}{% highlight_match row.excerpt row.offset row.match %}{% else %}{{ row.excerpt|highlight_first_match:query }}{% endif %}</span>
+  </a>
+{% endpartialdef %}
 <ul class="case-search-hits">
-  {% for row in rows %}<li><a class="case-search-hit" href="{{ row.url }}">
-    <strong>{{ row.title|highlight_first_match:query }}</strong>
-    <span class="case-search-meta">{{ row.label }}</span>
-    <span class="case-search-excerpt">{{ row.excerpt|highlight_first_match:query }}</span>
-  </a></li>{% endfor %}
+  {% for passage in rows %}
+    <li>
+      {% if passage.messages %}
+        <details class="case-search-passage">
+          <summary>
+            <strong>Conversation · {{ passage.messages|length }} messages</strong>
+            <span class="case-search-meta">{% if passage.preview.message_metadata %}Message metadata · {% endif %}{% include "core/case_search/message_details.html" with message=passage.preview.message only %}</span>
+            <span class="case-search-excerpt">{{ passage.preview.excerpt|truncatechars:180|highlight_first_match:query }}</span>
+          </summary>
+          <ol>
+            {% for row in passage.messages %}<li>{% partial hit %}</li>{% endfor %}
+          </ol>
+        </details>
+      {% else %}
+        {% with row=passage %}{% partial hit %}{% endwith %}
+      {% endif %}
+    </li>
+  {% endfor %}
 </ul>
