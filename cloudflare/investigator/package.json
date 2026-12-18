@@ -7,6 +7,6 @@
     "test": "node --test tests/investigator.test.js",
     "check": "wrangler deploy --dry-run --outdir dist"
   },
-  "dependencies": { "agents": "0.36.0" },
+  "dependencies": { "agents": "0.36.3" },
   "devDependencies": { "wrangler": "4.173.1" }
 }
