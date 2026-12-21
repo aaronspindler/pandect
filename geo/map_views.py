@@ -15,9 +15,16 @@ from django.views.decorators.http import require_GET, require_POST, require_safe
 from cases.permissions import case_context, get_case
 from config.access import product_login_required, wants_json
 from core.analysis.catalogue import PER_PAGE, finding_queryset, finding_rows
+from core.analysis.navigation import add_finding_returns
+from core.evidence.citation_navigation import citation_link, citation_navigation_context
 from core.models import AnalysisFindingSource
 from geo.address_review_views import trip_address_review_url
-from geo.map_navigation import current_map_trip, map_query, trip_query
+from geo.map_navigation import (
+    add_endpoint_returns,
+    current_map_trip,
+    map_query,
+    trip_query,
+)
 from geo.map_tiles import map_tile_context
 from geo.models import PointOfInterest
 from geo.report_forms import TripMapForm
@@ -252,6 +259,11 @@ def case_map(request, case_id):
                 else 0,
             }
         )
+    origin = reverse("geo:case_map", args=(case.pk,), query=params)
+    for summary in summaries:
+        add_endpoint_returns(
+            summary, f"{origin}#trip-{summary['id']}", case.pk, "Back to trips"
+        )
     return render_live(request, "geo/map.html", context)
 
 
@@ -414,11 +426,23 @@ def trip_detail(request, case_id, trip_id):
         address_sources if address_only else sources, TRIP_SOURCE_PAGE_SIZE
     ).get_page(request.GET.get("sources_page"))
     context = _map_context(request, case, trip=trip)
+    context.update(citation_navigation_context(request))
     source_rows = source_positions(case, list(page))
     source_query = trip_query(request.GET)
     if page.number > 1 or "sources_page" in source_query:
         source_query["sources_page"] = str(page.number)
+    origin = reverse("geo:trip_detail", args=[case.pk, trip.pk], query=source_query)
+    summary = format_trip(case, trip)
+    add_endpoint_returns(
+        summary, f"{origin}#trip-outcome-heading", case.pk, "Back to trip"
+    )
     for row in source_rows:
+        row["url"] = citation_link(
+            row["url"],
+            f"{origin}#trip-observation-{row['id']}",
+            case.pk,
+            "Back to trip",
+        )
         if row.get("assessment_id"):
             row["assessment_url"] = trip_address_review_url(
                 case.pk, row["assessment_id"], trip.pk, row["id"], source_query
@@ -433,8 +457,10 @@ def trip_detail(request, case_id, trip_id):
         and trip_readiness(case, vehicle_id=trip.vehicle_id)["needs_prepare"]
     )
     back_params = map_query(request.GET)
+    findings_page = _trip_findings(case, sources, request.GET.get("findings_page"))
+    add_finding_returns(findings_page, origin, case.pk, detail_label="Back to trip")
     context.update(
-        **_map_preview(request, case, format_trip(case, trip), record=trip),
+        **_map_preview(request, case, summary, record=trip),
         back_url=reverse(
             "geo:case_map",
             args=(case.pk,),
@@ -443,7 +469,7 @@ def trip_detail(request, case_id, trip_id):
             if back_params.get("preview") == str(trip.pk)
             else "trip-list",
         ),
-        findings_page=_trip_findings(case, sources, request.GET.get("findings_page")),
+        findings_page=findings_page,
         source_page=page,
         source_rows=source_rows,
         has_address_sources=has_address_sources,

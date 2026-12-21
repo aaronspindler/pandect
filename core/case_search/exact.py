@@ -110,13 +110,36 @@ def origin_label(locator):
 
 
 def excerpt(found, start, text, size=360):
+    """Keep the complete original span and mark omissions outside the excerpt."""
     window = found.locator.get("window_start", 0)
-    first = max(0, start - window - max(0, size - len(text)) // 2)
-    last = first + size
+    begin = 0
+    end = found.locator.get("length", window + len(found.text))
     body_end = found.locator.get("metadata_start", 0) - 1
     if start < body_end:
-        last = min(last, body_end - window)
-    return found.text[first:last]
+        end = body_end
+    elif found.locator.get("surface") == "finding":
+        # Include the field name, but keep unrelated decisions out of the quote.
+        field_start = 0
+        for left, right in found.literal_ranges:
+            if left <= start < right:
+                begin, end = field_start, right
+                break
+            field_start = right + 1
+    # A case-folded match can have more source characters than the query.
+    size = max(size, len(text))
+    first = max(begin, window, start - min(80, size - len(text)))
+    if first > max(begin, window) and not found.text[first - window - 1].isspace():
+        boundary = found.text.find(" ", first - window, min(first + 18, start) - window)
+        if boundary >= 0:
+            first = window + boundary + 1
+    last = min(end, window + len(found.text), first + size)
+    return {
+        "excerpt": found.text[first - window : last - window],
+        "clipped_start": first > begin,
+        "clipped_end": last < end,
+        "offset": start - first,
+        "match": text,
+    }
 
 
 def _word(char):

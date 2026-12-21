@@ -1,5 +1,5 @@
 <nav class="pagination analysis-finding-pagination" aria-label="{{ label }}">
   {% if finding_page.has_previous %}<a class="button button-secondary" href="{% querystring run_query page=finding_page.previous_page_number %}#analysis-findings-heading">Previous {% if has_run_details %}results{% else %}findings{% endif %}</a>{% endif %}
-  <span>{{ finding_page.start_index }}–{{ finding_page.end_index }} of {{ finding_page.paginator.count }} {% if has_run_details %}result entries{% else %}findings{% endif %}</span>
+  <span>{{ finding_page.start_index|floatformat:'0g' }}–{{ finding_page.end_index|floatformat:'0g' }} of {{ finding_page.paginator.count|floatformat:'0g' }} {% if has_run_details %}result entries{% else %}findings{% endif %}</span>
   {% if finding_page.has_next %}<a class="button button-secondary" href="{% querystring run_query page=finding_page.next_page_number %}#analysis-findings-heading">Next {% if has_run_details %}results{% else %}findings{% endif %}</a>{% endif %}
 </nav>

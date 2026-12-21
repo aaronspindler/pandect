@@ -871,9 +871,10 @@ class AnalysisNavigationTests(EvidenceViewTestMixin, TestCase):
         )
         fragment = (
             response.content.decode()
-            .split("<h3>Imported source context</h3>", 1)[1]
+            .split('id="imported-source-context"', 1)[1]
             .split("</section>", 1)[0]
         )
+        self.assertIn("Imported source context", fragment)
         self.assertIn(self.url("detail", target, kind="text-message"), fragment)
         self.assertIn(self.url("detail", duplicate, kind="text-message"), fragment)
         self.assertNotIn(str(unrelated.pk), fragment)

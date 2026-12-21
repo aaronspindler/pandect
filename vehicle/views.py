@@ -22,9 +22,10 @@ from cases.records import (
 )
 from config.access import product_login_required
 from core.analysis.reports import report
-from core.evidence.citation_navigation import citation_navigation_context
+from core.evidence.citation_navigation import citation_link, record_navigation
 from core.evidence.queries import same_case_evidence
 from geo.map_navigation import (
+    add_endpoint_returns,
     import_trips_return_query,
     prerequisite_return,
     trip_intake_params,
@@ -62,6 +63,18 @@ def vehicle_list(request, case_id):
     return list_case_records(request, case_id, Vehicle, _search_vehicles)
 
 
+def _observation_link(location, origin):
+    return citation_link(
+        reverse(
+            "core:evidence:detail",
+            args=[location.case_id, "vehicle-location", location.pk],
+        ),
+        origin,
+        location.case_id,
+        "Back to vehicle",
+    )
+
+
 @product_login_required
 @require_safe
 @vary_on_headers("X-Pandect-Form")
@@ -81,12 +94,31 @@ def vehicle_detail(request, case_id, vehicle_id):
     observations = same_case_evidence(
         vehicle.location_evidence.filter(case=case, is_archived=False)
     ).order_by(F("observed_at").desc(nulls_last=True), "-created_at", "pk")
+    latest = observations.filter(observed_at__isnull=False).first()
+    locations = Paginator(observations, 25).get_page(request.GET.get("locations_page"))
+    navigation, params = record_navigation(
+        request, case.pk, "locations_page", "imports_page", "gap_page"
+    )
+    origin = reverse("vehicle:detail", args=[case.pk, vehicle.pk], query=params)
+    if latest:
+        latest.url = _observation_link(latest, f"{origin}#locations-heading")
+    for trip in trip_report["items"]:
+        add_endpoint_returns(
+            trip, f"{origin}#trip-{trip['id']}", case.pk, "Back to vehicle"
+        )
+    # Restore the expanded list even when the investigator opened its first page.
+    params["locations_page"] = locations.number
+    origin = reverse("vehicle:detail", args=[case.pk, vehicle.pk], query=params)
+    for location in locations:
+        location.url = _observation_link(
+            location, f"{origin}#observation-{location.pk}"
+        )
     return render_live(
         request,
         "vehicle/detail.html",
         {
             **context,
-            **citation_navigation_context(request),
+            **navigation,
             "trip_report": trip_report,
             "imports": Paginator(
                 VehicleLocationImport.referencing_vehicle(vehicle)
@@ -96,12 +128,8 @@ def vehicle_detail(request, case_id, vehicle_id):
                 25,
             ).get_page(request.GET.get("imports_page")),
             "more_trips": trip_report["page_obj"].has_next(),
-            "latest_observation": observations.filter(
-                observed_at__isnull=False
-            ).first(),
-            "locations": Paginator(observations, 25).get_page(
-                request.GET.get("locations_page")
-            ),
+            "latest_observation": latest,
+            "locations": locations,
             "list_query": list_query(request),
         },
     )
@@ -192,14 +220,19 @@ def vehicle_delete(request, case_id, vehicle_id):
         locations = Paginator(
             same_case_evidence(vehicle.location_evidence.filter(case=case))
             .order_by("-observed_at", "pk")
-            .values("pk", "title", "is_archived"),
+            .values("pk", "title", "is_archived", "observed_at"),
             25,
         ).get_page(request.GET.get("locations_page"))
         imports = Paginator(
             VehicleLocationImport.referencing_vehicle(vehicle)
             .filter(document__case=case)
             .order_by("-created_at", "pk")
-            .values("pk", "document__original_filename", "document__is_archived"),
+            .values(
+                "pk",
+                "document__original_filename",
+                "document__is_archived",
+                "created_at",
+            ),
             25,
         ).get_page(request.GET.get("imports_page"))
         form = VehicleDeleteForm(

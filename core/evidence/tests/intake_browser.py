@@ -578,7 +578,7 @@ class EvidenceIntakeBrowserTests(CaseBrowserTestCase):
                 intake_url = self.url("core:evidence:create", case_id=self.case.pk)
                 intake_path = urlsplit(intake_url).path
                 expect(add_evidence).to_have_attribute("href", intake_path)
-                query = page.get_by_role("searchbox", name="Search evidence content")
+                query = page.get_by_role("searchbox", name="Filter evidence")
                 query.fill("Interview")
                 expect(add_evidence).to_have_attribute(
                     "href", f"{intake_path}?q=Interview"

@@ -112,12 +112,15 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 }""")
                 badge = page.locator("#processing-activity-count")
                 expect(badge).to_have_text("1 queued")
+                processing = page.get_by_role("link", name="Processing", exact=True)
+                expect(processing).to_have_accessible_description("1 queued")
                 self.assertEqual(len(snapshots), 1)
                 page.evaluate("window.initialStream.interrupt()")
                 self.db(process_run, run)
                 # There was no change signal while the browser was disconnected.
                 page.evaluate("window.initialStream.resume()")
                 expect(badge).to_be_hidden()
+                expect(processing).to_have_accessible_description("")
                 self.assertEqual(len(snapshots), 2)
 
     def test_results_and_findings_update_without_navigation(self):
@@ -831,7 +834,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 expect(summary).to_be_visible()
                 expect(page).to_have_url(url)
                 self.assertEqual(page.evaluate("window.liveSentinel"), 42)
-                page.get_by_role("searchbox", name="Search evidence content").fill("")
+                page.get_by_role("searchbox", name="Filter evidence").fill("")
                 page.clock.fast_forward(1000)
                 expect(records.get_by_role("link", name=title)).to_be_visible()
                 expect(page).to_have_url(url.split("&q=")[0])
@@ -1027,7 +1030,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 page.clock.install(time=start)
                 page.clock.pause_at(start + timedelta(minutes=1))
                 page.goto(detail_url + "?type=text&state=all&page=2")
-                query = page.get_by_role("searchbox", name="Search evidence content")
+                query = page.get_by_role("searchbox", name="Filter evidence")
                 records = page.locator("#evidence-records")
                 page.evaluate("""() => {
                     window.originalNode = document.querySelector('.evidence-original');
@@ -1183,7 +1186,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                         else route.continue_()
                     ),
                 )
-                search = page.get_by_role("searchbox", name="Search evidence content")
+                search = page.get_by_role("searchbox", name="Filter evidence")
                 search.fill("Synthetic query")
                 page.clock.run_for(300)
                 recovery = page.locator("main").get_by_role(
@@ -1261,8 +1264,6 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 for url, kind, label in screens:
                     with self.subTest(collection=kind):
                         page.goto(url)
-                        if kind == "images":
-                            page.get_by_text("Search and filters", exact=True).click()
                         query = page.locator("[data-collection-form]").get_by_label(
                             label
                         )

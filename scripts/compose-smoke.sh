@@ -599,18 +599,28 @@ from django.contrib.staticfiles.storage import staticfiles_storage
 
 django.setup()
 base_url = "http://127.0.0.1:8000"
+fonts = ("marketing/fonts/hubot-sans.woff2", "marketing/fonts/jetbrains-mono-regular.woff2")
 for asset, content_type in (
     ("ui/app.css", "text/css"),
+    ("ui/navigation.css", "text/css"),
+    ("ui/tokens.css", "text/css"),
+    ("ui/theme.js", "text/javascript"),
+    *((font, "font/woff2") for font in fonts),
     ("core/workspace.css", "text/css"),
     ("core/evidence.js", "text/javascript"),
-    ("ui/icons/file-text.svg", "image/svg+xml"),
+    ("ui/icons/tabler.svg", "image/svg+xml"),
 ):
     path = staticfiles_storage.url(asset)
     with urlopen(base_url + path, timeout=5) as response:
         assert response.status == 200, path
         assert response.headers.get_content_type() == content_type, path
         assert "immutable" in response.headers.get("Cache-Control", ""), path
-        assert response.read(1), path
+        if asset == "ui/tokens.css":
+            css = response.read().decode()
+            for font in fonts:
+                assert staticfiles_storage.url(font).rsplit("/", 1)[1] in css, font
+        else:
+            assert response.read(1), path
 with urlopen(base_url + "/accounts/login/", timeout=5) as response:
     assert response.status == 200
     assert b'name="login"' in response.read()

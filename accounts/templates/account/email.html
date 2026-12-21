@@ -6,7 +6,7 @@
 <div class="record-list account-email-list">
 {% for address in emailaddresses|dictsortreversed:"primary" %}
 <div class="record-row">
-<div class="account-email-summary"><strong>{{ address.email }}</strong><p class="muted">{% if address.primary %}Primary · {% endif %}{% if address.verified %}Verified{% else %}Verification needed{% endif %}</p></div>
+<div class="account-email-summary"><strong>{{ address.email }}</strong><p class="muted">{% if address.verified %}{% include 'ui/components/icon.html' with name='circle-check' %} {% endif %}{% if address.primary %}Primary · {% endif %}{% if address.verified %}Verified{% else %}Verification needed{% endif %}</p></div>
 {% if not address.primary or not address.verified %}
 <form method="post" action="{% url 'account_email' %}{% if account_return %}?return_to={{ account_return|urlencode:'' }}{% endif %}" aria-label="Manage {{ address.email }}">
 {% csrf_token %}<input type="hidden" name="email" value="{{ address.email }}">

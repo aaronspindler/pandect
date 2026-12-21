@@ -27,6 +27,7 @@ from core.evidence.types import (
     CALL_KINDS,
     COMMUNICATION_KINDS,
     FILE_KINDS,
+    KIND_ICONS,
     KIND_LABELS,
     LOCATION_KINDS,
     READER_TEMPLATES,
@@ -37,21 +38,10 @@ from core.parsers import PREVIEW_BUSY_MESSAGE
 from geo.models import VehicleLocationImport
 from image.previews import image_preview
 from image.reader import image_metadata_panel
+from people.choices import record_labels
+from people.models import Person
 from ui.dialogs import render_record, wants_record
 from ui.live import render_live
-
-EVIDENCE_SUMMARY_ICONS = {
-    "image": "photo",
-    "audio": "music",
-    "document": "file-text",
-    "text": "file-text",
-    "location": "map",
-    "person-location": "users",
-    "vehicle-location": "car",
-    "text-message": "message",
-    "phone-call": "phone",
-    "facetime": "phone",
-}
 
 
 def _list_context(request, case, *, workspace_rows=True):
@@ -63,8 +53,9 @@ def _list_context(request, case, *, workspace_rows=True):
         "core:evidence:list", args=[case.pk]
     )
     if workspace_rows:
-        for row in context["rows"]:
-            row["icon"] = EVIDENCE_SUMMARY_ICONS.get(row["kind"], "file-text")
+        context["person_choices"] = record_labels(
+            Person.objects.filter(case=case)
+        ).items()
     return context
 
 
@@ -99,7 +90,7 @@ def evidence_list(request, case_id):
         {
             "label": label,
             "count": counts[kind],
-            "icon": EVIDENCE_SUMMARY_ICONS.get(kind),
+            "icon": KIND_ICONS.get(kind),
         }
         for kind, label in KIND_LABELS.items()
     ]

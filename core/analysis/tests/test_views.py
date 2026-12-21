@@ -1326,7 +1326,7 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertContains(response, "Selected &lt;script&gt;source&lt;/script&gt;")
         self.assertNotContains(response, "<script>source</script>")
-        self.assertContains(response, "Characters")
+        self.assertContains(response, "Character offsets")
         self.assertContains(
             response,
             reverse(

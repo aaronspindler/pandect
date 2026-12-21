@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -9,10 +10,12 @@ from core.analysis.services import start_run
 from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
 from core.tests.testing import EvidenceViewTestMixin
+from document.models import DocumentEvidence
 from geo.models import PersonLocationEvidence
 from people.models import Person
 from phone.models import (
     CallEvidenceAttachment,
+    CommunicationContext,
     FaceTimeEvidence,
     PhoneCallEvidence,
     TextMessageEvidence,
@@ -86,6 +89,41 @@ class RelatedEvidenceTests(EvidenceViewTestMixin, TestCase):
             self.assertNotContains(response, "Unrelated")
             self.assertNotContains(response, "Synthetic person mentioned")
 
+    def test_person_rows_distinguish_destinations_without_guessing_group_members(self):
+        self.login("viewer")
+        self.communication()
+        self.communication(sender=self.peer, recipient=self.person)
+        self.communication(recipient=self.person)
+        source = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Group export",
+            file=SimpleUploadedFile(
+                "group.csv", b"Sender ID,Text\nsender-1,Hello\n", "text/csv"
+            ),
+        )
+        group = self.communication(group_source=source, recipient=None, body="Hello")
+        self.assertNotContains(self.client.get(self.person_url()), "Group chat")
+        CommunicationContext.objects.create(
+            case=self.case,
+            message=group,
+            primary_message=group,
+            source_document=source,
+            source_sha256=source.sha256,
+            source_row=1,
+            source_start=15,
+            source_end=29,
+            parser_version="imessage-csv-v1",
+            timezone="UTC",
+            raw_sender="sender-1",
+        )
+        profile = self.client.get(self.person_url())
+        self.assertContains(profile, "Sender · To Peer", count=1)
+        self.assertContains(profile, "Recipient · From Peer", count=1)
+        self.assertContains(profile, "Sender · To Group chat", count=1)
+        self.assertContains(profile, " · Both", count=1)
+        self.assertNotContains(profile, "sender-1")
+
     def test_foreign_invalid_and_corrupt_relationships_are_excluded(self):
         self.login("owner")
         for value in (self.foreign_person.pk, uuid4(), "invalid"):
@@ -99,6 +137,7 @@ class RelatedEvidenceTests(EvidenceViewTestMixin, TestCase):
         )
         response = self.client.get(self.url("list"), {"person": self.person.pk})
         self.assertEqual(response.context["page_obj"].paginator.count, 0)
+        self.assertNotContains(self.client.get(self.person_url()), "Foreign person")
         for role in ("viewer", "outsider"):
             self.login(role)
             if role == "viewer":
@@ -136,6 +175,54 @@ class RelatedEvidenceTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(response, "page=4")
         self.assertContains(response, "Related findings")
         self.assertIn(f"person={self.person.pk}", related["rows"][0]["url"])
+        row = related["rows"][0]
+        original = self.client.get(row["url"])
+        self.assertContains(original, "Back to person")
+        self.assertEqual(
+            original.context["citation_back_url"],
+            f"{self.person_url()}?page=4&poi_page=3&evidence_page=2#evidence-text-message-{row['id']}",
+        )
+        self.assertContains(response, f'id="evidence-text-message-{row["id"]}"')
+
+    def test_original_return_restores_the_filtered_person_and_rechecks_access(self):
+        self.communication()
+        self.login("viewer")
+        page = self.client.get(
+            self.person_url(),
+            {
+                "q": "Case + record",
+                "page": "3",
+                "next": "//example.test",
+                "source_return": "forged",
+            },
+        )
+        link = page.context["related_evidence"]["rows"][0]["url"]
+        original = self.client.get(link)
+        back = original.context["citation_back_url"]
+        self.assertEqual(
+            back.split("#")[0], self.person_url() + "?q=Case+%2B+record&page=3"
+        )
+        CaseMembership.objects.filter(
+            case=self.case, user=self.users["viewer"]
+        ).delete()
+        self.assertEqual(self.client.get(link).status_code, 404)
+        self.assertEqual(self.client.get(back).status_code, 404)
+
+    def test_person_original_round_trip_preserves_local_case_search(self):
+        self.communication()
+        self.login("viewer")
+        search = reverse(
+            "core:search:results",
+            args=[self.case.pk],
+            query={"q": "Synthetic", "type": "person", "local_only": 1},
+        )
+        profile = self.client.get(search).context["exact_rows"][0]["url"]
+        page = self.client.get(profile + "&evidence_page=1")
+        original = self.client.get(page.context["related_evidence"]["rows"][0]["url"])
+        restored = self.client.get(original.context["citation_back_url"])
+        self.assertContains(restored, "Back to case search")
+        self.assertEqual(restored.context["citation_back_url"], search)
+        self.assertEqual(restored.wsgi_request.GET["evidence_page"], "1")
 
     def test_reader_and_search_preserve_person_filter(self):
         selected = self.communication(title="Needle")
@@ -196,6 +283,14 @@ class RelatedEvidenceTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             response.context["related_findings"]["page_obj"].paginator.count, 1
         )
+        row = response.context["related_findings"]["rows"][0]
+        for url in (row["url"], row["sources"][0]["url"]):
+            result = self.client.get(url)
+            self.assertContains(result, "Back to person")
+            self.assertEqual(
+                result.context["citation_back_url"],
+                f"{self.person_url()}#finding-{row['id']}",
+            )
 
     def test_call_addition_findings_keep_their_precise_source(self):
         call = self.communication(PhoneCallEvidence)

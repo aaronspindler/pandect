@@ -2,17 +2,17 @@
 {% load history_actors %}
 {% block title %}Notes · {{ case.name }}{% endblock %}
 {% block content %}
+{% if back_url %}<a class="back-link" href="{{ back_url }}">Back to Important items</a>{% endif %}
 <header class="page-header">
   <div><h1>Notes</h1><p class="notes-target"><strong>{{ target.title }}</strong></p><p>{{ target.label }}{% for qualifier in target.qualifiers %} · {{ qualifier }}{% endfor %}</p></div>
   <div class="actions">
-    {% if back_url %}<a class="button button-secondary" href="{{ back_url }}">Back to Important items</a>{% endif %}
     <a class="button button-secondary" href="{{ source_url }}">Open source</a>
   </div>
 </header>
 
 {% partialdef dialog inline %}
 {% if can_edit and item.marked_at %}
-  <form method="post" class="content-section" id="write-note" data-unsaved-form aria-label="Add a note">
+  <form method="post" class="form-layout" id="write-note" data-unsaved-form aria-label="Add a note">
     {% csrf_token %}
     {% if quick_dialog %}<p><strong>{{ target.title }}</strong></p>{% if target.source_label %}<p>{{ target.label }}{% for qualifier in target.qualifiers %} · {{ qualifier }}{% endfor %}</p>{% endif %}{% endif %}
     {% include 'ui/components/form_errors.html' %}
@@ -24,10 +24,10 @@
 {% endif %}
 {% endpartialdef %}
 
-<section class="content-section" aria-labelledby="saved-notes-heading">
+<section class="saved-notes" aria-labelledby="saved-notes-heading">
   <h2 id="saved-notes-heading">Saved notes</h2>
   {% for note in page_obj %}
-    <article id="note-{{ note.pk }}" class="analysis-section">
+    <article id="note-{{ note.pk }}" class="saved-note">
       <p><strong>{{ note.author|history_name:case }}</strong> · <time datetime="{{ note.created_at|date:'c' }}">{{ note.created_at|date:'j M Y, H:i T' }}</time></p>
       <div class="prose">{{ note.body|linebreaksbr }}</div>
     </article>

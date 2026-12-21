@@ -3,7 +3,7 @@
 import re
 from datetime import UTC, datetime
 from unittest.mock import patch
-from urllib.parse import urljoin
+from urllib.parse import parse_qs, urljoin, urlsplit
 from uuid import UUID
 
 from django.core.files.base import ContentFile
@@ -113,6 +113,49 @@ class SightingBrowserTests(BrowserTestCase):
         self.capture(page, engine, f"{name}-forced-colors")
         page.emulate_media(forced_colors="none", reduced_motion="no-preference")
 
+    def test_same_title_observations_are_distinct_and_restore_anchor_search(self):
+        person = Person.objects.create(case=self.case, first_name="Avery")
+        for minute in (25, 26):
+            PersonLocationEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                person=person,
+                title="Arrival",
+                address="Harbour Road",
+                observed_at=datetime(2026, 11, 16, 13, minute, tzinfo=UTC),
+            )
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.sign_in(page, self.editor)
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.goto(
+                    self.url("core:analysis:sighting_create", case_id=self.case.pk)
+                )
+                search = page.get_by_label("Search case evidence")
+                search.fill("Arrival")
+                page.get_by_role("button", name="Find evidence").press("Enter")
+                choice = page.get_by_role(
+                    "link", name=re.compile("Arrival.*Avery.*13:25:00 UTC")
+                )
+                self.capture(page, engine, "matching-anchors")
+                choice.press("Enter")
+                expect(page.locator(".page-header")).to_contain_text("13:25:00 UTC")
+                candidate = page.get_by_role(
+                    "checkbox", name=re.compile("Arrival.*13:26:00 UTC")
+                )
+                candidate.press("Space")
+                expect(candidate).to_be_checked()
+                self.capture(page, engine, "matching-connections")
+                page.get_by_role("link", name="Back to anchor observations").press(
+                    "Enter"
+                )
+                expect(search).to_have_value("Arrival")
+                expect(choice).to_be_visible()
+                self.assertNotIn("find=", page.url)
+
     def test_editor_reviews_originals_and_keeps_overlapping_proposal(self):
         person = Person.objects.create(case=self.case, first_name="Riley")
         anchor, linked, alternative = [
@@ -159,6 +202,17 @@ class SightingBrowserTests(BrowserTestCase):
                     "Add supporting or contrary records", exact=True
                 ).press("Enter")
                 context = page.get_by_role("group", name=contrary.title, exact=True)
+                inspect = context.get_by_role(
+                    "link", name=re.compile("^Inspect record")
+                )
+                expect(inspect).to_have_attribute("target", "_blank")
+                expect(inspect).to_have_attribute(
+                    "href",
+                    reverse(
+                        "core:evidence:detail",
+                        args=[self.case.pk, "location", contrary.pk],
+                    ),
+                )
                 context.get_by_role("radio", name="Contrary", exact=True).press("Space")
                 self.capture_layouts(page, engine, "create-proposal")
                 original_run = self.publish_proposal(page)
@@ -170,19 +224,31 @@ class SightingBrowserTests(BrowserTestCase):
                 ).to_be_visible()
                 self.capture_layouts(page, engine, "proposed-group")
 
+                search = self.url("core:search:results", case_id=self.case.pk)
+                page.goto(search + "?q=Sighting+group&type=finding&local_only=1")
+                hit = page.locator(f'#case-exact a[href*="{original_run}"]')
+                expect(hit).to_contain_text(anchor.title)
+                hit.press("Enter")
+                back = page.get_by_role("link", name="Back to case search")
+                expect(back).to_be_visible()
+                proposal_url = page.url
                 source = page.get_by_role("link", name=linked.title, exact=True).first
                 source.focus()
                 expect(source).to_be_focused()
+                target = urljoin(page.url, source.get_attribute("href"))
                 source.press("Enter")
-                expect(page).to_have_url(
+                expect(page).to_have_url(target)
+                self.assertEqual(
+                    target.partition("?")[0],
                     self.url(
                         "core:evidence:detail",
                         case_id=self.case.pk,
                         kind="person-location",
                         evidence_id=linked.pk,
-                    )
+                    ),
                 )
-                page.go_back()
+                page.get_by_role("link", name="Back to sighting group").press("Enter")
+                expect(page).to_have_url(proposal_url)
                 review = page.get_by_role(
                     "button", name="Accept for review", exact=True
                 )
@@ -197,6 +263,12 @@ class SightingBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_text("Accepted for review", exact=True).first
                 ).to_be_visible()
+                back.press("Enter")
+                expect(page).to_have_url(re.compile("^" + re.escape(search) + r"\?"))
+                query = parse_qs(urlsplit(page.url).query)
+                self.assertEqual(query["q"], ["Sighting group"])
+                self.assertEqual(query["type"], ["finding"])
+                self.assertEqual(query["local_only"], ["1"])
 
                 self.open_anchor(page, anchor.title)
                 self.select_link(page, alternative.title)

@@ -7,21 +7,20 @@
 </header>
 {% if route_token or form.is_bound %}
 <section class="chat-start chat-reading-column" aria-labelledby="chat-start-heading">
-  <div class="chat-intro">
-    <span class="chat-intro-icon">{% include 'ui/components/icon.html' with name='message' %}</span>
-    <h2 id="chat-start-heading">What would you like to find?</h2>
-  </div>
+  <h2 id="chat-start-heading">What would you like to find?</h2>
+  {% include 'core/evidence_chat/composer.html' %}
   {% if question_starters %}
   <section class="chat-examples" aria-labelledby="question-ideas-heading">
     <h3 id="question-ideas-heading">Try a question</h3>
     {% include 'core/evidence_chat/starters.html' %}
   </section>
   {% endif %}
-  {% include 'core/evidence_chat/composer.html' %}
 </section>
 {% elif can_edit %}
 <div class="chat-read-intro">
   {% include 'core/evidence_chat/composer.html' %}
 </div>
+{% else %}
+<p class="chat-read-intro muted">Open a saved chat to inspect replies and their sources. An owner or editor can ask new questions.</p>
 {% endif %}
 {% endblock %}

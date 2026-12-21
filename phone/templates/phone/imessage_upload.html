@@ -28,7 +28,7 @@
     {% csrf_token %}{{ form.submission_id }}
     {% include 'ui/components/form_errors.html' with form=form %}
     <fieldset class="form-layout">
-      <legend>Where is the message export?{% if form.has_retained_documents %} Choose one source.{% endif %}</legend>
+      <legend{% if not form.has_retained_documents %} class="visually-hidden"{% endif %}>Choose one message export</legend>
       {% if form.document.value %}
         {% include 'ui/components/form_field.html' with field=form.document required_group=True only %}
         <details class="disclosure"{% if form.file.errors or form.files.file %} open{% endif %}>

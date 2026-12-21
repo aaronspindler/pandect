@@ -1,24 +1,35 @@
 {% extends 'core/analysis/base.html' %}
 {% block title %}Create sighting group · {{ case.name }}{% endblock %}
 {% block content %}
-<a class="back-link" href="{% url 'core:analysis:sighting_create' case.pk %}">Back to anchor observations</a>
+<a class="back-link" href="{{ anchor_list_url }}">Back to anchor observations</a>
 <header class="page-header">
   <div>
     <h1>Create sighting group</h1>
     <p>Anchor observation · <a href="{{ anchor_url }}">{{ anchor.title }}</a></p>
+    <div class="sighting-meta">{% include 'core/analysis/sighting_source.html' with record=anchor only %}</div>
   </div>
 </header>
-<form method="post" action="{% url 'core:analysis:sighting_create' case.pk %}" class="analysis-form" novalidate>
+<form method="post" action="{{ anchor_list_url }}" class="analysis-form" novalidate>
   {% csrf_token %}{{ form.anchor }}{{ form.submission_id }}
   {% include 'ui/components/form_errors.html' %}
   <fieldset class="analysis-sources{% if form.links.errors %} field-error{% endif %}" id="{{ form.links.auto_id }}_group" tabindex="-1" aria-describedby="sighting-link-guidance{% if form.links.aria_describedby %} {{ form.links.aria_describedby }}{% endif %}">
     <legend>Select direct connections</legend>
     <p id="sighting-link-guidance">Choose up to {{ selection_limit }} connections with the same anchor observation or image region.</p>
     {% for link in links %}
-    <div class="analysis-source-option">
-      <label for="sighting-link-{{ forloop.counter }}">
+    <div class="analysis-source-option sighting-option">
+      <label class="analysis-source-choice" for="sighting-link-{{ forloop.counter }}">
         <input type="checkbox" name="links" value="{{ link.token }}" id="sighting-link-{{ forloop.counter }}"{% if link.selected %} checked{% endif %}>
-        <span><strong>{{ link.endpoints.1.title }}</strong><br><small>{{ link.basis }}{% if link.endpoints.0.reading %} · {{ link.endpoints.0.reading }} and {{ link.endpoints.1.reading }}{% endif %}</small></span>
+        {% with other=link.endpoints.1 %}
+        <span>
+          <strong>{{ other.title }}</strong>
+          <span class="sighting-meta">
+            <span>{{ link.basis }}</span>
+            {% if link.endpoints.0.reading %}<span>{{ link.endpoints.0.reading }} and {{ other.reading }}</span>
+            {% elif other.timestamp %}<span>Observed {% include 'core/analysis/sighting_source.html#timestamp' with record=other only %}</span>
+            {% else %}<span>Time not recorded · {{ other.evidence_id|slice:':8' }}</span>{% endif %}
+          </span>
+        </span>
+        {% endwith %}
       </label>
       <details class="disclosure">
         <summary>Inspect connection</summary>
@@ -41,9 +52,13 @@
     {% include "core/case_search/source_status.html" with query=context_query %}
     {% if context_query %}<button class="button button-secondary" type="submit" name="browse_context" value="clear">Clear search</button>{% endif %}
     {% for record in context_records %}
-    <fieldset>
+    <fieldset aria-describedby="sighting-context-{{ forloop.counter }}">
       <legend>{{ record.title }}</legend>
-      <p class="muted">{{ record.label }}{% if record.related %} · Related source{% elif record.match %} · Exact match{% endif %}</p>
+      <p class="sighting-meta" id="sighting-context-{{ forloop.counter }}">
+        {% include 'core/analysis/sighting_source.html' with record=record only %}
+        {% if record.related %}<span>Related source</span>{% elif record.match %}<span>Exact match</span>{% endif %}
+        {% if record.id and not record.match %}<a class="record-link" href="{% url 'core:evidence:detail' case.pk record.kind record.id %}" target="_blank" rel="noopener">Inspect record<span class="visually-hidden"> for {{ record.title }}</span> (opens in a new tab)</a>{% endif %}
+      </p>
       {% include "core/case_search/source_match.html" with match=record.match only %}
       <div class="field-checkbox">
         <label><input type="radio" name="context_{{ record.token }}" value=""{% if not record.role %} checked{% endif %}> Neither</label>

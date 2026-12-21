@@ -36,7 +36,14 @@ window.PandectPage((signal) => {
     const details = target?.closest(".evidence-info");
     if (details) {
       details.open = true;
-      target.scrollIntoView({block: "nearest"});
+      // The section may be taller than its panel. Start at its heading
+      // after the panel has its final scroll area on a workspace visit.
+      const reveal = () => {
+        if (details.open && target.isConnected && location.hash === "#" + target.id) target.scrollIntoView();
+      };
+      const styles = document.querySelector("[data-evidence-styles]");
+      if (styles && !styles.sheet) styles.addEventListener("load", reveal, {once:true, signal});
+      else reveal();
     }
   };
   revealInfoAnchor();
@@ -52,8 +59,40 @@ window.PandectPage((signal) => {
   };
   openLegacyAttachment();
   window.addEventListener("hashchange", openLegacyAttachment, {signal});
+  const header = document.querySelector(".evidence-reader-header");
+  if (header) {
+    // The header survives a quick edit, but the title and its control change.
+    const measureTitle = () => {
+      const toggle = header.querySelector(".title-toggle");
+      if (!toggle || toggle.getAttribute("aria-expanded") === "true") return;
+      const title = header.querySelector("h1");
+      toggle.hidden = title.scrollHeight <= 2 * parseFloat(getComputedStyle(title).lineHeight) + 1;
+    };
+    const observer = new ResizeObserver(measureTitle);
+    observer.observe(header);
+    signal.addEventListener("abort", () => observer.disconnect(), {once:true});
+    header.addEventListener("click", event => {
+      const toggle = event.target.closest(".title-toggle");
+      if (!toggle) return;
+      const expand = toggle.getAttribute("aria-expanded") === "false";
+      toggle.setAttribute("aria-expanded", String(expand));
+      toggle.textContent = expand ? "Shorten title" : "Show full title";
+    }, {signal});
+  }
   const records = document.querySelector(".evidence-records");
   if (records) {
+    records.addEventListener("keydown", event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+          !event.target.matches(".evidence-row")) return;
+      const row = event.target.closest("tr");
+      const next = event.key === "ArrowDown" ? row?.nextElementSibling :
+        event.key === "ArrowUp" ? row?.previousElementSibling : null;
+      const link = next?.querySelector(".evidence-row");
+      if (!link) return;
+      event.preventDefault();
+      link.focus();
+      next.scrollIntoView({block: "nearest"});
+    }, {signal});
     const selected = records.querySelector('[aria-current="true"]');
     // Only restore scrolling for the current navigation entry; keep evidence out
     // of persistent browser storage. Canonical links/Back remain the baseline.

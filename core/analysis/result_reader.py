@@ -16,8 +16,8 @@ from core.analysis.navigation import (
     FINDINGS_PER_PAGE,
     citation_context_links,
     finding_url,
-    query_suffix,
     retained_finding_url,
+    run_url,
 )
 from core.analysis.passages import original_passage_url, unavailable_passage
 from core.analysis.presentation import measurement_formatter
@@ -207,7 +207,12 @@ class ResultReader:
         self._load_references()
 
     def context(self):
-        context = citation_navigation_context(self.request) | self.selection.context
+        context = (
+            citation_navigation_context(
+                self.request, reader_path=run_url(self.case.pk, self.run.pk)
+            )
+            | self.selection.context
+        )
         if self.selection.focused:
             self._add_reader_links(context)
         entries = [
@@ -259,6 +264,11 @@ class ResultReader:
         run_query = self.finding_history | (
             {"weak": 1} if self.selection.show_weak else {}
         )
+        review_query = run_query
+        if self.selection.focused and context.get("citation_reader_url"):
+            review_query = run_query | {
+                "source_return": self.request.GET["source_return"]
+            }
         map_points = (
             geo_presentation.map_points(self.run.operation, items)
             if self.run.operation in geo_presentation.PRIMARY_FIELDS
@@ -272,7 +282,7 @@ class ResultReader:
             "result_groups": groups,
             "result_template": template,
             "run_query": run_query,
-            "run_suffix": query_suffix(run_query),
+            "review_query": review_query,
             "map_points": map_points,
             "position_plot": len({(p["latitude"], p["longitude"]) for p in map_points})
             > 1,

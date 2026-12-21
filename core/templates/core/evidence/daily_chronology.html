@@ -3,8 +3,8 @@
 {% block title %}Daily timeline · {{ case }}{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'core/daily-chronology.css' %}">{% endblock %}
 {% block content %}
-<div class="detail-layout">
-  <h1>Daily timeline</h1>
+<div class="page-content chronology-view">
+  <header class="page-header"><h1>Daily timeline</h1></header>
   {% include 'ui/components/form_errors.html' %}
   <div data-timeline-controls>
     {% include 'core/evidence/_chronology_views.html' with active='day' %}
@@ -15,15 +15,7 @@
         {% include 'ui/components/form_field.html' with field=form.day only %}
         <button class="button button-secondary" type="submit">Go to date</button>
       </form>
-      {% if day %}
-      <div class="day-clock">
-        <p class="help-text">{{ account_timezone }}{% if show_utc and account_timezone != 'UTC' %} · Times shown in UTC{% endif %}</p>
-        {% if account_timezone != 'UTC' %}
-          {% if show_utc %}<a data-workspace-link class="record-link" data-timeline-clock href="{% querystring clock=None %}">Show local times</a>
-          {% else %}<a data-workspace-link class="record-link" data-timeline-clock href="{% querystring clock='utc' %}">Show UTC times</a>{% endif %}
-        {% endif %}
-      </div>
-      {% endif %}
+      {% if day %}{% include 'core/evidence/_timeline_clock.html' with active='day' %}{% endif %}
     </div>
   </div>
   {% if day %}

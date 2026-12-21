@@ -171,7 +171,8 @@ class AuthenticationTests(TestCase):
         cases = reverse("cases:case_list")
         account = reverse("account_email")
         self.assertContains(
-            self.client.get(cases), f'href="{account}" aria-label="Account"'
+            self.client.get(cases),
+            f'href="{account}" aria-label="Account · investigator"',
         )
         directory = reverse(
             "cases:case_list", query={"q": "Harbour", "ownership": "owned", "page": 2}
@@ -179,7 +180,8 @@ class AuthenticationTests(TestCase):
         account_with_return = reverse("account_email", query={"return_to": directory})
         response = self.client.get(f"{directory}&unknown=omit-from-account-return")
         self.assertContains(
-            response, f'href="{account_with_return}" aria-label="Account"'
+            response,
+            f'href="{account_with_return}" aria-label="Account · investigator"',
         )
         self.assertNotContains(response, "omit-from-account-return")
         self.assertContains(

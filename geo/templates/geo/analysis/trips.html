@@ -5,7 +5,7 @@
 <p class="help-text">Possible trips are inferred from changes in reported positions. Departure, arrival and the route between observations remain uncertain.</p>
 <ol class="trip-list">
 {% for trip in trip_report.items %}
-<li class="trip-row">
+<li class="trip-row" id="trip-{{ trip.id }}" tabindex="-1" data-workspace-anchor-focus>
   <div class="trip-heading">
     <h3><time datetime="{{ trip.start.time|date:'Y-m-d' }}">{{ trip.start.time|date:'j M Y' }}</time>{% if not hide_vehicle %} · <a href="{{ trip.vehicle_url }}">{{ trip.vehicle }}</a>{% endif %}</h3>
     <span class="muted">{{ trip.minutes|floatformat:'-1' }} min observed</span>

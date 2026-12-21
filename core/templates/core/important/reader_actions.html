@@ -1,7 +1,11 @@
 {% if not important_menu %}
-  {% if important_marked %}<span class="badge">Important</span>{% endif %}
-  {% if important_notes_url %}<a data-notes-for=""{% if important_live_collection %} data-collection-context="return_collection"{% endif %} class="button button-secondary" href="{{ important_notes_url }}">Notes{% if important_note_count %} · {{ important_note_count }}{% endif %}</a>{% endif %}
-  {% if can_edit and important_marked and important_notes_url %}<a data-quick-form data-saved-link="View notes"{% if important_live_collection %} data-collection-context="return_collection"{% endif %} class="button button-secondary" href="{{ important_notes_url }}#write-note">Add note</a>{% endif %}
+  {% if important_marked %}<span class="badge important-marker">{% include 'ui/components/icon.html' with name='bookmark' %}Important</span>{% endif %}
+  {% if important_notes_url %}
+  <span class="reader-notes">
+    <a data-notes-for=""{% if important_live_collection %} data-collection-context="return_collection"{% endif %} class="button button-secondary" href="{{ important_notes_url }}">Notes{% if important_note_count %} · {{ important_note_count }}{% endif %}</a>
+    {% if can_edit and important_marked %}<a data-quick-form data-saved-link="View notes"{% if important_live_collection %} data-collection-context="return_collection"{% endif %} class="button button-secondary" href="{{ important_notes_url }}#write-note">Add note</a>{% endif %}
+  </span>
+  {% endif %}
 {% endif %}
 {% if can_edit and important_action_url and not important_status_only %}
   <form{% if important_live_collection %} data-collection-context="return_collection"{% endif %} action="{{ important_action_url }}" method="post">

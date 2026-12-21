@@ -198,7 +198,8 @@ def measurement_formatter(data, *, case, sources=(), query=None):
                                 }
                                 if "start" in entry and "end" in entry:
                                     example["position"] = (
-                                        f"Characters {entry['start']}–{entry['end']}"
+                                        "Character offsets "
+                                        f"{entry['start']}–{entry['end']}"
                                     )
                             row["examples"].append(example)
                 else:

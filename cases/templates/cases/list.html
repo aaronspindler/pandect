@@ -3,19 +3,21 @@
 {% block extra_head %}<link rel="stylesheet" href="{% static 'cases/settings.css' %}">{% endblock %}
 {% block title %}All cases{% endblock %}
 {% block extra_js %}{% include 'ui/components/collection_script.html' %}{% endblock %}
+{% block body_class %}cases-index{% endblock %}
 {% block content %}
 <header class="page-header cases-list-header">
   <h1>All cases</h1>
   {% if page_obj.object_list or query or ownership_filtered %}
     <div class="actions">
-      <a class="button button-primary" data-collection-context href="{{ create_case_url }}">Create case</a>
-      {% if import_case_url %}<a class="button button-secondary" data-collection-context href="{{ import_case_url }}">Import case</a>{% endif %}
+      <a class="button button-primary" data-collection-context href="{{ create_case_url }}">{% include 'ui/components/icon.html' with name='plus' %}Create case</a>
+      {% if import_case_url %}<a class="button button-secondary" data-collection-context href="{{ import_case_url }}">{% include 'ui/components/icon.html' with name='file-import' %}Import case</a>{% endif %}
     </div>
   {% endif %}
 </header>
 {% if page_obj.object_list or query or ownership_filtered %}
 <form data-collection-form method="get" class="filter-bar case-list-filters" role="search" aria-label="Search cases">
-  <div class="field">
+  <div class="field directory-query">
+    {% include 'ui/components/icon.html' with name='search' %}
     {% include 'ui/components/collection_query_field.html' with input_id='case-query' label='Search cases' query=query placeholder='Search by name or description' only %}
   </div>
   <div class="field">
@@ -33,7 +35,11 @@
 {% partialdef collection inline %}
 <div data-collection-kind="cases" data-account-return="{{ account_directory_location }}" data-collection-count="{{ page_obj.paginator.count }}">
 {% if page_obj %}
-<p class="result-count muted">{{ page_obj.paginator.count }} case{{ page_obj.paginator.count|pluralize }}</p>
+<div class="case-columns">
+  <span>{{ page_obj.paginator.count }} case{{ page_obj.paginator.count|pluralize }}</span>
+  <span aria-hidden="true">Case updated</span>
+  <span aria-hidden="true">Your role</span>
+</div>
 <ul class="record-list" aria-label="Cases">
 {% for item in page_obj %}
   {% if item.deletion_requested_at %}
@@ -43,21 +49,26 @@
     {% url 'core:analysis:index' item.pk as row_url %}
     {% firstof item.current_role|title as status_label %}
   {% endif %}
-  {% include 'ui/components/collection_row.html' with record=item id_prefix='case' icon='folder' url=row_url metadata=item.description|truncatechars:160 status_label=status_label only %}
+  {% include 'ui/components/collection_row.html' with record=item id_prefix='case' icon='folder' url=row_url metadata=item.description|truncatechars:160 status_label=status_label updated=item.updated_at pending=item.deletion_requested_at only %}
 {% endfor %}
 </ul>
 {% include 'ui/components/pagination.html' with page=page_obj label='Case pages' query=query_params show_range=True only %}
 {% elif query or ownership_filtered %}
   {% include 'ui/components/empty_state.html' with heading='No matching cases' message='Try a different name or clear your filters.' only %}
 {% else %}
-  {% include 'ui/components/empty_state.html' with heading='No cases yet' message='Create a case to start collecting evidence.' actions_template='cases/list.html#empty_actions' import_case_url=import_case_url only %}
+  <section class="empty-state first-case">
+    {% include 'ui/components/icon.html' with name='folder-plus' %}
+    <h2>No cases yet</h2>
+    <p>Create a case to collect evidence and track findings. You choose who can view or edit it.</p>
+    {% partial empty_actions %}
+  </section>
 {% endif %}
 </div>
 {% endpartialdef %}
 {% endblock %}
 {% partialdef empty_actions %}
 <div class="actions actions-centered">
-  <a class="button button-primary" href="{% url 'cases:case_create' %}">Create case</a>
-  {% if import_case_url %}<a class="button button-secondary" href="{{ import_case_url }}">Import case</a>{% endif %}
+  <a class="button button-primary" href="{% url 'cases:case_create' %}">{% include 'ui/components/icon.html' with name='plus' %}Create case</a>
+  {% if import_case_url %}<a class="button button-secondary" href="{{ import_case_url }}">{% include 'ui/components/icon.html' with name='file-import' %}Import case</a>{% endif %}
 </div>
 {% endpartialdef %}

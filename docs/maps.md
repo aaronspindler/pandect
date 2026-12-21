@@ -1,14 +1,20 @@
 # Trips and the investigation map
 
-**Case Tools → Trips** brings saved possible trips, location coverage gaps, and
+Open **Trips** in the case navigation. On smaller screens, open **Menu** first.
+This view brings saved possible trips, location coverage gaps, and
 the map together for all case roles. Owners and editors can also **Add POI**.
 The vehicle and date controls sit above the selected trip. Its summary links to
 the first and last observations beside the map, or above it on narrow screens.
 The full-width history below compares vehicles, observed places and times,
-elapsed time, and source counts. **Selected preview** returns to the current
+elapsed time, and source counts. From the first or last observation in
+**Overview** or **By day**, **Back to trips** restores the corresponding
+trip row and filters. **Selected preview** returns to the current
 summary. **Coverage gaps** opens the gap records. Use **View map**, **Trip
 history**, or **Points of interest** to jump between sections. Existing Vehicle trips report links redirect here with
 supported filters.
+
+When a sighting group links to a current trip, **Back to sighting group**
+returns to that proposal. An unavailable trip offers the current map instead.
 
 ## Browse trips by day
 
@@ -84,6 +90,13 @@ Trips opens with saved possible trips and source links for their first and last
 observations. Open a trip to see its map and chronological sources.
 Trip findings cite one or more observations in the selected trip. The findings
 cover the full trip, even when its observation list spans multiple pages.
+Open an original from **Trip observations**, a finding (including a
+[sighting group](analysis.md#sighting-groups)), or its first cited source and
+use **Back to trip** to return to the row with both page selections preserved.
+Opening the first or last observation in the trip summary returns
+to that summary. When you open a trip from the daily timeline, Findings,
+a single finding or a sighting group, the return link takes you back to
+the entry you followed.
 Raw Location, Person location, and Vehicle
 location observations remain in Evidence rather than the map's main display.
 Owners and editors can **Import vehicle locations** from the filter toolbar.
@@ -133,6 +146,9 @@ observations remains unknown. **Trip observations** displays seconds in
 timestamps and lists exact reported speeds, including zero. Concise context and
 tile-provider privacy details stay visible beside the map. **Map details**
 retains interpretation, lookup, and keyboard help.
+When there is no background tile service, the map and day view show an
+approximate metric scale at the center latitude. The scale updates as you
+pan or zoom, without contacting a map provider.
 Trips without drawable positions remain listed.
 First/last observed places/times verify no departure/arrival, continuous presence,
 driver, or travelled distance. Positions beyond Web Mercator ±85.05112878° remain

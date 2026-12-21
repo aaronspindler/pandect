@@ -9,6 +9,7 @@ from django.views.decorators.http import require_POST, require_safe
 from cases.permissions import case_context, get_case, require_verified_email
 from config.access import product_login_required
 from core.analysis.navigation import finding_url
+from core.evidence.citation_navigation import citation_link
 from core.models import AnalysisReview
 from core.relationships import open_edge, reviewed_edges
 
@@ -29,8 +30,17 @@ def index(request, case_id):
     for edge in page:
         edge.current_review = reviews.get(edge.review_id)
         material = open_edge(case, edge, None)
-        edge.source_url = material.url if material else ""
-        edge.finding_url = finding_url(case.pk, edge.result.run_id, edge.item_index)
+        if material:
+            origin = f"{request.path}?page={page.number}#relationship-{edge.pk}"
+            edge.source_url = citation_link(
+                material.url, origin, case.pk, "Back to relationships"
+            )
+            edge.finding_url = citation_link(
+                finding_url(case.pk, edge.result.run_id, edge.item_index),
+                origin,
+                case.pk,
+                "Back to relationships",
+            )
     return render(
         request,
         "core/analysis/relationships.html",

@@ -208,17 +208,17 @@ def retained_finding_url(case_id, run, item_index, *, history=None, show_weak=Fa
     )
 
 
-def add_finding_returns(rows, path, case_id, *, comparison=False):
-    """Keep the exact list row when opening a finding's original or conversation."""
+def add_finding_returns(rows, path, case_id, *, detail_label=""):
+    """Keep the originating row for sources and, outside the catalogue, details."""
     for row in rows:
         back = partial(
             citation_link,
             origin=f"{path}#finding-{row['id']}",
             case_id=case_id,
-            label="Back to comparison" if comparison else "Back to findings",
+            label=detail_label or "Back to findings",
         )
         # Catalogue detail links already carry the validated return_findings query.
-        if comparison:
+        if detail_label:
             row["url"] = back(row["url"])
             if row.get("cited_evidence_url"):
                 row["cited_evidence_url"] = back(row["cited_evidence_url"])

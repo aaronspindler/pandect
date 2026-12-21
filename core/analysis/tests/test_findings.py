@@ -205,7 +205,7 @@ class CaseFindingsTests(EvidenceViewTestMixin, TestCase):
         source = TextEvidence.objects.get(pk=added.json()["id"])
         pending, highlights = self.findings()
         self.assertEqual(highlights, [])
-        self.assertContains(pending, "Case Tools")
+        self.assertContains(pending, "Case overview")
         self.assertNotContains(pending, "Run local checks")
         self.assertContains(
             pending, reverse("core:analysis:processing", args=[self.case.pk])
@@ -543,7 +543,7 @@ class CaseFindingsTests(EvidenceViewTestMixin, TestCase):
             self.assertNotContains(response, 'id="processing-history"')
             self.assertNotContains(response, "Run local checks")
             self.assertNotContains(response, "tool-selections")
-            self.assertContains(response, 'aria-label="Case Tools"')
+            self.assertContains(response, 'aria-label="Case overview"')
             self.assertContains(response, 'aria-label="Processing"')
             settings = reverse("cases:case_settings", args=[self.case.pk])
             if role == "owner":

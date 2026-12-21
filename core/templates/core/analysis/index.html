@@ -1,79 +1,92 @@
 {% extends 'core/analysis/base.html' %}
-{% block title %}Case Tools · {{ case.name }}{% endblock %}
+{% block title %}Case overview · {{ case.name }}{% endblock %}
 {% block content %}
 <header class="page-header case-tools-header">
-  <h1>Case Tools</h1>
+  <h1>Case overview</h1>
   {% if can_edit %}
   <div class="actions">
-    <a class="button button-primary" href="{% url 'core:evidence:create' case.pk %}">Add evidence</a>
+    <a class="button button-primary" href="{% url 'core:evidence:create' case.pk %}">{% include 'ui/components/icon.html' with name='plus' %}Add evidence</a>
     {% if has_import_receipt %}<a class="button button-secondary" href="{% url 'cases:transfer_receipt' case.pk %}">View import receipt</a>{% endif %}
   </div>
   {% endif %}
 </header>
 
-<nav class="section-nav" aria-label="Case Tools sections">
+<nav class="section-nav overview-links" aria-label="Case overview sections">
   <a href="#latest-records">Latest records</a>
-  <a class="case-tools-shortcut" href="#explore-case">Explore evidence</a>
+  <a href="#explore-case">Case records</a>
   <a href="#analysis-reports">Reports</a>
   {% if can_edit %}<a href="#analysis-methods">Analyze evidence</a>{% endif %}
+  <a href="#case-details">Case details</a>
 </nav>
-<div class="case-tools-desk">
 {% partialdef collection inline %}
-<div data-collection-kind="case-tools">
-  {% if needs_review or needs_recovery or private_imports or has_findings %}
-    <section aria-labelledby="resume-work-heading" class="case-tools-resume">
-      <h2 id="resume-work-heading">Continue investigating</h2>
-      <div class="actions">
-        {% if needs_review %}<a class="record-link" href="{% url 'core:analysis:processing' case.pk %}#review-heading">Review waiting imports and addresses</a>{% endif %}
-        {% if needs_recovery %}<a class="record-link" href="{% url 'core:analysis:processing' case.pk %}#needs-attention-heading">Review failed work</a>{% endif %}
-        {% for review in private_imports %}
-          <a class="record-link" href="{% url 'phone:instagram_review' case.pk review.pk %}">{% if review.state == 'failed' or review.interrupted %}Review failed Instagram import{% elif review.state == 'queued' %}View Instagram progress{% else %}Resume Instagram review{% endif %} · {{ review.thread.title|default:review.source_title|default:review.created_at }}</a>
-        {% endfor %}
-        {% if has_findings %}<a class="record-link" data-workspace-link href="{% url 'core:analysis:browse' case.pk %}?sort=value">Review top findings</a>{% endif %}
-      </div>
-    </section>
-  {% endif %}
-  <div class="case-tools-records">
+<div class="case-activity" data-collection-kind="case-tools">
   <section id="latest-records" tabindex="-1" aria-labelledby="latest-records-heading">
     <h2 id="latest-records-heading">Latest records</h2>
     {% if latest_records %}
-    <table class="case-tools-latest" aria-labelledby="latest-records-heading">
-      <thead><tr><th scope="col">Record</th><th scope="col">Type or source</th><th scope="col">Added or saved</th></tr></thead>
-      <tbody>
-        {% for item in latest_records %}
-        <tr>
-          <th scope="row"><a class="record-link" href="{{ item.url }}">
-            {% if item.record_type == 'Finding' %}{% include 'ui/components/icon.html' with name='search' %}{% elif item.kind == 'image' %}{% include 'ui/components/icon.html' with name='photo' %}{% else %}{% include 'ui/components/icon.html' with name='file-text' %}{% endif %}
-            <span>{{ item.title }}</span>
-          </a></th>
-          <td>
-            <div class="case-tools-source">
-              <span class="badge">{{ item.record_type }}</span>
-              {% if item.ai_suggestion %}<span class="badge">AI suggestion</span>{% endif %}
-              {% if item.partial %}<span class="badge">Partial coverage</span>{% endif %}
-              {% if item.record_type == 'Finding' %}<span>{% if item.summary_text %}{{ item.label }} · {% endif %}From {{ item.source_title }}{% if item.attachment_label %} · {{ item.attachment_label }}{% endif %}</span>
-              {% else %}<span>{{ item.label }}</span>{% endif %}
-            </div>
-          </td>
-          <td><time datetime="{{ item.created_at|date:'c' }}">{{ item.created_at|date:'j M Y, H:i T' }}</time></td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    <ul class="case-tools-latest">
+      {% for item in latest_records %}
+      <li>
+        <a href="{{ item.url }}" aria-labelledby="latest-title-{{ forloop.counter }}" aria-describedby="latest-source-{{ forloop.counter }} latest-time-{{ forloop.counter }}">
+          {% if item.ai_suggestion %}<span class="ai-marker">{% include 'ui/components/icon.html' with name='sparkles' %}</span>
+          {% elif item.record_type == 'Finding' %}{% include 'ui/components/icon.html' with name='file-search' %}
+          {% else %}{% include 'core/evidence/type_icon.html' with kind=item.kind only %}{% endif %}
+          <span class="latest-content">
+            <strong id="latest-title-{{ forloop.counter }}">{{ item.title }}</strong>
+            <span id="latest-source-{{ forloop.counter }}" class="latest-source">
+              <span>{{ item.record_type }}</span>
+              {% if item.ai_suggestion %} · <span class="ai-marker">AI suggestion</span>{% endif %}
+              {% if item.partial %} · <span class="partial-coverage">Partial coverage</span>{% endif %}
+              {% if item.record_type == 'Finding' %}{% if item.summary_text %} · {{ item.label }}{% endif %} · From {{ item.source_title }}{% if item.attachment_label %} · {{ item.attachment_label }}{% endif %}
+              {% else %} · {{ item.label }}{% endif %}
+            </span>
+          </span>
+          <time id="latest-time-{{ forloop.counter }}" datetime="{{ item.created_at|date:'c' }}">{% if item.record_type == 'Finding' %}Saved{% else %}Added{% endif %} {{ item.created_at|date:'j M Y' }} <span>{{ item.created_at|date:'H:i T' }}</span></time>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
     {% else %}
-    <p class="muted">No recent evidence or findings.{% if can_edit %} Add evidence to start checking files and records.{% endif %}</p>
+    <div class="overview-empty">
+      <p>No recent evidence or findings.</p>
+      {% if can_edit %}
+      <p class="muted">Start with a source. Pandect keeps the original and links each finding back to it.</p>
+      {% if is_owner %}<a class="record-link" href="{% url 'cases:case_settings' case.pk %}#ai-processing">{% include 'ui/components/icon.html' with name='shield' %} Review external services before intake</a>{% endif %}
+      <div class="case-tools-links">
+        <a href="{% url 'core:evidence:create' case.pk %}#upload-files-heading">{% include 'ui/components/icon.html' with name='upload' %} Upload files</a>
+        <a href="{% url 'core:evidence:create' case.pk %}#add-record-heading">{% include 'ui/components/icon.html' with name='pencil' %} Add a record</a>
+        <a href="{% url 'core:evidence:create' case.pk %}#import-records-heading">{% include 'ui/components/icon.html' with name='file-import' %} Import records</a>
+      </div>
+      {% else %}
+      <p class="muted">You can read this case. Owners and editors can add evidence.</p>
+      {% endif %}
+    </div>
     {% endif %}
   </section>
-  {% if recent_marks %}
+  {% if needs_review or needs_recovery or private_imports or has_findings or recent_marks %}
+  <div class="case-followup">
+    {% if needs_review or needs_recovery or private_imports or has_findings %}
+    <section aria-labelledby="resume-work-heading" class="case-tools-resume">
+      <h2 id="resume-work-heading">Continue investigating</h2>
+      <div class="case-tools-links">
+        {% if needs_review %}<a class="record-link" href="{% url 'core:analysis:processing' case.pk %}#review-heading">{% include 'ui/components/icon.html' with name='file-import' %} Review waiting imports and addresses</a>{% endif %}
+        {% if needs_recovery %}<a class="record-link needs-attention" href="{% url 'core:analysis:processing' case.pk %}#needs-attention-heading">{% include 'ui/components/icon.html' with name='alert-triangle' %} Review failed work</a>{% endif %}
+        {% for review in private_imports %}
+          <a class="record-link" href="{% url 'phone:instagram_review' case.pk review.pk %}">{% if review.state == 'failed' or review.interrupted %}Review failed Instagram import{% elif review.state == 'queued' %}View Instagram progress{% else %}Resume Instagram review{% endif %} · {{ review.thread.title|default:review.source_title|default:review.created_at }}</a>
+        {% endfor %}
+        {% if has_findings %}<a class="record-link" data-workspace-link href="{% url 'core:analysis:browse' case.pk %}?sort=value">{% include 'ui/components/icon.html' with name='file-search' %} Review top findings</a>{% endif %}
+      </div>
+    </section>
+    {% endif %}
+    {% if recent_marks %}
   <section aria-labelledby="recent-important-heading">
-    <h2 id="recent-important-heading">Recently marked Important</h2>
+    <h2 id="recent-important-heading">{% include 'ui/components/icon.html' with name='bookmark' %}Recently marked Important</h2>
     <ul class="record-list">
       {% for row in recent_marks %}
         <li class="record-row">
           {% if row.target %}
-          <div><a class="record-link" href="{{ row.source_url }}"{% if row.target.link_label %} aria-label="{{ row.target.link_label }}"{% endif %}>{{ row.target.title }}</a>
+          <div><a class="record-link mark-title" href="{{ row.source_url }}"{% if row.target.link_label %} aria-label="{{ row.target.link_label }}"{% endif %}>{{ row.target.title }}</a>
           <small>{{ row.target.label }}{% for qualifier in row.target.qualifiers %} · {{ qualifier }}{% endfor %}</small></div>
-          <a class="record-link" href="{{ row.notes_url }}" aria-label="Notes for {{ row.target.link_label|default:row.target.title }} ({{ row.note_count }})">Notes ({{ row.note_count }})</a>
+          {% include 'core/important/notes_link.html' with row=row only %}
           {% else %}Source unavailable{% endif %}
         </li>
       {% endfor %}
@@ -81,74 +94,15 @@
   </section>
   {% endif %}
   </div>
+  {% endif %}
 </div>
 {% endpartialdef %}
-<nav class="case-tools-directory case-tools-shortcut" id="explore-case" aria-label="Explore case">
-  <section class="case-tools-primary" aria-labelledby="explore-evidence-heading">
-    <h2 id="explore-evidence-heading">{% include 'ui/components/icon.html' with name='search' %}Explore evidence</h2>
-    <div class="case-tools-explore">
-      <a href="{% url 'core:analysis:browse' case.pk %}" id="open-tool-findings" aria-labelledby="tool-findings" aria-describedby="tool-findings-description">
-        {% include 'ui/components/icon.html' with name='file-text' %}
-        <span>
-          <span id="tool-findings" class="case-tools-tile-title">Findings</span>
-          <span id="tool-findings-description" class="case-tools-tile-description">Review saved findings and their sources.</span>
-        </span>
-      </a>
-      <a data-workspace-link href="{% url 'phone:conversation_list' case.pk %}" id="open-tool-conversations" aria-labelledby="tool-conversations" aria-describedby="tool-conversations-description">
-        {% include 'ui/components/icon.html' with name='message' %}
-        <span>
-          <span id="tool-conversations" class="case-tools-tile-title">Conversations</span>
-          <span id="tool-conversations-description" class="case-tools-tile-description">Follow message threads by participant.</span>
-        </span>
-      </a>
-      <a data-workspace-document href="{% url 'geo:case_map' case.pk %}" id="open-tool-trips" aria-labelledby="tool-trips" aria-describedby="tool-trips-description">
-        {% include 'ui/components/icon.html' with name='map' %}
-        <span>
-          <span id="tool-trips" class="case-tools-tile-title">Trips</span>
-          <span id="tool-trips-description" class="case-tools-tile-description">Review possible vehicle trips, source observations, and points of interest.</span>
-        </span>
-      </a>
-      <a href="{% url 'core:evidence:list' case.pk %}?type=image&amp;view=gallery" id="open-tool-images" aria-labelledby="tool-images" aria-describedby="tool-images-description">
-        {% include 'ui/components/icon.html' with name='photo' %}
-        <span>
-          <span id="tool-images" class="case-tools-tile-title">Images</span>
-          <span id="tool-images-description" class="case-tools-tile-description">Inspect image evidence, metadata, and message screenshots.</span>
-        </span>
-      </a>
-      <a data-workspace-link href="{% url 'core:evidence:chronology' case.pk %}?view=day" id="open-tool-chronology" aria-labelledby="tool-chronology" aria-describedby="tool-chronology-description">
-        {% include 'ui/components/icon.html' with name='stack' %}
-        <span>
-          <span id="tool-chronology" class="case-tools-tile-title">Chronology</span>
-          <span id="tool-chronology-description" class="case-tools-tile-description">Review case activity on a daily timeline.</span>
-        </span>
-      </a>
-      <a data-workspace-document href="{% url 'core:chat:list' case.pk %}" id="open-tool-chat" aria-labelledby="tool-chat" aria-describedby="tool-chat-description">
-        {% include 'ui/components/icon.html' with name='message' %}
-        <span>
-          <span id="tool-chat" class="case-tools-tile-title">Evidence chat</span>
-          <span id="tool-chat-description" class="case-tools-tile-description">{% if can_edit %}Ask questions and review cited answers.{% else %}Review saved questions and cited answers.{% endif %}</span>
-        </span>
-      </a>
-      <a href="{% url 'core:important:list' case.pk %}" id="open-tool-important" aria-labelledby="tool-important" aria-describedby="tool-important-description">
-        {% include 'ui/components/icon.html' with name='circle-check' %}
-        <span>
-          <span id="tool-important" class="case-tools-tile-title">Important items</span>
-          <span id="tool-important-description" class="case-tools-tile-description">Revisit marked items and their notes.</span>
-        </span>
-      </a>
-    </div>
-  </section>
-</nav>
-</div>
 <nav class="case-tools-support" aria-label="Records and reports">
-  <section aria-labelledby="case-records-heading">
-    <h2 id="case-records-heading">{% include 'ui/components/icon.html' with name='users' %}Case records</h2>
+  <section id="explore-case" aria-labelledby="case-records-heading">
+    <h2 id="case-records-heading">{% include 'ui/components/icon.html' with name='graph' %}Case records</h2>
     <div class="case-tools-links">
-      <a class="case-tools-shortcut" href="{% url 'people:list' case.pk %}">People</a>
-      <a class="case-tools-shortcut" href="{% url 'vehicle:list' case.pk %}">Vehicles</a>
-      <a href="{% url 'core:analysis:graph' case.pk %}">Investigation graph</a>
-      <a href="{% url 'core:analysis:connections' case.pk %}">Repeated identifiers</a>
-      <a href="{% url 'core:analysis:relationships' case.pk %}">Narrative relationships</a>
+      <a data-workspace-link href="{% url 'core:analysis:connections' case.pk %}">Repeated identifiers</a>
+      <a data-workspace-link href="{% url 'core:analysis:relationships' case.pk %}">Narrative relationships</a>
       <a href="{% url 'core:analysis:sighting_groups' case.pk %}">Sighting groups</a>
     </div>
   </section>

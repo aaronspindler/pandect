@@ -500,7 +500,7 @@ class ConversationViewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             parsed_source.path, self.url("detail", first, kind="text-message")
         )
-        self.assertEqual(parsed_source.fragment, "evidence-details-heading")
+        self.assertEqual(parsed_source.fragment, "imported-source-context")
         self.assertEqual(
             parse_qs(parsed_source.query),
             {
@@ -510,6 +510,7 @@ class ConversationViewTests(EvidenceViewTestMixin, TestCase):
         )
         evidence = self.client.get(source_url)
         self.assertTrue(evidence.context["info_open"])
+        self.assertContains(evidence, f'id="{parsed_source.fragment}"')
         self.assertContains(evidence, 'id="native-thread"')
         self.assertContains(evidence, 'id="native-replies"')
         self.assertContains(evidence, "source-message-1")

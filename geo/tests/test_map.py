@@ -2,8 +2,11 @@
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from re import escape
+from html import unescape
+from re import findall
 from unittest.mock import patch
+from urllib.parse import urlsplit
+from uuid import uuid4
 
 from allauth.account.models import EmailAddress
 from django.db import connection
@@ -14,7 +17,9 @@ from django.urls import reverse
 from cases.models import CaseMembership
 from core.analysis.catalogue import project_result
 from core.analysis.operations import get_operation
+from core.analysis.sightings import candidate_links, start_sighting
 from core.analysis.source_selection import snapshot_sources
+from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
 from core.models import AnalysisResult, AnalysisRun
 from geo.models import PointOfInterest, VehicleLocationEvidence
@@ -370,9 +375,17 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
                         "core:evidence:detail",
                         args=(self.case.pk, "vehicle-location", observation.pk),
                     )
-                    self.assertContains(detail, f'href="{original}"', count=2)
+                    self.assertContains(
+                        detail, f'href="{original}?source_return=', count=2
+                    )
+                endpoint = detail.context["selected_trip"]["start"]["url"]
+                self.assertEqual(
+                    self.client.get(endpoint).context["citation_back_url"],
+                    self.detail_url + "#trip-outcome-heading",
+                )
         self.client.force_login(self.outsider)
         self.assertEqual(self.client.get(self.detail_url).status_code, 404)
+        self.assertEqual(self.client.get(endpoint).status_code, 404)
         self.outsider.is_superuser = True
         self.outsider.save()
         self.assertEqual(self.client.get(self.url).status_code, 404)
@@ -384,6 +397,49 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
             ).status_code,
             404,
         )
+
+    def test_sighting_group_returns_to_its_trip_finding(self):
+        anchor = f"vehicle-location:{self.observations[0].pk}"
+        run = start_sighting(
+            self.editor,
+            self.case.pk,
+            anchor,
+            [candidate_links(self.case, anchor)[0]["token"]],
+            {},
+            submission_id=uuid4(),
+        )
+        process_run(run.pk)
+        self.client.force_login(self.viewer)
+        trip = self.client.get(self.detail_url, {"sources_page": 1})
+        row = trip.context["findings_page"][0]
+        response = self.client.get(row["url"])
+        self.assertContains(response, "Back to trip")
+        self.assertEqual(
+            response.context["citation_back_url"],
+            f"{self.detail_url}?sources_page=1#finding-{row['id']}",
+        )
+        trip_url, label = response.context["links"][0]["endpoints"][0]["context_link"]
+        self.assertEqual(label, "View trip")
+        linked_trip = self.client.get(trip_url)
+        self.assertContains(linked_trip, "Back to sighting group")
+        self.assertEqual(linked_trip.context["citation_back_url"], row["url"])
+        self.assertContains(self.client.get(trip_url + "x"), "Back to trips")
+
+    def test_vehicle_trip_endpoint_returns_to_the_same_trip_and_preserves_filters(self):
+        self.client.force_login(self.viewer)
+        url = reverse("vehicle:detail", args=(self.case.pk, self.vehicle.pk))
+        profile = self.client.get(
+            url, {"q": "Synthetic", "page": 2, "next": "//invalid"}
+        )
+        trip = profile.context["trip_report"]["items"][0]
+        self.assertContains(profile, f'id="trip-{self.trip.pk}"')
+        for endpoint in ("start", "end"):
+            observation = self.client.get(trip[endpoint]["url"])
+            self.assertContains(observation, "Back to vehicle")
+            self.assertEqual(
+                observation.context["citation_back_url"],
+                f"{url}?q=Synthetic&page=2#trip-{self.trip.pk}",
+            )
 
     def test_authentication_verification_and_prepare_permissions(self):
         self.assertEqual(self.client.get(self.url).status_code, 302)
@@ -440,6 +496,13 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
             detail, records[50].title, count=0
         )  # Display places, not raw titles.
         self.assertEqual(detail.context["source_rows"][0]["id"], str(records[50].pk))
+        source_link = detail.context["source_rows"][0]["url"]
+        reader = self.client.get(source_link)
+        self.assertContains(reader, "Back to trip")
+        self.assertEqual(
+            reader.context["citation_back_url"],
+            f"{url}?sources_page=2#trip-observation-{records[50].pk}",
+        )
 
     def test_reported_geometry_can_recheck_without_loading_positions(self):
         self.client.force_login(self.viewer)
@@ -524,13 +587,28 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         self.assertEqual(first.context["findings_page"].paginator.count, 26)
         self.assertContains(first, "Reading 25")
         self.assertNotContains(first, "Unrelated observation")
-        second = self.client.get(url, {"findings_page": 2, "sources_page": 2})
+        second = self.client.get(
+            url,
+            {
+                "findings_page": 2,
+                "sources_page": 2,
+                "next": "//example.test",
+                "source_return": "invalid",
+            },
+        )
         self.assertEqual(
             [row["label"] for row in second.context["findings_page"]],
             ["Shared finding"],
         )
         self.assertNotContains(second, "Unrelated observation")
         self.assertEqual(second.context["source_page"].number, 2)
+        row = second.context["findings_page"][0]
+        for link in (row["url"], row["sources"][0]["url"]):
+            reader = self.client.get(link)
+            self.assertEqual(
+                reader.context["citation_back_url"],
+                f"{url}?sources_page=2&findings_page=2#finding-{row['id']}",
+            )
         # A mismatched retained hash cannot associate a finding with this trip.
         result.findings.get(label="Reading 1").sources.update(source_sha256="b" * 64)
         self.assertEqual(
@@ -540,7 +618,15 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         catalogue_url = reverse("core:analysis:browse", args=(self.case.pk,))
         catalogue = self.client.get(catalogue_url, {"evidence": records[51].pk})
         rows = {row["label"]: row for row in catalogue.context["rows"]}
-        self.assertEqual(rows["Reading 2"]["context_link"], (url, "View trip"))
+        reading = rows["Reading 2"]
+        trip_url, label = reading["context_link"]
+        self.assertEqual((urlsplit(trip_url).path, label), (url, "View trip"))
+        trip = self.client.get(trip_url)
+        self.assertContains(trip, "Back to findings")
+        self.assertEqual(
+            trip.context["citation_back_url"],
+            f"{catalogue_url}?evidence={records[51].pk}#finding-{reading['id']}",
+        )
         shared = self.client.get(catalogue_url, {"evidence": records[0].pk})
         self.assertEqual(shared.context["rows"][0]["label"], "Shared finding")
         self.assertNotIn("context_link", shared.context["rows"][0])
@@ -548,10 +634,19 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         focused_url = reverse("core:analysis:detail", args=(self.case.pk, run.pk))
         detail = self.client.get(focused_url, {"finding": 26})
         self.assertContains(detail, "Shared finding")
-        for trip_url in (url, self.detail_url):
-            self.assertRegex(
-                detail.content.decode(),
-                rf'<a\b[^>]*href="{escape(trip_url)}"[^>]*>\s*View trip\s*</a>',
+        links = findall(
+            r'<a\b[^>]*href="([^"]+)"[^>]*>\s*View trip\s*</a>',
+            detail.content.decode(),
+        )
+        self.assertCountEqual(
+            [urlsplit(link).path for link in links], [url, url, self.detail_url]
+        )
+        for link in links:
+            trip = self.client.get(unescape(link))
+            self.assertContains(trip, "Back to finding")
+            self.assertEqual(
+                trip.context["citation_back_url"],
+                detail.context["finding_citation_origin"],
             )
         original_urls = [
             reverse(
@@ -586,12 +681,13 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         self.assertContains(detail, "Reported speed 27.125 km/h")
         self.assertContains(detail, "Reported speed 0 km/h")
         self.assertContains(detail, "Reported speed unavailable")
-        for record in records:
+        for position, record in zip(response.json()["positions"], records, strict=True):
             source_url = reverse(
                 "core:evidence:detail",
                 args=(self.case.pk, "vehicle-location", record.pk),
             )
-            self.assertContains(detail, f'href="{source_url}"')
+            self.assertEqual(position["source_url"], source_url)
+            self.assertContains(detail, f'href="{source_url}?source_return=')
 
     def test_day_jump_opens_the_target_page_and_keeps_whole_trips(self):
         for index in range(26):
@@ -607,6 +703,11 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         self.assertEqual(response.context["selected_trip"]["id"], str(self.trip.pk))
         self.assertEqual(response.context["selected_trip"]["source_count"], 3)
         self.assertEqual(response.context["geometry_url"], self.detail_url)
+        source = self.client.get(response.context["selected_trip"]["start"]["url"])
+        self.assertContains(source, "Back to trips")
+        back = source.context["citation_back_url"]
+        self.assertTrue(back.endswith(f"#trip-{self.trip.pk}"))
+        self.assertEqual(self.client.get(back).context["page_obj"].number, 2)
         self.assertContains(response, 'id="trip-day-result"')
         self.assertNotContains(response, 'name="start"')
         self.assertNotContains(response, 'name="end"')

@@ -12,19 +12,20 @@
       <ul class="source-list">
         {% for decision in earlier_reviews %}<li>{% partial review %}</li>{% endfor %}
       </ul>
-      {% include 'ui/components/pagination.html' with page=earlier_reviews label='Earlier decision pages' query=request.GET parameter='review_page' anchor='source-review-history' only %}
+      {% url 'core:analysis:detail' case.pk run.pk as reader_path %}
+      {% include 'ui/components/pagination.html' with page=earlier_reviews page_path=reader_path label='Earlier decision pages' query=request.GET parameter='review_page' anchor='source-review-history' only %}
     </details>
   {% endif %}
   {% if historical_comparison %}
     <p>Review closed for this earlier comparison. Open the latest version in Processing.</p>
   {% elif can_edit %}
-    <form class="form-layout" method="post" action="{% url 'core:analysis:source_review' case.pk run.pk %}{% querystring run_query finding=item.number %}" novalidate data-unsaved-form>
+    <form class="form-layout" method="post" action="{% url 'core:analysis:source_review' case.pk run.pk %}{% querystring review_query finding=item.number %}" novalidate data-unsaved-form>
       {% csrf_token %}
       <input type="hidden" name="revision" value="{{ item.source_review.pk }}">
       {% include 'ui/components/form_fields.html' with form=review_form %}
       <div class="form-actions">
         <button class="button button-primary" type="submit">Save decision</button>
-        <a class="record-link" href="{{ item.url }}">Cancel</a>
+        <a class="record-link" href="{{ citation_reader_url|default:item.url }}">Cancel</a>
       </div>
     </form>
   {% endif %}

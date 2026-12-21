@@ -198,7 +198,9 @@ class CaseTransferBrowserTests(BrowserTestCase):
                 self.db(self.run_worker, CaseTransfer.Direction.IMPORT)
                 page.get_by_role("link", name="Refresh status").press("Enter")
                 page.get_by_role("link", name="Open case").press("Enter")
-                expect(page.get_by_role("heading", name="Case Tools")).to_be_visible()
+                expect(
+                    page.get_by_role("heading", name="Case overview")
+                ).to_be_visible()
                 page.get_by_role("link", name="View import receipt").press("Enter")
                 expect(
                     page.get_by_role("heading", name="Case import receipt")

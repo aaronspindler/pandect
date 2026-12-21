@@ -695,6 +695,8 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertContains(following, "Source 4 of 499")
         self.assertContains(following, 'href="?page=1"')
+        self.assertContains(selected, f'href="?page=2#{second[-1]["edges"][0]["id"]}"')
+        self.assertContains(following, f'href="?page=2#{second[0]["edges"][0]["id"]}"')
         # The last input is required by the run but is not cited by these findings.
         inputs[-1]["sha256"] = "0" * 64
         AnalysisRun.objects.filter(pk=result.run_id).update(inputs=inputs)

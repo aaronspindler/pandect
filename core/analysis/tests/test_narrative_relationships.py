@@ -138,6 +138,15 @@ class NarrativeRelationshipsTests(EvidenceTestMixin, TestCase):
         page = self.client.get(relationships, {"page": 2})
         self.assertContains(page, f'id="relationship-{edge.pk}"')
         self.assertContains(page, 'name="page" value="2"')
+        self.assertContains(page, "AI suggestion")
+        (row,) = page.context["page_obj"]
+        original = self.client.get(row.source_url)
+        self.assertContains(original, "Back to relationships")
+        self.assertEqual(
+            original.context["citation_back_url"],
+            f"{relationships}?page=2#relationship-{edge.pk}",
+        )
+        self.assertIn("source_return=", row.finding_url)
 
         response = self.client.post(
             reverse("core:analysis:relationship_review", args=[self.case.pk, edge.pk]),

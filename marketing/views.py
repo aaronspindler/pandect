@@ -70,9 +70,9 @@ def page(request):
         "example_detail": example_detail,
     }
     if name == "home":
-        demos = content["sections"]
-        selected = request.GET.get("example")
-        demo = next((item for item in demos if item["id"] == selected), demos[0])
+        demos = {item["id"]: item for item in content["sections"]}
+        context["demos"] = demos
+        demo = demos.get(request.GET.get("example"), demos["conversations"])
         context["active_demo"] = {
             **demo,
             "figure": FIGURES[demo["id"].replace("-", "_")],

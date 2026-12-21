@@ -7,6 +7,8 @@ window.PandectPage((signal) => {
   tooltip.setAttribute("role", "tooltip");
   tooltip.hidden = true;
   document.body.append(tooltip);
+  const navigation = document.querySelector(".case-page .app-navigation");
+  const hasSidebar = () => navigation && getComputedStyle(navigation).position === "fixed";
   const tooltipSelector = "[data-tooltip], .leaflet-control-zoom a[title], .leaflet-popup-close-button[aria-label], .leaflet-marker-icon[aria-label]";
   document.querySelectorAll("[data-tooltip]").forEach((control) => control.removeAttribute("title"));
   let tooltipControl = null;
@@ -27,7 +29,7 @@ window.PandectPage((signal) => {
     const anchor = tooltipControl.getBoundingClientRect();
     if (anchor.bottom <= 0 || anchor.top >= innerHeight || anchor.right <= 0 || anchor.left >= innerWidth) { hideTooltip(); return; }
     const box = tooltip.getBoundingClientRect();
-    const rail = tooltipControl.closest(".app-navigation") && matchMedia("(min-width: 64rem)").matches;
+    const rail = hasSidebar() && navigation.contains(tooltipControl);
     const left = rail ? anchor.right + 8 : anchor.left + (anchor.width - box.width) / 2;
     let top = rail ? anchor.top + (anchor.height - box.height) / 2 : anchor.bottom + 8;
     if (!rail && top + box.height > innerHeight - 8) top = anchor.top - box.height - 8;
@@ -44,7 +46,7 @@ window.PandectPage((signal) => {
     control.dataset.tooltip = label;
     control.removeAttribute("title");
     tooltipControl = control;
-    tooltip.textContent = label;
+    tooltip.textContent = control.parentElement?.open && control.dataset.tooltipOpen || label;
     tooltip.hidden = false;
     tooltip.style.left = "0px";
     tooltip.style.top = "0px";
@@ -82,6 +84,20 @@ window.PandectPage((signal) => {
   document.addEventListener("click", hideTooltip, {signal});
   document.addEventListener("scroll", (event) => { if (!tooltip.contains(event.target)) positionTooltip(); }, {capture: true, signal});
   window.addEventListener("resize", positionTooltip, {signal});
+  const menu = navigation?.querySelector(".rail-menu");
+  if (menu) {
+    // Text resizing and zoom can change the layout without a viewport resize.
+    let sidebar;
+    const syncMenu = () => {
+      const current = hasSidebar();
+      if (current !== sidebar) menu.open = current;
+      sidebar = current;
+    };
+    syncMenu();
+    const observer = new ResizeObserver(syncMenu);
+    observer.observe(navigation);
+    signal.addEventListener("abort", () => observer.disconnect(), {once:true});
+  }
   const disclosures = Array.from(document.querySelectorAll("[data-disclosure]"));
   const isOpenDisclosure = (details) =>
     details.open && details.querySelector(":scope > summary")?.getClientRects().length > 0;
@@ -95,10 +111,6 @@ window.PandectPage((signal) => {
         if (other !== details && isOpenDisclosure(other)) closeDisclosure(other);
       });
     }, {signal});
-    details.querySelectorAll("[data-close-disclosure]").forEach((button) => {
-      button.hidden = false;
-      button.addEventListener("click", () => closeDisclosure(details, true), {signal});
-    });
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
@@ -108,11 +120,17 @@ window.PandectPage((signal) => {
       closeDisclosure(open, true);
     }
   }, {signal});
-  document.addEventListener("pointerdown", (event) => {
+  function closeOutside(event) {
+    if (event.target.closest("dialog[open]")) return;
+    // WebKit can move focus to main between pointerdown and a button click.
+    if (event.type === "focusin" && !event.target.matches(":focus-visible")) return;
     disclosures.forEach((details) => {
+      if (event.type === "focusin" && details.dataset.disclosure !== "overlay") return;
       if (!details.contains(event.target) && isOpenDisclosure(details)) closeDisclosure(details);
     });
-  }, {signal});
+  }
+  document.addEventListener("pointerdown", closeOutside, {signal});
+  document.addEventListener("focusin", closeOutside, {signal});
   const error = document.querySelector("[data-error-summary]");
   for (let parent = error?.parentElement; parent; parent = parent.parentElement) {
     if (parent.tagName === "DETAILS") parent.open = true;

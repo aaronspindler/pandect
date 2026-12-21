@@ -643,12 +643,18 @@ class CaseInterfaceTests(TestCase):
         self.login()
         page = self.client.get(self.url("case_settings"))
         self.assertContains(page, "Blocked by this installation.")
+        self.assertContains(page, "Keep blocked after air-gap mode ends")
         self.assertContains(
             page,
             'Automatic analysis needs <a href="#ai-processing">external services</a>.',
         )
         self.assertTrue(self.case.external_ai_enabled)
         self.assertEqual(available_executions(self.case, "geocode_locations", {}), {})
+        self.client.post(self.url("case_ai_settings"), self.ai_draft(action="disable"))
+        page = self.client.get(self.url("case_settings"))
+        self.assertContains(page, "Allow after air-gap mode ends")
+        self.assertNotContains(page, "Enable external services</button>")
+        self.assertContains(page, "Blocked by this installation.")
 
     def test_settings_keeps_actionable_invitations_outside_history(self):
         now = timezone.now()

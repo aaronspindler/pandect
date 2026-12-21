@@ -43,12 +43,15 @@ class AppResourceDiscoveryTests(SimpleTestCase):
     @override_settings(DEBUG=False, STATICFILES_DIRS=[], STORAGES=STORAGES)
     def test_app_assets_collect_with_resolvable_release_urls(self):
         assets = (
+            "ui/tokens.css",
+            "ui/theme.js",
+            "ui/navigation.css",
             "ui/primitives.css",
             "ui/app.css",
             "ui/app.js",
             "ui/live.js",
             "ui/brand/logo-oxblood.png",
-            "ui/icons/files.svg",
+            "ui/icons/tabler.svg",
             "core/evidence.js",
             "core/admin.css",
             "image/preview.js",

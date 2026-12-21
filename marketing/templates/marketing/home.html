@@ -1,27 +1,34 @@
 {% extends 'marketing/base.html' %}
 {% load marketing_links static %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'marketing/stories.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'marketing/stories.css' %}">{% endblock %}
 {% block content %}
 <article class="marketing-home">
   <header class="hero home-hero" id="available">
     <div class="home-intro">
       <h1 id="home-heading"><span>{{ page_copy.title }}</span> <span>{{ page_copy.heading_tail }}</span></h1>
       <p>{{ page_copy.intro }}</p>
-      <a class="home-primary" href="{% marketing_link page_copy.primary %}">{{ page_copy.primary.label }}</a>
+      <a class="home-primary" href="{% marketing_link page_copy.primary %}">{{ page_copy.primary.label }} {% include 'ui/components/icon.html' with name='arrow-right' only %}</a>
     </div>
-    {% include 'marketing/figure.html' with figure=figures.conversations figure_id='home-conversation-comparison' proof=page_copy.proof only %}
+    {% include 'marketing/case_excerpt.html' with proof=page_copy.proof conversation=demos.conversations notice=demos.documents figure=figures.conversations only %}
   </header>
   <div class="home-audiences">
     {% for example in page_copy.audience %}
       <section>
-        <h2>{{ example.title }}</h2>
-        <p>{{ example.description }}</p>
-        <a class="textlink" href="{% marketing_link example.link %}">{{ example.link.label }} <span aria-hidden="true">→</span></a>
+        {% if forloop.first %}
+          {% include 'ui/components/icon.html' with name='file-search' only %}
+        {% else %}
+          {% include 'ui/components/icon.html' with name='calendar' only %}
+        {% endif %}
+        <div>
+          <h2>{{ example.title }}</h2>
+          <p>{{ example.description }}</p>
+          <a class="textlink" href="{% marketing_link example.link %}">{{ example.link.label }} {% include 'ui/components/icon.html' with name='arrow-right' only %}</a>
+        </div>
       </section>
     {% endfor %}
   </div>
   <section class="home-example-selector" id="analysis" aria-labelledby="home-examples-heading">
-    <h2 id="home-examples-heading">More evidence examples</h2>
+    <h2 id="home-examples-heading">Explore the North Quay case</h2>
     <p class="preview-note">{{ page_copy.preview_note }}</p>
     <nav class="tabs demo-tabs" id="examples" aria-label="Featured tools">
       {% for demo in page_copy.sections %}
@@ -35,9 +42,9 @@
         {% for paragraph in active_demo.paras %}<p class="demo-intro">{{ paragraph }}</p>{% endfor %}
         <div class="textlinks demo-actions">
           {% for link in active_demo.links %}
-            <a class="textlink" href="{% marketing_link link %}">{{ link.label }} <span aria-hidden="true">→</span></a>
+            <a class="textlink" href="{% marketing_link link %}">{{ link.label }} {% include 'ui/components/icon.html' with name='arrow-right' only %}</a>
           {% endfor %}
-          <a class="textlink" href="#home-{{ active_demo.figure.anchor }}">{{ active_demo.figure.link_label }}</a>
+          <a class="textlink" href="#home-{{ active_demo.figure.anchor }}">{{ active_demo.return_label|default:active_demo.figure.link_label }}</a>
         </div>
       </div>
       <section class="demo-record" aria-labelledby="analysis-heading">

@@ -146,6 +146,8 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     if not scripts:
                         page.set_viewport_size({"width": 390, "height": 844})
                     page.goto(self.url("core:analysis:index", case_id=self.case.pk))
+                    if not scripts:
+                        page.locator(".rail-menu > summary").press("Enter")
                     page.get_by_role("link", name="Investigation graph").press("Enter")
                     graph = page.get_by_role("region", name="Originals and findings")
                     expect(graph.get_by_text(photo.title, exact=True)).to_have_count(1)
@@ -199,6 +201,9 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                             reader.get_by_role("heading", name=item["label"])
                         ).to_be_visible()
 
+                    reader.get_by_role("link", name="Close citation").press("Enter")
+                    expect(reader).to_have_count(0)
+                    expect(link).to_be_focused()
                     pager = page.get_by_role("navigation", name="Graph pages")
                     pager.get_by_role("link", name="Next").press("Enter")
                     expect(pager).to_contain_text("Page 2 of")
@@ -560,14 +565,14 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     self.url("core:analysis:index", case_id=self.case.pk)
                 )
                 expect(
-                    page.get_by_role("heading", name="Case Tools", exact=True)
+                    page.get_by_role("heading", name="Case overview", exact=True)
                 ).to_be_visible()
                 expect(
                     page.get_by_role("link", name="Selections", exact=True)
                 ).to_have_count(0)
                 navigation = page.get_by_role("navigation", name="Investigation")
                 expect(
-                    navigation.get_by_role("link", name="Case Tools", exact=True)
+                    navigation.get_by_role("link", name="Case overview", exact=True)
                 ).to_have_attribute("aria-current", "page")
                 expect(
                     page.get_by_role("link", name="Add evidence", exact=True)
@@ -587,7 +592,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("button", name="Run local checks", exact=True)
                 ).to_have_count(0)
-                navigation.get_by_role("link", name="Case Tools", exact=True).press(
+                navigation.get_by_role("link", name="Case overview", exact=True).press(
                     "Enter"
                 )
                 self.capture_layouts(page, engine, "case-tools")
@@ -598,7 +603,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(browse).to_be_focused()
                 browse.press("Enter")
                 expect(
-                    page.get_by_role("heading", name="Browse all findings")
+                    page.get_by_role("heading", name="Findings", exact=True, level=1)
                 ).to_be_visible()
                 for label in (
                     "Search findings",
@@ -1478,7 +1483,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     first_batch = section.locator(
                         ".analysis-history-row"
                     ).first.get_attribute("href")
-                    page.get_by_role("link", name="Account", exact=True).press("Enter")
+                    page.get_by_role("link", name="Account ·").press("Enter")
                     page.get_by_role("link", name="Back to case", exact=True).press(
                         "Enter"
                     )

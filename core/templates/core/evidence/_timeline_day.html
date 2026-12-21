@@ -1,6 +1,6 @@
 {% load chronology_times %}
 {% with iso_day=day|date:'Y-m-d' %}
-<section class="timeline-day" aria-labelledby="timeline-day-{{ iso_day }}" data-timeline-day="{{ iso_day }}" data-timeline-page="{{ page_number }}">
+<section aria-labelledby="timeline-day-{{ iso_day }}" data-timeline-day="{{ iso_day }}" data-timeline-page="{{ page_number }}">
   <div class="section-header day-heading">
     <h2 id="timeline-day-{{ iso_day }}">{{ day|date:'l, j F Y' }}</h2>
     <a data-workspace-link data-day-records class="record-link" href="{{ recorded_url }}">Recorded events<span class="visually-hidden"> for {{ day|date:'j F Y' }}</span></a>
@@ -8,17 +8,17 @@
   {% if rows %}
   <ol class="day-timeline">
     {% for row in rows %}
-    <li>
+    <li class="day-row{% if row.kind == 'collected' %} is-collected{% endif %}">
       <div class="day-time">
         {% timeline_time row.start_at display_timezone day %}
         {% if row.duration != None and row.end_at %}<span>Calculated end {% timeline_time row.end_at display_timezone day %}</span>{% elif row.end_at and row.end_at != row.start_at %}<span>to {% timeline_time row.end_at display_timezone day %}</span>{% endif %}
       </div>
       <div class="day-entry">
-        <p class="day-kind">{{ row.label }}{% if row.partial %} · Partial coverage{% endif %}{% if row.overlap %} · Multiple groupings{% endif %}</p>
-        <a id="{{ row.anchor }}" data-workspace-anchor-focus data-workspace-link class="record-link" href="{{ row.url }}">{{ row.title }}</a>
-        {% if row.detail %}<p>{{ row.detail }}</p>{% endif %}
-        {% if row.clock_note %}<p>{{ row.clock_note }}</p>{% endif %}
-        {% if row.end_out_of_range %}<p>Calculated end outside the supported range.</p>{% endif %}
+        {% include 'core/evidence/_timeline_entry_heading.html' %}
+        {% if row.detail and row.kind != 'collected' %}<p>{{ row.detail }}</p>{% endif %}
+        {% if row.partial or row.overlap %}<p class="day-warning">{% if row.partial %}Partial coverage{% endif %}{% if row.partial and row.overlap %} · {% endif %}{% if row.overlap %}Multiple groupings{% endif %}</p>{% endif %}
+        {% if row.clock_note %}<p class="day-warning">{{ row.clock_note }}</p>{% endif %}
+        {% if row.end_out_of_range %}<p class="day-warning">Calculated end outside the supported range.</p>{% endif %}
         {% if row.continues_before %}<p class="muted">Continued from a previous day.</p>{% endif %}
         {% if row.continues_after %}<p class="muted">Continues into the next day.</p>{% endif %}
         {% if row.preview %}<p class="day-preview"><strong>{{ row.preview_label }}</strong> · {{ row.preview }}</p>{% endif %}

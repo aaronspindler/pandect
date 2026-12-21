@@ -1,0 +1,103 @@
+/* The same reading order applies to people and vehicles, including at high zoom. */
+.record-profile, .record-directory { container-type: inline-size; }
+.directory-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .375rem 1rem;
+  font-size: .875rem;
+  margin-bottom: 1.25rem;
+}
+.directory-tools .search-form { flex: 1 1 29rem; min-width: 0; margin: 0; }
+.directory-tools .search-form .actions { flex-wrap: wrap; }
+.directory-tools .search-form .actions input { flex: 1 1 10rem; min-width: 0; }
+.record-directory .collection-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1rem;
+}
+.record-directory .collection-row-meta > span {
+  display: flex;
+  align-items: center;
+  gap: .375rem;
+  min-width: 0;
+}
+.record-directory .collection-row-meta .icon { width: 1rem; height: 1rem; }
+@container (min-width: 42rem) {
+  .record-directory .collection-row-content,
+  .record-directory .collection-row-meta {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    align-items: center;
+    gap: 1rem;
+  }
+  .record-directory .collection-row-meta { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+  .record-directory .directory-secondary { grid-column: 2; }
+}
+.profile-name, .profile-latest {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+.profile-name > .icon {
+  color: var(--accent);
+  background: var(--selected);
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: .5rem;
+  border-radius: var(--radius);
+}
+.profile-columns { display: grid; gap: 1.25rem; }
+.profile-columns > *, .profile-name > h1, .profile-latest > div { min-width: 0; }
+.profile-facts { font-size: .9375rem; }
+.profile-facts h2, .profile-related .section-header h2 { font-size: 1.0625rem; }
+.profile-facts #record-details h2 { margin: 0; padding-block: .625rem; }
+.profile-facts .metadata-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: .875rem 1.25rem;
+  margin: .5rem 0 1.25rem;
+}
+.profile-facts .record-row { flex-wrap: wrap; gap: .25rem .75rem; }
+.profile-facts .record-row:last-child { border: 0; }
+.profile-facts .record-list { margin-bottom: .5rem; }
+.record-profile .disclosure { margin-block: 0; padding: 0; }
+.profile-facts .disclosure > summary { color: var(--text); }
+.profile-facts summary h2 { display: inline; font: inherit; letter-spacing: normal; }
+.profile-count { color: var(--secondary); margin-inline-start: .25rem; }
+.profile-related .section-header { gap: .25rem .75rem; margin-bottom: .5rem; }
+.profile-related .section-header .record-link { gap: .375rem; font-size: .875rem; }
+.profile-related .section-header .icon { width: 1rem; height: 1rem; }
+.profile-related .content-section { margin-top: 1rem; padding-top: .75rem; }
+.profile-related [data-workspace-anchor-focus]:target:not(section) { background: var(--selected); }
+.profile-related .evidence-row-content { flex: 1; }
+.profile-clock { max-width: 9rem; font-size: .8125rem; color: var(--secondary); text-align: end; }
+.profile-clock time span { display: block; }
+.profile-latest { margin-bottom: .875rem; }
+.profile-latest > .icon { color: var(--secondary); }
+.profile-latest p { margin: 0; font-size: .875rem; }
+
+@container (min-width: 54rem) {
+  .profile-columns {
+    grid-template-columns: minmax(18rem, 31%) minmax(0, 1fr);
+    column-gap: 1.75rem;
+  }
+  .profile-facts {
+    padding-inline-end: 1.75rem;
+    border-inline-end: 1px solid var(--divider);
+  }
+}
+
+@container (max-width: 35rem) {
+  .record-profile .page-header, .record-directory .page-header { margin-bottom: .75rem; }
+  .profile-facts .metadata-grid { gap: .625rem; }
+  .profile-facts .metadata-grid > div {
+    display: grid;
+    grid-template-columns: minmax(0, 32%) minmax(0, 1fr);
+    gap: .5rem;
+    align-items: baseline;
+  }
+  .profile-facts .metadata-grid dt { margin: 0; }
+  .profile-related .evidence-row { flex-wrap: wrap; gap: .25rem .75rem; }
+  .profile-clock { min-width: 100%; padding-inline-start: 2rem; text-align: start; }
+  .profile-clock time span { display: inline; }
+}

@@ -4,7 +4,7 @@
   const driver = document.querySelector("[data-workspace-status]");
   if (!caseId || !driver || !window.htmx) return;
   const root = document.body.dataset.workspaceRoot;
-  const navLinks = ["[data-workspace-link]", ".app-rail-links a", ".case-shortcuts a", ".case-context", ".case-tools-directory a",
+  const navLinks = ["[data-workspace-link]", ".app-rail-links a", ".case-shortcuts a", ".case-context",
     ".case-tools-latest a", ".collection-row", ".evidence-row", ".evidence-match-link", ".analysis-finding-link",
     ".image-gallery-link", ".back-link", ".breadcrumb a", ".case-search-option", "[data-collection-kind] .record-link", ".pagination a", "[data-collection-pagination] a"].join(",");
   const currentUrl = () => new URL(location.href);
@@ -44,7 +44,12 @@
     url.origin === location.origin && url.pathname.startsWith(root);
   const mayLeave = reason => document.dispatchEvent(new CustomEvent("pandect:check-navigation", {cancelable: true, detail: {reason}}));
   function coordinates(focus = document.activeElement) {
-    return {scroll: window.scrollY, list: document.querySelector(".evidence-records")?.scrollTop || 0, focus: focus?.id || ""};
+    return {
+      scroll: window.scrollY,
+      list: document.querySelector(".evidence-records")?.scrollTop,
+      reader: document.getElementById("evidence-reader")?.scrollTop,
+      focus: focus?.id || "",
+    };
   }
   function remember(focus) {
     history.replaceState({...history.state, workspace: coordinates(focus), workspaceIndex: renderedIndex}, "");
@@ -139,20 +144,36 @@
     useUrl(url, restore);
     swap(oldMain, page.getElementById("main-content"));
     const search = document.getElementById("case-search");
-    if (search && new URL(search.action).pathname === url.pathname) {
-      const incomingQuery = page.getElementById("case-search-query");
-      if (incomingQuery) search.elements.q.value = incomingQuery.value;
-      search.elements.local_only.checked = page.getElementById("case-search").elements.local_only.checked;
+    const incoming = page.getElementById("case-search");
+    if (search && incoming) {
+      // The query field survives soft visits. Its validation belongs to the new page.
+      for (const name of ["aria-invalid", "aria-describedby"]) {
+        const value = incoming.elements.q.getAttribute(name);
+        if (value) search.elements.q.setAttribute(name, value);
+        else search.elements.q.removeAttribute(name);
+      }
+      if (new URL(search.action).pathname === url.pathname) {
+        search.elements.q.value = incoming.elements.q.value;
+        search.elements.local_only.checked = incoming.elements.local_only.checked;
+      }
     }
     const versions = page.getElementById("case-activity-versions");
     if (versions) document.querySelector(".case-header").prepend(versions);
     document.dispatchEvent(new Event("pandect:navigated"));
     const main = document.getElementById("main-content");
-    const list = main.querySelector(".evidence-records");
-    if (list && point.list !== undefined) list.scrollTop = point.list;
+    const restorePanes = () => {
+      const list = main.querySelector(".evidence-records");
+      const reader = main.querySelector("#evidence-reader");
+      if (list && point.list !== undefined) list.scrollTop = point.list;
+      if (reader && !keepList && point.reader !== undefined) reader.scrollTop = point.reader;
+    };
+    const styles = document.querySelector("[data-evidence-styles]");
+    if (styles && !styles.sheet) styles.addEventListener("load", restorePanes, {once: true});
+    else restorePanes();
     const anchor = url.hash && !restore && !preserve ? document.getElementById(url.hash.slice(1)) : null;
-    const focus = restore?.focus && document.getElementById(restore.focus);
-    if (focus) focus.focus({preventScroll: true});
+    const focus = restore?.focus ? document.getElementById(restore.focus) : null;
+    if (focus?.closest(".rail-menu:not([open])")) focus.closest(".rail-menu").querySelector("summary").focus({preventScroll: true});
+    else if (focus) focus.focus({preventScroll: true});
     else if (anchor && anchor.matches('[data-workspace-anchor-focus], mark[tabindex="-1"]')) anchor.focus({preventScroll: true});
     else if (!preserve) headingFocus(main);
     if (anchor) anchor.scrollIntoView();
@@ -165,7 +186,8 @@
   function sectionFor(link) {
     if (link.hasAttribute("data-workspace-filter-reset")) return link.closest("[data-workspace-form-region]");
     if (!link.closest(".pagination")) return null;
-    if (link.closest("[data-timeline], [data-conversation-scroll]")) return null;
+    // A profile page change also updates signed return links in its other sections.
+    if (link.closest(".record-profile, [data-timeline], [data-conversation-scroll]")) return null;
     // Within Processing, individual open history sections page independently.
     return link.closest("[data-workspace-region], [data-live-region][id]") ||
       link.closest("section[id], details[id], section[aria-labelledby]");

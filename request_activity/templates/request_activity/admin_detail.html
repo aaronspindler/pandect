@@ -1,11 +1,24 @@
 {% extends "admin/base_site.html" %}
 {% load static tz %}
+{% block title %}{% if confirm_delete %}Delete request | {% endif %}{{ block.super }}{% endblock %}
+{% block content_title %}
+  {% if confirm_delete %}<h1>Delete this request record?</h1>{% else %}{{ block.super }}{% endif %}
+{% endblock %}
 {% block extrastyle %}
   {{ block.super }}
   <link rel="stylesheet" href="{% static 'request_activity/history.css' %}" {% csp_nonce_attr %}>
 {% endblock %}
 {% block breadcrumbs %}
-  <div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> › <a href="{% url 'request_activity' %}">Request activity</a> › {{ title }}</div>
+  <ol class="breadcrumbs">
+    <li><a href="{% url 'admin:index' %}">Home</a></li>
+    <li><a href="{% url 'request_activity' %}">Request activity</a></li>
+    {% if confirm_delete %}
+      <li><a href="{% url 'request_activity_detail' record.event_id %}">{{ title }}</a></li>
+      <li aria-current="page">Delete request</li>
+    {% else %}
+      <li aria-current="page">{{ title }}</li>
+    {% endif %}
+  </ol>
 {% endblock %}
 {% block content %}
 {% timezone "UTC" %}
@@ -14,71 +27,79 @@
     <form method="post" action="{% url 'request_activity' %}#request-results-heading">
       {% csrf_token %}
       {% for field in return_search %}{% if field.value %}<input type="hidden" name="{{ field.name }}" value="{{ field.value }}">{% endif %}{% endfor %}
-      <button type="submit">Back to filtered requests</button>
+      <button class="request-lookup" type="submit">Back to filtered requests</button>
     </form>
   {% endif %}
   {% if store_unavailable %}
     <p class="errornote" role="alert">The request record or its private storage is temporarily unavailable.</p>
   {% elif confirm_delete %}
-    <h2>Delete this request record?</h2>
-    <p>{{ record.method }} {{ details.path|default:record.route }} · {{ record.occurred_at|date:"Y-m-d H:i:s" }} UTC</p>
-    <p>Deletion removes this request and its retained body from audit history.</p>
-    {% if confirmation_error %}<p class="errornote" role="alert">Confirm the selected request using the button below.</p>{% endif %}
-    <form method="post">
-      {% csrf_token %}
-      <button type="submit" name="confirm" value="{{ record.event_id }}">Delete request</button>
-      <a href="{% url 'request_activity_detail' record.event_id %}">Cancel</a>
-    </form>
-  {% else %}
-    <section class="module"><h2>Request</h2>
+    <div class="request-confirm">
+      <p>Deletion removes this request and its retained body from audit history.</p>
       <dl>
+        <dt>Request</dt><dd><strong>{{ record.method }}</strong> {{ details.path|default:record.route }}</dd>
         <dt>Time (UTC)</dt><dd>{{ record.occurred_at|date:"Y-m-d H:i:s" }}</dd>
-        <dt>Method</dt><dd>{{ details.method|default:record.method }}</dd>
-        <dt>Endpoint</dt><dd>{{ details.path|default:record.route }}</dd>
-        {% if details.route_name %}<dt>Route name</dt><dd>{{ details.route_name }}</dd>{% endif %}
-        {% if details.query %}<dt>Query</dt><dd><code>{{ details.query }}</code></dd>{% endif %}
-        <dt>Status</dt><dd>{% if details.outcome == "pending" %}Completion unrecorded{% else %}{{ record.status|default_if_none:"Unknown" }} {{ details.outcome }}{% endif %}</dd>
-        {% if details.http_version %}<dt>Protocol</dt><dd>{{ details.scheme|upper }} HTTP/{{ details.http_version }}</dd>{% endif %}
-        {% if details.elapsed_ms != None %}<dt>Duration</dt><dd>{{ details.elapsed_ms }} ms</dd>{% endif %}
-        {% if details.server_host %}<dt>Server</dt><dd>{{ details.server_host }}{% if details.server_port %} (port {{ details.server_port }}){% endif %}</dd>{% endif %}
-        {% if details.response_bytes != None %}<dt>Response bytes</dt><dd>{{ details.response_bytes }}</dd>{% endif %}
         <dt>Request ID</dt><dd><code>{{ record.event_id }}</code></dd>
       </dl>
-    </section>
-    <section class="module"><h2>Requester</h2>
-      <form method="post" action="{% url 'request_activity' %}">
+      {% if confirmation_error %}<p class="errornote" role="alert">Confirm the selected request using the button below.</p>{% endif %}
+      <form method="post" class="request-actions">
         {% csrf_token %}
-        <dl>
-          <dt>Pandect account</dt><dd>{% if record.account_id %}<button name="account" value="{{ record.account_id }}" title="Show this account’s requests">{{ record.account_id }}</button>{% elif details.authentication == "anonymous" %}Anonymous{% else %}Unknown{% endif %}</dd>
-          <dt>Client IP</dt><dd>{% if record.ip %}<button name="ip" value="{{ record.ip }}" title="Show requests from this IP">{{ record.ip }}</button> {{ details.ip_source }}{% else %}Unknown{% endif %}</dd>
-          {% if details.peer_ip %}<dt>Connection address</dt><dd>{{ details.peer_ip }}{% if details.peer_port %} (port {{ details.peer_port }}){% endif %}</dd>{% endif %}
-          <dt>Device fingerprint</dt><dd>{% if record.fingerprint %}<button name="fingerprint" value="{{ record.fingerprint }}" title="Show requests with this fingerprint">{{ record.fingerprint }}</button>{% else %}Unknown{% endif %}</dd>
-          <dt>Browser</dt><dd>{{ details.browser|default:"Unknown" }} {{ details.browser_version|default:"" }}</dd>
-          <dt>Operating system</dt><dd>{{ details.operating_system|default:"Unknown" }}</dd>
-          <dt>Device type</dt><dd>{{ details.device_type|default:"Unknown" }}</dd>
-        </dl>
+        <button type="submit" name="confirm" value="{{ record.event_id }}">Delete request</button>
+        <a href="{% url 'request_activity_detail' record.event_id %}">Cancel</a>
       </form>
-    </section>
-    {% if details %}
-      <section class="module"><h2>Headers</h2>
-        {% if details.headers %}<table><thead><tr><th scope="col">Name</th><th scope="col">Value</th></tr></thead><tbody>
-        {% for name, value in details.headers %}<tr><th scope="row">{{ name }}</th><td><code>{{ value }}</code></td></tr>{% endfor %}
-        </tbody></table>{% else %}<p>No headers were captured.</p>{% endif %}
-      </section>
-      <section class="module"><h2>Request body</h2>
+    </div>
+  {% else %}
+    <div class="request-record">
+      <section><h2>Request</h2>
         <dl>
-          <dt>Capture</dt><dd>{{ details.body.state|default:"Unknown" }}{% if details.body.reason %} ({{ details.body.reason }}){% endif %}</dd>
-          <dt>Content type</dt><dd>{{ details.content_type|default:"Unknown" }}</dd>
-          <dt>Declared bytes</dt><dd>{{ details.content_length|default:"Unknown" }}</dd>
-          <dt>Observed bytes</dt><dd>{% if details.body.observed_bytes != None %}{{ details.body.observed_bytes }}{% else %}Unknown{% endif %}</dd>
-          <dt>Retained bytes</dt><dd>{% if details.body.captured_bytes != None %}{{ details.body.captured_bytes }}{% else %}Unknown{% endif %}</dd>
+          <dt>Time (UTC)</dt><dd>{{ record.occurred_at|date:"Y-m-d H:i:s" }}</dd>
+          <dt>Method</dt><dd>{{ details.method|default:record.method }}</dd>
+          <dt>Endpoint</dt><dd>{{ details.path|default:record.route }}</dd>
+          {% if details.route_name %}<dt>Route name</dt><dd>{{ details.route_name }}</dd>{% endif %}
+          {% if details.query %}<dt>Query</dt><dd><code>{{ details.query }}</code></dd>{% endif %}
+          <dt>Status</dt><dd>{% include "request_activity/status.html" with show_outcome=True %}</dd>
+          {% if details.http_version %}<dt>Protocol</dt><dd>{{ details.scheme|upper }} HTTP/{{ details.http_version }}</dd>{% endif %}
+          {% if details.elapsed_ms != None %}<dt>Duration</dt><dd>{{ details.elapsed_ms }} ms</dd>{% endif %}
+          {% if details.server_host %}<dt>Server</dt><dd>{{ details.server_host }}{% if details.server_port %} (port {{ details.server_port }}){% endif %}</dd>{% endif %}
+          {% if details.response_bytes != None %}<dt>Response bytes</dt><dd>{{ details.response_bytes }}</dd>{% endif %}
+          <dt>Request ID</dt><dd><code>{{ record.event_id }}</code></dd>
         </dl>
-        {% if downloadable %}<p><a href="{% url 'request_activity_body' record.event_id %}">Download retained body</a></p>{% endif %}
       </section>
-    {% else %}
-      <p>This record predates detailed request capture.</p>
-    {% endif %}
-    <p class="request-delete"><a class="deletelink" href="{% url 'request_activity_delete' record.event_id %}">Delete request</a></p>
+      <section><h2>Requester</h2>
+        <form method="post" action="{% url 'request_activity' %}" class="request-identifiers">
+          {% csrf_token %}
+          <p>Select an account, IP or fingerprint to find matching requests.</p>
+          <dl>
+            <dt>Pandect account</dt><dd>{% if record.account_id %}<button name="account" value="{{ record.account_id }}" title="Show this account’s requests">{{ record.account_id }}</button>{% elif details.authentication == "anonymous" %}Anonymous{% else %}Unknown{% endif %}</dd>
+            <dt>Client IP</dt><dd>{% if record.ip %}<button name="ip" value="{{ record.ip }}" title="Show requests from this IP">{{ record.ip }}</button> {{ details.ip_source }}{% else %}Unknown{% endif %}</dd>
+            {% if details.peer_ip %}<dt>Connection address</dt><dd>{{ details.peer_ip }}{% if details.peer_port %} (port {{ details.peer_port }}){% endif %}</dd>{% endif %}
+            <dt>Device fingerprint</dt><dd>{% if record.fingerprint %}<button name="fingerprint" value="{{ record.fingerprint }}" title="Show requests with this fingerprint">{{ record.fingerprint }}</button>{% else %}Unknown{% endif %}</dd>
+            <dt>Browser</dt><dd>{{ details.browser|default:"Unknown" }} {{ details.browser_version|default:"" }}</dd>
+            <dt>Operating system</dt><dd>{{ details.operating_system|default:"Unknown" }}</dd>
+            <dt>Device type</dt><dd>{{ details.device_type|default:"Unknown" }}</dd>
+          </dl>
+        </form>
+      </section>
+      {% if details %}
+        <section><h2>Headers</h2>
+          {% if details.headers %}<table><thead><tr><th scope="col">Name</th><th scope="col">Value</th></tr></thead><tbody>
+          {% for name, value in details.headers %}<tr><th scope="row">{{ name }}</th><td><code>{{ value }}</code></td></tr>{% endfor %}
+          </tbody></table>{% else %}<p>No headers were captured.</p>{% endif %}
+        </section>
+        <section><h2>Request body</h2>
+          <dl>
+            <dt>Capture</dt><dd>{{ details.body.state|default:"Unknown" }}{% if details.body.reason %} ({{ details.body.reason }}){% endif %}</dd>
+            <dt>Content type</dt><dd>{{ details.content_type|default:"Unknown" }}</dd>
+            <dt>Declared bytes</dt><dd>{{ details.content_length|default:"Unknown" }}</dd>
+            <dt>Observed bytes</dt><dd>{% if details.body.observed_bytes != None %}{{ details.body.observed_bytes }}{% else %}Unknown{% endif %}</dd>
+            <dt>Retained bytes</dt><dd>{% if details.body.captured_bytes != None %}{{ details.body.captured_bytes }}{% else %}Unknown{% endif %}</dd>
+          </dl>
+          {% if downloadable %}<p><a href="{% url 'request_activity_body' record.event_id %}">Download retained body</a></p>{% endif %}
+        </section>
+      {% else %}
+        <p>This record predates detailed request capture.</p>
+      {% endif %}
+    </div>
+    <p class="request-delete"><a href="{% url 'request_activity_delete' record.event_id %}">Delete request</a></p>
   {% endif %}
 </div>
 {% endtimezone %}

@@ -138,6 +138,31 @@ class AnalysisBrowserTests(BrowserTestCase):
             page.evaluate("document.documentElement.clientWidth") + 1,
         )
 
+    def test_method_filter_uses_names_and_descriptions_without_submitting(self):
+        url = self.url("core:analysis:create", case_id=self.case.pk)
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.authenticate(page, self.owner)
+                page.goto(url)
+                query = page.get_by_label("Find an available method")
+                choices = page.get_by_role("navigation", name="Available analysis")
+                visible = choices.get_by_role("link")
+                initial = visible.count()
+                self.assertGreater(initial, 1)
+                query.fill("DOCUMENT references")
+                expect(
+                    choices.get_by_role("link", name="Extract document text")
+                ).to_be_visible()
+                self.assertLess(visible.count(), initial)
+                query.fill("not-a-supported-method")
+                expect(visible).to_have_count(0)
+                expect(page.locator("#method-count")).to_contain_text(
+                    "No available methods match"
+                )
+                query.fill("")
+                expect(visible).to_have_count(initial)
+                expect(page).to_have_url(url)
+
     def test_source_pages_preserve_the_workspace_and_selection(self):
         for index in range(28):
             TextEvidence.objects.create(
@@ -176,6 +201,8 @@ class AnalysisBrowserTests(BrowserTestCase):
                     '.analysis-source-option input[type="checkbox"]'
                 ).first
                 first_choice.check()
+                selected = page.get_by_role("link", name="2 selected · Continue")
+                expect(selected).to_be_visible()
                 value = first_choice.get_attribute("value")
                 page.evaluate(
                     "document.querySelector('html').dataset.testMarker = 'kept'"
@@ -236,6 +263,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                     "data-test-marker", "kept"
                 )
                 expect(page.locator("#analysis-source-heading")).to_be_focused()
+                expect(selected).to_be_visible()
                 expect(
                     page.locator(
                         f'input[type="hidden"][name="sources"][value="{value}"]'
@@ -246,6 +274,8 @@ class AnalysisBrowserTests(BrowserTestCase):
                 expect(
                     page.locator(f'input[type="checkbox"][value="{value}"]')
                 ).to_be_checked()
+                selected.press("Enter")
+                expect(page.locator("#analysis-next")).to_be_in_viewport()
                 self.assertFalse(
                     self.db(AnalysisRun.objects.filter(case=self.case).exists)
                 )
@@ -352,7 +382,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 second_party.select_option(other)
                 page.get_by_role("button", name="Update report").press("Enter")
                 expect(page).to_have_url(re.compile(f"other_participant_id={other}"))
-                page.get_by_role("link", name="Account", exact=True).click()
+                page.get_by_role("link", name="Account ·").click()
                 page.get_by_role("link", name="Back to case", exact=True).click()
                 expect(first_party).to_have_value(participant)
                 expect(second_party).to_have_value(other)
@@ -481,7 +511,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 details_summary = details.get_by_text("Finding details", exact=True)
                 saved_status = details.get_by_text("supported", exact=True)
                 exact_offset = details.get_by_text(
-                    f"Characters {len(prefix)}–{len(prefix + quote)}", exact=True
+                    f"Character offsets {len(prefix)}–{len(prefix + quote)}", exact=True
                 )
                 expect(details).not_to_have_attribute("open", "")
                 expect(finding.get_by_text("supported", exact=True)).to_be_hidden()
@@ -579,10 +609,15 @@ class AnalysisBrowserTests(BrowserTestCase):
             "phone:conversation_detail",
             args=(self.case.pk, *sorted((sender.pk, recipient.pk))),
         )
-        target_url = (
-            f"{conversation_path}?message={target_message.pk}"
-            f"#message-{target_message.pk}"
-        )
+
+        def check_conversation(link):
+            target = urlsplit(link.get_attribute("href"))
+            self.assertEqual(target.path, conversation_path)
+            self.assertEqual(target.fragment, f"message-{target_message.pk}")
+            query = parse_qs(target.query)
+            self.assertTrue(query.pop("source_return"))
+            self.assertEqual(query, {"message": [str(target_message.pk)]})
+
         for engine in self.engines:
             with (
                 self.subTest(engine=engine),
@@ -653,11 +688,11 @@ class AnalysisBrowserTests(BrowserTestCase):
                 message_row = cited.locator(".analysis-message-rows > li").filter(
                     has_text=target_message.body
                 )
-                expect(
+                check_conversation(
                     message_row.get_by_role(
                         "link", name="View in conversation", exact=True
                     )
-                ).to_have_attribute("href", target_url)
+                )
 
                 page.emulate_media(color_scheme="light", forced_colors="none")
                 page.goto(catalogue_url)
@@ -666,12 +701,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 conversation = row.get_by_role(
                     "link", name="View in conversation", exact=True
                 )
-                target = urlsplit(conversation.get_attribute("href"))
-                self.assertEqual(target.path, conversation_path)
-                self.assertEqual(target.fragment, f"message-{target_message.pk}")
-                query = parse_qs(target.query)
-                self.assertTrue(query.pop("source_return"))
-                self.assertEqual(query, {"message": [str(target_message.pk)]})
+                check_conversation(conversation)
                 conversation.press("Enter")
                 expect(page.locator(f"#message-{target_message.pk}")).to_have_attribute(
                     "data-selected-message", ""
@@ -697,10 +727,13 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self._assert_reflow(page)
                 self.capture(page, engine, "catalogue-cited-message-mobile")
 
-                cited.get_by_role(
+                conversation = cited.get_by_role(
                     "link", name="View in conversation", exact=True
-                ).press("Enter")
-                expect(page).to_have_url(self.live_server_url + target_url)
+                )
+                check_conversation(conversation)
+                target_url = urljoin(page.url, conversation.get_attribute("href"))
+                conversation.press("Enter")
+                expect(page).to_have_url(target_url)
                 message_details = page.get_by_role(
                     "complementary", name="Message details", exact=True
                 )
@@ -721,6 +754,14 @@ class AnalysisBrowserTests(BrowserTestCase):
                 expect(page).to_have_url(transcript_url)
                 expect(message_details).to_be_hidden()
                 expect(transcript_row.get_by_text(target_message.body)).to_be_visible()
+                page.get_by_role("link", name="Back to finding", exact=True).press(
+                    "Enter"
+                )
+                expect(finding).to_be_visible()
+                page.get_by_role("link", name="Back to findings", exact=True).press(
+                    "Enter"
+                )
+                expect(page).to_have_url(f"{catalogue_url}#{row_id}")
 
     def _many_findings(self):
         source = TextEvidence.objects.create(
@@ -1146,7 +1187,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                     latest.get_by_role("link", name="contact-01@example.test")
                 ).to_be_visible()
                 expect(
-                    page.get_by_role("heading", name="Case Tools", exact=True)
+                    page.get_by_role("heading", name="Case overview", exact=True)
                 ).to_be_visible()
                 expect(page.locator("#processing-history")).to_have_count(0)
                 expect(
@@ -1160,8 +1201,9 @@ class AnalysisBrowserTests(BrowserTestCase):
                     + "?sort=value",
                 )
                 page.set_viewport_size({"width": 1024, "height": 900})
-                directory = page.get_by_role("navigation", name="Explore case")
-                explore = directory.get_by_role("region", name="Explore evidence")
+                menu = page.locator(".rail-menu > summary")
+                menu.press("Enter")
+                directory = page.get_by_role("navigation", name="Case destinations")
                 records = page.get_by_role("region", name="Case records")
                 reports = page.get_by_role("region", name="Reports")
                 expect(reports.get_by_role("link")).to_have_count(4)
@@ -1173,13 +1215,15 @@ class AnalysisBrowserTests(BrowserTestCase):
                     "Important items",
                     "Chronology",
                     "Evidence chat",
-                ):
-                    expect(
-                        explore.get_by_role("link", name=label, exact=True)
-                    ).to_be_visible()
-                for label in (
                     "People",
                     "Vehicles",
+                    "Investigation graph",
+                ):
+                    expect(
+                        directory.get_by_role("link", name=label, exact=True)
+                    ).to_be_visible()
+                menu.press("Enter")
+                for label in (
                     "Repeated identifiers",
                     "Sighting groups",
                 ):
@@ -1232,21 +1276,21 @@ class AnalysisBrowserTests(BrowserTestCase):
                 # Wait for the evidence page to finish focusing its fragment.
                 page.wait_for_load_state("load")
                 case_tools = navigation.get_by_role(
-                    "link", name="Case Tools", exact=True
+                    "link", name="Case overview", exact=True
                 )
                 case_tools.focus()
                 expect(case_tools).to_be_focused()
                 page.keyboard.press("Enter")
                 expect(page).to_have_url(index_url)
                 expect(
-                    page.get_by_role("heading", name="Case Tools", exact=True)
+                    page.get_by_role("heading", name="Case overview", exact=True)
                 ).to_be_visible()
-                expect(explore).to_be_visible()
+                expect(menu).to_be_visible()
                 methods = page.get_by_role("region", name="Analyze evidence")
                 expect(methods.locator("details[open]")).to_have_count(0)
                 for group in methods.locator("summary").all():
                     group.press("Enter")
-                tool_links = directory.get_by_role("link").or_(
+                tool_links = records.get_by_role("link").or_(
                     methods.get_by_role("link")
                 )
                 for width, height, label in (
@@ -1258,15 +1302,14 @@ class AnalysisBrowserTests(BrowserTestCase):
                 ):
                     page.set_viewport_size({"width": width, "height": height})
                     self._assert_reflow(page)
-                    if width >= 1280:
-                        expect(directory).to_be_hidden()
-                        shortcuts = page.get_by_role(
-                            "navigation", name="Case destinations"
-                        )
-                        expect(shortcuts.get_by_role("link")).to_have_count(9)
-                        primary = latest.bounding_box()
+                    if width >= 1152:
+                        expect(menu).to_be_hidden()
+                        expect(directory).to_be_visible()
+                        expect(directory.locator("a")).to_have_count(10)
                     else:
-                        primary = explore.bounding_box()
+                        expect(menu).to_be_visible()
+                        expect(directory).to_be_hidden()
+                    primary = latest.bounding_box()
                     self.assertIsNotNone(primary)
                     for supporting in (records, reports):
                         bounds = supporting.bounding_box()
@@ -1286,6 +1329,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self.capture(page, engine, "case-tools-latest-reflow")
                 methods.scroll_into_view_if_needed()
                 self.capture(page, engine, "case-tools-methods-reflow")
+                menu.press("Enter")
                 trips = directory.get_by_role("link", name="Trips", exact=True)
                 trips.focus()
                 expect(trips).to_be_focused()
@@ -1364,7 +1408,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                     page.locator(".case-context").bounding_box()["width"],
                     page.viewport_size["width"] / 2,
                 )
-                brand = page.locator(".app-rail-brand")
+                brand = page.get_by_role("link", name="All cases", exact=True)
                 self.assertGreaterEqual(brand.bounding_box()["width"], 44)
                 self.assertGreaterEqual(brand.bounding_box()["height"], 44)
                 self.assertLessEqual(
@@ -1948,6 +1992,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                         expect(table).to_have_accessible_name(
                             "Group 1 · 2 identical files"
                         )
+                        expect(table.get_by_role("cell")).to_have_count(2)
                         for filename in ("recorder.wav", "retained-call.wav"):
                             expect(
                                 table.get_by_role("link", name=filename)
@@ -2040,10 +2085,10 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self.authenticate(page)
                 page.goto(self.url("core:evidence:list", case_id=self.case.pk))
                 page.get_by_role("navigation", name="Investigation").get_by_role(
-                    "link", name="Case Tools", exact=True
+                    "link", name="Case overview", exact=True
                 ).click()
                 expect(
-                    page.get_by_role("heading", name="Case Tools", exact=True)
+                    page.get_by_role("heading", name="Case overview", exact=True)
                 ).to_be_visible()
                 methods = page.get_by_role("region", name="Analyze evidence")
                 methods.get_by_text("What is in these files?", exact=True).press(

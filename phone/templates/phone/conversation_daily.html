@@ -3,7 +3,7 @@
   <div class="section-header conversation-section-header">
     <div>
       <h2 id="daily-breakdown-heading">{% if daily_day %}Messages on {{ daily_day|date:'j F Y' }}{% else %}Daily breakdown{% endif %}</h2>
-      <p class="muted">Reporting timezone {{ reporting_timezone }}{% if not case.reporting_timezone %} (default){% endif %}{% if not daily_day and page_obj.object_list %} · AI summaries and sentiment{% endif %}</p>
+      <p class="muted">Reporting timezone {{ reporting_timezone }}{% if not case.reporting_timezone %} (default){% endif %}{% if not daily_day and page_obj.object_list %} · <span class="instance-summary-label">AI summaries and sentiment</span>{% endif %}</p>
     </div>
     {% if daily_day %}<a data-workspace-link class="record-link" href="{% querystring daily_overview_query %}#daily-{{ daily_day|date:'Y-m-d' }}">Back to daily breakdown</a>{% endif %}
   </div>

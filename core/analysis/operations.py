@@ -149,7 +149,7 @@ INPUT_GUIDANCE = {
     ),
     "comm_patterns": (
         "Retained text messages with reported participants and message times. "
-        "Open Case Tools → Reports → Call patterns for call counts and durations."
+        "Open Case overview → Reports → Call patterns for call counts and durations."
     ),
     "session_summaries": (
         "Retained text messages, summarized in inferred session groups. For "

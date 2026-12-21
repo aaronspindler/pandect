@@ -1,0 +1,32 @@
+{% load static %}
+<section class="case-excerpt" id="home-conversation-comparison" aria-labelledby="excerpt-case excerpt-title">
+  <div class="excerpt-case">
+    <strong id="excerpt-case">{% include 'ui/components/icon.html' with name='folder' only %} {{ proof.case }}</strong>
+    <span>{{ proof.caption }}</span>
+  </div>
+  <div class="excerpt-body">
+    <h2 id="excerpt-title">{{ conversation.title }}</h2>
+    <p>{{ proof.date }}</p>
+    <ol role="list">
+      {% for row in conversation.rows %}
+        <li>
+          <div class="excerpt-sender">
+            <strong>{{ row.author }} <span>· {{ row.role }}</span></strong>
+            <span class="source-meta">{{ conversation.source_heading }} · {{ row.label }}</span>
+          </div>
+          <blockquote>“{{ row.text }}”</blockquote>
+        </li>
+      {% endfor %}
+    </ol>
+    <a class="excerpt-document" href="{% url 'marketing:safety_notice' %}#page=2">
+      {% include 'ui/components/icon.html' with name='file-search' only %}
+      <span><strong class="source-meta">{{ notice.result_caption }}</strong> “{{ notice.rows.1.text }}”</span>
+      {% include 'ui/components/icon.html' with name='arrow-up-right' only %}
+    </a>
+  </div>
+  <a class="inspect-figure" href="{% static figure.image %}" aria-describedby="comparison-caption"
+     data-enlarge data-title="{{ figure.title }}" data-alt="{{ figure.alt }}" data-width="{{ figure.width }}" data-height="{{ figure.height }}">
+    {% include 'ui/components/icon.html' with name='messages' only %} Compare both conversations
+  </a>
+  <p id="comparison-caption" class="visually-hidden">{{ figure.caption }}</p>
+</section>

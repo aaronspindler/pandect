@@ -19,11 +19,13 @@ repository. Public examples use fictional records and reviewed product images.
 | `/examples/safety-hold-notice.pdf` | A fictional three-page safety hold notice. The reader link opens page 2. `?download=1` downloads the same document. |
 | `/examples/bay-4-packet.html` | The Bay 4 excerpts in the same self-contained HTML format recipients open offline. |
 
-Lead Home with a short product explanation, one primary action to open the worked
-example, and a reviewed view of the workspace. Keep the quotation and citation
-beside the illustration. On small screens, put the workspace view after the main
-action. Follow with equally prominent workplace and personal examples, then the
-evidence examples.
+Home pairs the main action with a fictional North Quay case excerpt. The
+messages, citations and PDF passage are selectable HTML drawn from the same
+examples as the evidence selector. Keep each quotation with its author, time
+and source row. The notice opens the cited PDF page directly. **Compare both
+conversations** opens the full-size reviewed illustration. On narrow screens,
+the case excerpt follows the main action. Workplace and personal examples
+have equal prominence before the evidence selector.
 
 `/product/` permanently redirects to the homepage. The legacy `#self-hosting`
 bookmark lands on **Open source on GitHub** and `#self-hosting-heading` lands
@@ -34,7 +36,7 @@ The homepage's evidence links select Conversations, Vehicle locations, or
 Documents on the server without JavaScript. `?example=vehicle-locations#examples`
 opens the vehicle example and `?example=documents#home-invitation-reader` goes
 to the document illustration. `#home-conversation-comparison` stays on the
-homepage's main illustration. Preserve investigation URLs, catalogue fragments,
+homepage's case excerpt. Preserve investigation URLs, catalogue fragments,
 and the bookmarks used in guides and external links.
 
 ## Investigation workflows
@@ -88,7 +90,9 @@ or entry. Show how to check the records and what the result leaves open.
 
 ## Page content
 
-Page copy and illustration captions live in `marketing/content/`. Content
+Page copy and illustration captions live in `marketing/content/`. The example
+directory, practical guides, Data and access, and Roadmap use the section
+`jump` labels to link directly to the corresponding page fragments. Content
 links use a named Django `route` with optional `query` and `fragment` fields,
 so they follow the application's URL prefix. External links use an absolute
 `target`.
@@ -97,14 +101,20 @@ example and evidence family on the server so links, source disclosures, and
 the safety hold notice work without JavaScript. Full-size image links open the image
 directly, with an in-page dialog when supported. Reviewed public artwork belongs
 in `marketing/static/marketing/examples/`. Keep case material and validation captures
-outside public assets. The safety hold notice is typeset from its public source in
-`marketing/safety_notice.py`.
+outside public assets. The illustrations use the published fictional exchanges
+and the shared light theme. The harbour is a schematic drawn without map tiles.
+Keep the gap for the unresolved address and the distinction between receipt
+and capture times in the chronology. The PDF illustration uses page two of
+the public notice typeset by `marketing/safety_notice.py`. Check the dimensions,
+captions and alternative text in `marketing/content/figures.json` with each update.
 The public Bay 4 packet uses fixed exhibits from the sharing guide and the
 same self-contained HTML and sandbox policy as downloaded packets. The policy
 allows the embedded stylesheet for light mode, dark mode, and print.
 
-The public stylesheet uses the locally served fonts according to the
-[public type rules](../DESIGN.md#marketing-identity). The font directory contains
+Public pages use the shared [design system](../DESIGN.md) for type, icons,
+focus indicators and colour. The system colour scheme applies unless a
+visitor has chosen a light or dark theme in this browser. The shared
+`ui/tokens.css` loads the two local fonts. The font directory contains
 the upstream WOFF2 builds of Hubot Sans v1.0.1 and JetBrains Mono v2.304 with
 their copyright notices and SIL Open Font License texts.
 [Hubot Sans release](https://github.com/github/hubot-sans/releases/tag/v1.0.1) ·
@@ -134,8 +144,13 @@ robots directives and enforce bot restrictions. [Cloudflare robots guidance](htt
 The Features page introduces everyday case work ahead of the reference list.
 `marketing/catalogue.py` owns public catalogue wording by evidence kind,
 operation, report, and import. Method kinds and inference requirements come from
-operation definitions. `?type=` filters work without JavaScript. Keep each
-method's outcome and setup visible, with inputs, limits, and uncertainty in
+operation definitions. The page links directly to reports, imports, service
+requirements and formats. The `?type=` links return to `#evidence-types`
+with the selected family and its tools, including without JavaScript.
+With JavaScript enabled, visitors can filter the current family's tool names
+and descriptions as they type. This runs in the browser and leaves the URL
+unchanged. Following a bookmarked tool clears a filter that would hide it.
+Keep each method's outcome and setup visible, with inputs, limits and uncertainty in
 **How it works**. Include the method name in the disclosure's accessible name.
 Preserve method and evidence-kind anchors on the complete catalogue.
 Cover each **Add evidence → Import records** option, including Instagram
@@ -187,7 +202,7 @@ The browser suite covers the server-rendered journeys and the enhanced image vie
 [design review](../DESIGN.md#completion-and-design-review).
 
 For font packaging changes, run `make compose-smoke`. In the non-debug build,
-check that the two hashed WOFF2 URLs in the collected marketing stylesheet return
+check that the two hashed WOFF2 URLs in the collected tokens stylesheet return
 `200` with a font content type. Check readable fallback when the fonts are blocked.
 
 After release, verify public pages, `/sitemap.xml`, and `/robots.txt` through

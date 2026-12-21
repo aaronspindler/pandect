@@ -5,6 +5,7 @@ from itertools import groupby, islice
 
 from django.core.paginator import Paginator
 from django.db.models import Count, F
+from django.template.defaultfilters import pluralize
 
 from core.analysis.reporting import (
     BATCH_SIZE,
@@ -133,7 +134,7 @@ def duplicate_report(case, start, end, page, page_size):
     )
     return {
         "summary": (
-            f"{group_count} exact-byte duplicate groups among "
+            f"{group_count} exact-byte duplicate group{pluralize(group_count)} among "
             f"{total} selected files and audio additions."
         ),
         "metrics": metrics,

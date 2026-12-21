@@ -5,11 +5,13 @@ Matching names or contact details establish neither identity nor a link.
 
 ## Investigator workflow
 
-Open **Case Tools → People**. Owners and editors can **Add person** with at
+Open **People** in the case navigation. On smaller screens, open **Menu** first.
+Owners and editors can **Add person** with at
 least one name, phone number or email. All case members can filter the
 directory locally by name, phone number, email, address, notes, social
-platform or username. Return links retain search
-and page during record changes. The full-page edit form also links back to
+platform or username. The list shows reported emails and phone numbers
+alongside names. Return links retain the search and page during record changes.
+The full-page edit form also links back to
 the person being edited.
 
 **Edit person** corrects name and contact details. Stale edits preserve the
@@ -20,7 +22,8 @@ The person page shows reported contact details. Empty social account and POI
 sections start closed. Expand either section to add records. Social accounts
 are listed 25 per page.
 **Record details** holds saved read-only notes, name components, and timestamps.
-**Related evidence** and **Related findings** follow these sections. Owner-only
+**Related evidence** and **Related findings** appear alongside the person’s
+details on wide screens and below them on narrow screens. Owner-only
 **Delete person** opens a separate confirmation from the bottom of the page.
 
 Only owners can delete an individual person after named confirmation.
@@ -28,8 +31,9 @@ Check the listed social accounts, points of interest and Sherlock records.
 Changes to the person or those records require a fresh review.
 Person locations, communication links and writing attributions block deletion
 even when the original is archived.
-The deletion page links to blocking evidence and lists Sherlock scan history
-that would be removed, including site results, review decisions, and citations.
+The deletion page links to blocking evidence with the reported parties and
+available dates or times. It also lists the Sherlock scan history that would
+be removed, including site results, review decisions, and citations.
 Cited originals remain in the case. Whole-case deletion removes both the
 people and evidence. See [location observations](evidence.md#location-observations).
 
@@ -37,11 +41,18 @@ people and evidence. See [location observations](evidence.md#location-observatio
 
 Details show 25 related evidence records and 25 findings per page, paginated
 independently of POIs and People. **Evidence** and **Findings** beside the
-person's name show counts and jump to records when available. Browse links retain the person filter.
-The detail view uses active evidence. Sender, Recipient, Both, and Location labels describe
-explicit text-message, phone-call, FaceTime, or person-location relationships.
-Self-messages appear once; call additions/extractions retain their parent
-association and exact source links.
+person's name show counts and jump to records when available. Browse links
+retain the person filter. Opening an original, a finding (including a
+[sighting group](analysis.md#sighting-groups)), or its first cited source here
+provides **Back to person**. This returns to the originating row with the
+directory filter and each section's page intact. If you opened the person from
+case search, **Back to case search** returns to the local results.
+The detail view uses active evidence. Sender, Recipient, Both, and Location
+labels describe explicit text-message, phone-call, FaceTime, or person-location
+relationships. Direct messages show the other recorded party. Outgoing group
+messages show **Group chat** without inferring individual recipients. Self-messages
+appear once. Call additions and extractions retain their parent association and
+exact source links.
 
 Only a finding's cited sources establish its person association; other sources in
 the run do not. Findings follow the full collection's latest-equivalent-run and

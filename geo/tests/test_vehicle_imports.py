@@ -964,6 +964,7 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
         page = self.client.get(delete_url)
         self.assertContains(page, f'href="{self.review_url(batch)}"')
         self.assertContains(page, "synthetic-assets.csv")
+        self.assertContains(page, "Import created <time")
         self.assertNotContains(page, "Permanently delete vehicle")
         blocked = self.client.post(delete_url, {"confirm": "on"})
         self.assertContains(

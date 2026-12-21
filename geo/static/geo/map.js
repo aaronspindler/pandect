@@ -15,6 +15,7 @@ window.addEventListener("load", () => {
   canvas.hidden = false;
   const map = L.map(canvas, { center: [20, 0], zoom: 2, scrollWheelZoom: false, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false, worldCopyJump: true });
   map.attributionControl.setPrefix(false);
+  if (!section.dataset.tileUrl) L.control.scale({imperial: false, maxWidth: 80}).addTo(map);
   map.on("resize", () => map.eachLayer((layer) => {
     const popup = layer.getPopup?.();
     if (!popup) return;

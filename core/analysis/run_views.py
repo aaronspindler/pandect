@@ -559,6 +559,13 @@ def _detail(request, case, run, *, review_form=None, status=200):
     return render_live(request, "core/analysis/detail.html", context, status=status)
 
 
+def _review_target(request, case_id, run_id, index):
+    history = result_navigation(request.GET, case_id)
+    if citation_navigation_context(request, reader_path=run_url(case_id, run_id)):
+        history["source_return"] = request.GET["source_return"]
+    return finding_url(case_id, run_id, index, history=history)
+
+
 @product_login_required
 @require_POST
 @transaction.atomic
@@ -598,11 +605,7 @@ def source_review(request, case_id, run_id):
         **form.cleaned_data,
     )
     messages.success(request, "Source review saved.")
-    return redirect(
-        finding_url(
-            case.pk, run.pk, index, history=result_navigation(request.GET, case.pk)
-        )
-    )
+    return redirect(_review_target(request, case.pk, run.pk, index))
 
 
 @product_login_required
@@ -695,11 +698,7 @@ def select_estimate(request, case_id, run_id, item_index):
             if action == "use"
             else "Address estimate cleared.",
         )
-    return redirect(
-        finding_url(
-            case_id, run_id, item_index, history=result_navigation(request.GET, case_id)
-        )
-    )
+    return redirect(_review_target(request, case_id, run_id, item_index))
 
 
 def _processing_details(run):

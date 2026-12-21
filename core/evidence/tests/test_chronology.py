@@ -76,6 +76,9 @@ class ChronologyTests(EvidenceViewTestMixin, TestCase):
         response = self.client.get(self.chronology_url(), {"category": "all"})
         self.assertEqual(len(response.context["rows"]), 3)
         self.assertEqual(len({row["anchor"] for row in response.context["rows"]}), 3)
+        for label in ("Reported message time", "Reported observation", "Collected"):
+            self.assertContains(response, label)
+        self.assertContains(response, "Source clock details", count=3)
 
     def test_collection_only_day_explains_filter_and_returns_to_same_source(self):
         self.message(collected_at=datetime(2026, 11, 13, 14, tzinfo=UTC))
@@ -231,6 +234,19 @@ class ChronologyTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(response, "Message 25")
         self.assertNotContains(response, "Message 26")
         self.assertContains(response, '?view=references"')
+
+    def test_empty_date_references_distinguish_source_filters(self):
+        self.login("viewer")
+        response = self.client.get(self.chronology_url(), {"view": "references"})
+        self.assertContains(response, "No extracted date references.")
+        self.assertContains(response, "Browse evidence")
+        response = self.client.get(
+            self.chronology_url(), {"view": "references", "type": "document"}
+        )
+        self.assertContains(
+            response, "No extracted date references match these filters."
+        )
+        self.assertContains(response, 'href="?view=references">Clear filters')
 
     def test_ambiguous_date_strings_remain_unplaced_and_source_linked(self):
         message = self.message(body="Proposed for 11/12/2026; never confirmed.")

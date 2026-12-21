@@ -333,6 +333,7 @@ class LocationViewTests(EvidenceViewTestMixin, TestCase):
         item = PersonLocationEvidence.objects.get(case=self.case, person=self.person)
         blocked = self.client.get(delete_url)
         self.assertContains(blocked, self.url("detail", item, "person-location"))
+        self.assertContains(blocked, f"Linked person {self.person}")
         self.assertContains(blocked, "View all linked evidence")
         self.assertNotContains(blocked, "Permanently delete person")
         response = self.client.post(delete_url, {"confirm": "on"})

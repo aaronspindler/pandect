@@ -1,0 +1,5 @@
+<nav class="section-nav finding-navigation" aria-label="Finding views">
+  <a href="{% url 'core:analysis:browse' case.pk %}"{% if active == 'findings' %} aria-current="page"{% endif %}>All findings</a>
+  <a href="{% url 'core:analysis:connections' case.pk %}"{% if active == 'identifiers' %} aria-current="page"{% endif %}>Repeated identifiers</a>
+  <a href="{% url 'core:analysis:relationships' case.pk %}"{% if active == 'relationships' %} aria-current="page"{% endif %}>Narrative relationships</a>
+</nav>

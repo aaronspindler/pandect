@@ -21,16 +21,26 @@
 }
 
 .image-viewer-controls {
-  margin-bottom: .75rem;
-  align-items: center;
+  gap:.25rem;
+  margin-bottom:.5rem;
+  align-items:center;
+  font-size:.875rem;
 }
 
+.image-viewer-controls .button {
+  padding:.5rem;
+  border-color:transparent;
+  background:transparent;
+}
+.image-viewer-controls .button:not([aria-disabled="true"]):hover { background:var(--hover); }
+.image-viewer-controls [data-image-zoom-status] { margin-left:auto; font-variant-numeric:tabular-nums; }
 .image-viewer-controls [aria-disabled="true"] {
   color: var(--secondary);
   cursor: default;
 }
 
 .image-viewer-viewport {
+  border-radius:var(--radius);
   overflow: auto;
   max-height: min(36rem, 65vh);
   background: var(--background);

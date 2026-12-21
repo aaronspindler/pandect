@@ -1,0 +1,6 @@
+{% if record.details.outcome == "pending" %}
+  <span class="status-warning">Completion unrecorded</span>
+{% else %}
+  <strong class="{% if record.status >= 500 %}status-error{% elif record.status >= 400 %}status-warning{% elif record.status >= 200 and record.status < 300 %}status-success{% endif %}">{{ record.status|default_if_none:"Unknown" }}</strong>
+  {% if show_outcome %}{{ record.details.outcome }}{% endif %}
+{% endif %}

@@ -1,15 +1,18 @@
 {% extends 'marketing/base.html' %}
 {% load static %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'marketing/stories.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'marketing/stories.css' %}">{% endblock %}
 {% block content %}
 <article class="marketing-story{% if page_copy.nav_label %} case-guide{% elif example_detail %} walkthrough{% endif %}">
   <header class="hero">
     {% if example_detail %}
-      <a class="textlink story-back" href="{% url 'marketing:investigations' %}"><span aria-hidden="true">←</span> Examples</a>
+      <a class="textlink story-back" href="{% url 'marketing:investigations' %}">{% include 'ui/components/icon.html' with name='arrow-left' only %} Examples</a>
     {% endif %}
     {% if page_copy.nav_label %}<span class="guide-category">{{ page_copy.nav_label }} · Fictional case</span>{% endif %}
     <h1{% if example_detail %} id="investigation-heading"{% endif %}>{{ page_copy.title }}</h1>
     <p>{{ page_copy.intro }}</p>
+    {% if page_copy.sections.0.jump %}
+      {% include 'marketing/section_links.html' with sections=page_copy.sections only %}
+    {% endif %}
   </header>
   {% for section in page_copy.sections %}
     {% include 'marketing/section.html' with section=section heading_id=section.heading_id source_rows=source_rows only %}

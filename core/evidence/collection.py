@@ -22,8 +22,6 @@ from core.evidence.types import (
 )
 from core.evidence.workspace_rows import attach_workspace_rows
 from core.models import ImportantItem
-from people.choices import record_labels
-from people.models import Person
 from phone.presentation import message_labels
 
 PAGE_SIZE = 25
@@ -190,7 +188,19 @@ def collection_context(
     suffix = "?" + params.urlencode() if params else ""
     for row in rows:
         row["label"] = KIND_LABELS[row["kind"]]
-        row["content_match"] = results.excerpts.get((row["kind"], str(row["id"])))
+        hit = results.excerpts.get((row["kind"], str(row["id"])))
+        row["content_match"] = hit
+        # A short message's entire body can already be its display title.
+        if (
+            row["kind"] == "text-message"
+            and hit
+            and hit.get("message")
+            and hit.get("match")
+            and hit["excerpt"] == row["title"]
+            and not hit["clipped_start"]
+            and not hit["clipped_end"]
+        ):
+            row["match_in_title"] = True
         row["url"] = (
             reverse(
                 "core:evidence:detail",
@@ -220,11 +230,10 @@ def collection_context(
         "search_notice": results.notice,
         "checksum": checksum,
         "selected_kind": selected_kind,
+        "selected_kind_label": KIND_LABELS.get(selected_kind),
         "state": state,
         "selected_person": person,
-        "person_choices": record_labels(Person.objects.filter(case=case)).items()
-        if workspace_rows
-        else (),
+        "filters_applied": bool(selected_kind or person or state != "active"),
         "kind_choices": KIND_LABELS.items(),
         "list_suffix": suffix,
         "list_url": reverse("core:evidence:list", kwargs={"case_id": case.pk}) + suffix,

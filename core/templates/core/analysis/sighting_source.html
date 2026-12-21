@@ -1,0 +1,7 @@
+<span>{{ record.label }}{% if record.subject %} · {{ record.subject }}{% endif %}</span>
+{% if record.id %}
+<span class="sighting-time">
+  {% if record.timestamp %}{{ record.time_label }} {% partialdef timestamp inline %}<time datetime="{{ record.timestamp|date:'c' }}">{{ record.timestamp|date:'j M Y, H:i:s' }}{% if record.timestamp.microsecond %}.{{ record.timestamp|date:'u' }}{% endif %} {{ record.timestamp|date:'T' }}</time>{% endpartialdef %}
+  {% else %}{% if record.time_label == 'Collected' %}Collection time not recorded{% else %}Time not recorded{% endif %} · {{ record.id|stringformat:'s'|slice:':8' }}{% endif %}
+</span>
+{% endif %}

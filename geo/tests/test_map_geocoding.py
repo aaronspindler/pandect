@@ -7,8 +7,10 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from cases.models import CaseMembership
+from core.analysis.navigation import finding_url
 from core.analysis.services import start_run
 from core.analysis.worker import process_run
+from core.evidence.citation_navigation import citation_link
 from core.models import AnalysisReview, AnalysisRun
 from geo.address_assessments import METHOD_VERSION as ADDRESS_METHOD_VERSION
 from geo.address_review_views import trip_address_review_url
@@ -119,6 +121,23 @@ class ReviewedTripGeometryTests(SavedTripFixtures, TestCase):
         self.generation.refresh_from_db()
         self.assertEqual(self.generation.geocode_status, "queued")
         self.assertNotContains(self.client.get(self.address_url), "data-auto-prepare")
+
+    def test_estimate_selection_returns_to_the_same_cited_finding(self):
+        run = self.lookup()
+        self.client.force_login(self.editor)
+        reader = finding_url(self.case.pk, run.pk, 0)
+        origin = reverse("geo:case_map", args=[self.case.pk])
+        link = citation_link(reader, origin, self.case.pk, "Back to trips")
+        page = self.client.get(link)
+        url = reverse(
+            "core:analysis:select_estimate",
+            args=[self.case.pk, run.pk, 0],
+            query=page.context["review_query"],
+        )
+        self.assertContains(page, f'action="{escape(url)}"')
+        self.assertRedirects(self.client.post(url, {"action": "use"}), link)
+        self.assertContains(self.client.get(link), "Back to trips")
+        self.assertRedirects(self.client.post(url + "x", {"action": "stop"}), reader)
 
     def test_estimate_action_requires_current_case_edit_access(self):
         run = self.lookup()

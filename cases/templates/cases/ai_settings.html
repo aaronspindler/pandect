@@ -2,7 +2,7 @@
   <h2 id="ai-processing-heading">External services</h2>
   {% include 'ui/components/form_errors.html' with form=ai_settings_form %}
   {% if airgap %}
-    <p><strong>Blocked by this installation.</strong></p>
+    <p><strong>Blocked by this installation.</strong> The saved case setting applies only when the operator turns off air-gap mode.</p>
   {% endif %}
   <p>{% if airgap %}Saved case setting{% else %}Case setting{% endif %} · <strong>{% if case.external_ai_enabled %}Enabled{% else %}Disabled{% endif %}</strong></p>
   {% if not airgap and case.external_ai_enabled %}
@@ -36,17 +36,14 @@
     {% csrf_token %}
     <input type="hidden" name="confirmation" value="{{ ai_settings_form.confirmation.value }}">
     {% if case.external_ai_enabled %}
-      <button class="button" type="submit" name="action" value="disable">Disable external services</button>
+      <button class="button button-secondary" type="submit" name="action" value="disable">{% if airgap %}Keep blocked after air-gap mode ends{% else %}Disable external services{% endif %}</button>
     {% else %}
-      <button class="button button-primary" type="submit" name="action" value="enable">Enable external services</button>
+      <button class="button {% if airgap %}button-secondary{% else %}button-primary{% endif %}" type="submit" name="action" value="enable">{% if airgap %}Allow after air-gap mode ends{% else %}Enable external services{% endif %}</button>
     {% endif %}
   </form>
 
   <details class="ai-destinations" id="external-analysis"{% if request.GET.destinations == '1' %} open{% endif %}>
-    <summary>
-      {% include 'ui/components/icon.html' with name='shield' only %}
-      <strong>Configured destinations</strong>
-    </summary>
+    <summary>Configured destinations</summary>
     <div class="ai-destination-details">
       {% if hosted_search_configured %}
         <div class="ai-destination">

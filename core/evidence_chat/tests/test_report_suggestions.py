@@ -3,11 +3,13 @@
 import json
 from importlib import import_module
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase
+from django.urls import reverse
 
 from cases.transfer_graph import capture
 from cases.transfer_publication import insert
@@ -68,6 +70,28 @@ class ReportSuggestionTests(EvidenceViewTestMixin, TestCase):
         return exact.search(
             self.case, self.users["editor"], word, filters={"record_type": scope}
         )
+
+    def test_picker_keeps_per_finding_origin_through_paging_and_review(self):
+        self.login("editor")
+        choose = reverse("core:chat:choose", args=[self.case.pk])
+        result = self.report("content_events", entries=[{}, {"values": {}}])
+        first, second = result.findings.order_by("item_index")
+        tokens = [f"finding:{finding.pk}" for finding in (first, second)]
+        with patch("core.evidence_chat.picker.PAGE_SIZE", 1):
+            picker = self.client.get(choose)
+            self.assertContains(picker, "AI suggestion · Topic")
+            self.assertContains(picker, "From Interview notes")
+            self.assertContains(picker, f"Version {str(first.pk)[:8]}")
+            page = self.client.post(choose, {"choice": tokens[0], "findings": 2})
+        review = self.client.post(choose, {"action": "summary", "choice": tokens})
+        for response in (page, review):
+            self.assertContains(response, "AI suggestion · Topic")
+            self.assertContains(response, "Derived finding · Topic")
+            self.assertContains(response, "From Interview notes", count=2)
+            self.assertContains(response, f"Version {str(first.pk)[:8]}")
+            self.assertContains(response, f"Version {str(second.pk)[:8]}")
+            self.assertNotContains(response, "unpublished metadata")
+        self.assertEqual(review.context["selection"].snapshot["choices"], tokens)
 
     def test_message_summaries_verify_once_per_source_in_both_modes(self):
         message = TextMessageEvidence.objects.create(

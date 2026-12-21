@@ -210,7 +210,7 @@ class AccountPreferencesBrowserTests(CaseBrowserTestCase):
                     ),
                 ):
                     self.sign_in(page)
-                    account = page.get_by_role("link", name="Account", exact=True)
+                    account = page.get_by_role("link", name="Account ·")
                     expect(account).to_have_attribute("href", reverse("account_email"))
                     page.get_by_label("Ownership", exact=True).select_option("owned")
                     search = page.get_by_role(

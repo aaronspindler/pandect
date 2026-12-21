@@ -201,7 +201,7 @@ class ImportantItemTests(EvidenceViewTestMixin, TestCase):
         notes = self.important_url("notes", item_id=saved.pk)
         response = self.client.get(home)
         self.assertContains(response, notes)
-        self.assertContains(response, "Notes (1)")
+        self.assertContains(response, "Notes · 1")
         self.assertNotContains(response, "Unpublished note body")
         self.client.post(self.url("archive", self.source), {"confirm": "on"})
         self.assertNotContains(self.client.get(home), notes)
@@ -295,7 +295,7 @@ class ImportantItemTests(EvidenceViewTestMixin, TestCase):
                     f"dispatch@example.test · From Dispatch · Text {str(source.pk)[:8]}"
                     f" · Result {str(result.pk)[:8]}, item 1"
                 )
-                self.assertContains(response, f'aria-label="Notes for {label} (0)"')
+                self.assertContains(response, f'aria-label="Notes · 0 for {label}"')
             self.assertNotContains(response, "Add note for")
         for row in self.client.get(self.important_url("list")).context["rows"]:
             target = row["target"]
@@ -312,7 +312,7 @@ class ImportantItemTests(EvidenceViewTestMixin, TestCase):
             {row["result_id"] for row in findings.context["rows"] if row["important"]},
             {result.pk for result in results[:2]},
         )
-        self.assertContains(findings, '<span class="badge">Important</span>', count=2)
+        self.assertContains(findings, 'class="badge important-marker"', count=2)
         for source in sources:
             reader = self.client.get(self.url("detail", source))
             (finding,) = reader.context["findings_page"]
@@ -340,7 +340,7 @@ class ImportantItemTests(EvidenceViewTestMixin, TestCase):
                 f" · Result {str(result.pk)[:8]}, item {index + 1}"
             )
             self.assertContains(
-                response, f'aria-label="Notes for {label} (0)"', count=1
+                response, f'aria-label="Notes · 0 for {label}"', count=1
             )
             self.assertContains(response, f'aria-label="Add note for {label}"', count=1)
 

@@ -1,12 +1,15 @@
 """Retain the cited original and its referring screen through reader actions."""
 
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 from django.core import signing
-from django.urls import Resolver404, get_script_prefix, resolve
+from django.urls import Resolver404, get_script_prefix, resolve, reverse
 from django.utils.http import urlencode
 
+from ui.navigation import list_params
+
 SALT = "core.evidence.citation"
+MAX_RETURN_LENGTH = 8192
 
 
 def _with_return(url, token):
@@ -38,6 +41,8 @@ def citation_link(url, origin, case_id, label):
         not in {
             "core:evidence:detail",
             "core:analysis:detail",
+            "core:analysis:sighting_detail",
+            "geo:trip_detail",
             "phone:conversation_detail",
             "people:detail",
             "vehicle:detail",
@@ -49,14 +54,19 @@ def citation_link(url, origin, case_id, label):
             "core:analysis:browse",
             "core:analysis:connections",
             "core:analysis:graph",
+            "core:analysis:relationships",
             "core:analysis:report",
+            "core:analysis:sighting_detail",
             "core:chat:reply",
             "core:evidence:chronology",
             "core:evidence:date_review",
             "core:important:list",
             "core:search:results",
             "geo:case_map",
+            "geo:trip_detail",
+            "people:detail",
             "phone:conversation_detail",
+            "vehicle:detail",
         }
         or referring_screen.kwargs["case_id"] != case_id
     ):
@@ -66,18 +76,41 @@ def citation_link(url, origin, case_id, label):
     )
 
 
-def citation_navigation_context(request):
+def citation_navigation_context(request, *, reader_path=None):
+    """Validate a return against the reader, also on its separate POST endpoint."""
     token = request.GET.get("source_return", "")
-    if not token or len(token) > 8192:
+    if not token or len(token) > MAX_RETURN_LENGTH:
         return {}
     try:
         original, origin, label = signing.loads(token, salt=SALT)
     except signing.BadSignature:
         return {}
-    if urlsplit(original).path != request.path:
+    if urlsplit(original).path != (reader_path or request.path):
         return {}
     return {
         "citation_reader_url": _with_return(original, token),
         "citation_back_url": origin,
         "citation_back_label": label,
     }
+
+
+def record_navigation(request, case_id, *section_pages):
+    """Retain one local case search when opening another reader from a profile."""
+    context = citation_navigation_context(request)
+    params = list_params(request, *section_pages)
+    if context:
+        token = request.GET["source_return"]
+        origin = urlsplit(context["citation_back_url"])
+        query = parse_qs(origin.query, keep_blank_values=True)
+        # Search targets the bare profile (possibly with a fragment). Reserve
+        # space for the profile's own page selection and the next signature.
+        if (
+            len(token) <= MAX_RETURN_LENGTH // 2
+            and origin.path == reverse("core:search:results", args=[case_id])
+            and query.get("local_only") == ["1"]
+            and "source_return" not in query
+            and context["citation_reader_url"].partition("#")[0]
+            == _with_return(request.path, token)
+        ):
+            params["source_return"] = token
+    return context, params

@@ -1,56 +1,142 @@
-.day-controls, .day-picker {
+.chronology-view { container-type: inline-size; }
+.chronology-view .page-header { margin-bottom: .5rem; border: 0; padding-bottom: 0; }
+.chronology-filter { margin: 0; border: 0; }
+.chronology-results, .day-heading {
+  border-top: 1px solid var(--divider);
+  padding-top: .75rem;
+  margin-top: .75rem;
+}
+.chronology-results .section-header, .day-heading {
+  align-items: center;
+  gap: 0 1rem;
+  margin-bottom: .5rem;
+}
+.chronology-results .disclosure { margin-block: .25rem; }
+.unplaced-source.record-row { padding-block: .375rem; }
+.unplaced-source .muted { margin-left: .5rem; }
+.claim-suggestion { color: var(--suggestion); font-weight: 600; }
+
+.day-controls, .day-picker, .day-clock {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   flex-wrap: wrap;
-  gap: .5rem;
+  gap: 0 .75rem;
 }
-.day-controls {
-  justify-content: space-between;
-  gap: .75rem 1.5rem;
-  padding-block: .25rem .75rem;
-}
-.day-clock .help-text { margin: 0; }
-.day-status { margin: 0; }
-.day-edge { min-height: 1px; }
-.timeline-day {
-  border-bottom: 1px solid var(--divider);
-  padding-bottom: .75rem;
-}
-[data-timeline].is-scrollable { overflow-anchor: none; }
+.day-controls { justify-content: space-between; }
+.day-picker { gap: .5rem; }
 .day-picker, .day-picker .field { min-width: 0; max-width: 100%; }
-.day-picker .field { margin: 0; }
-.day-heading { align-items: center; padding-block: 1.25rem .75rem; }
-.day-heading h2 { margin: 0; }
+.day-picker .field { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; margin: 0; }
+.day-picker .field label { margin-bottom: 0; }
+.day-picker .errorlist { grid-column: 1 / -1; }
+.day-clock, .day-heading a { font-size: .875rem; }
+.day-clock .help-text, .day-status { margin: 0; }
+.day-edge { min-height: 1px; }
+[data-timeline].is-scrollable { overflow-anchor: none; }
+
 .day-timeline { list-style: none; padding: 0; margin: 0; }
-.day-timeline li {
+.day-timeline > .day-row {
+  --axis: 11rem;
+  position: relative;
   display: grid;
-  grid-template-columns: 10rem minmax(0, 1fr);
-  gap: 0 1.25rem;
+  grid-template-columns: calc(var(--axis) - 1.5rem) minmax(0, 1fr);
+  align-items: start;
+  gap: 0 3rem;
+  border: 0;
+  padding: .375rem 0 .75rem;
 }
-.day-time, .day-entry { padding-block: .75rem; overflow-wrap: anywhere; }
-.day-time { font-variant-numeric: tabular-nums; font-weight: 600; }
-.day-time span { display: block; color: var(--secondary); font-weight: 400; }
-.day-entry { position: relative; padding-left: 1.25rem; border-left: 1px solid var(--boundary); }
-.day-entry::before {
+.day-row::before,
+.day-row::after {
   content: "";
   position: absolute;
-  inset: 1.2rem auto auto -.25rem;
-  width: .5rem;
-  height: .5rem;
-  border: 1px solid var(--accent);
-  border-radius: 50%;
-  background: var(--surface);
+  left: var(--axis);
+  transform: translateX(-50%);
 }
+.day-row::before {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--boundary);
+}
+.day-row::after {
+  top: 1.4375rem;
+  width: .625rem;
+  height: .625rem;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 .25rem var(--surface);
+}
+.day-row.is-collected::after { background: var(--surface); }
+.day-time {
+  text-align: right;
+  text-wrap: balance;
+  padding-top: .75rem;
+  font: .875rem/1.5 var(--mono);
+}
+.day-time span { display: block; color: var(--secondary); }
+.day-entry { min-width: 0; }
+.day-entry-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(38%);
+  gap: 0 1rem;
+  align-items: start;
+}
+.day-entry-heading a, .unplaced-source a {
+  gap: .5rem;
+  font-weight: 600;
+  justify-self: start;
+  color: var(--text);
+  text-decoration: none;
+}
+.day-entry-heading a {
+  align-items: start;
+  padding-block: .625rem;
+}
+.day-entry-heading a > .icon { margin-top: .1875rem; }
+.day-entry-heading a:is(:hover,:focus-visible), .unplaced-source a:is(:hover,:focus-visible) {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.day-entry-heading a .icon, .unplaced-source a .icon { width: 1.125rem; height: 1.125rem; color: var(--accent); }
+.day-type::before { content: " · "; }
+.day-kind { font-size: .875rem; font-weight: 550; color: var(--secondary); text-align: right; }
 .day-entry p { margin: 0; max-width: 68ch; }
-.day-entry .day-kind { font-weight: 600; font-size: .875rem; color: var(--secondary); }
-.day-entry .day-preview { margin-top: .375rem; }
+.day-entry .day-warning { color: var(--warning); }
+.day-entry .day-preview { margin-top: .375rem; white-space: pre-wrap; }
 .day-preview strong { font-size: .875rem; }
-@media (max-width: 36rem) {
-  .day-heading { padding-block: .75rem .25rem; }
-  .day-timeline li { display: block; border-top: 1px solid var(--divider); padding-block: .75rem; }
-  .day-time, .day-entry { padding: 0; }
-  .day-entry { border: 0; }
-  .day-entry::before { display: none; }
-  .day-time span { display: inline; }
-  .day-time span::before { content: " "; }
+.day-entry .disclosure { margin: 0; border: 0; padding: 0; }
+.day-entry .disclosure > summary { width: fit-content; }
+
+@container (width > 42rem) {
+  .day-kind { padding-top: .75rem; }
+  .day-entry > p, .day-entry > .disclosure { margin-inline-start: 1.625rem; }
+}
+@container (max-width: 55rem) {
+  .chronology-views .view-qualifier { display: none; }
+  .chronology-views a > span::first-letter { text-transform: uppercase; }
+}
+@container (max-width: 42rem) {
+  .chronology-views { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .5rem; font-size: .875rem; }
+  .day-timeline > .day-row {
+    --axis: .375rem;
+    grid-template-columns: minmax(0, 1fr) fit-content(52%);
+    gap: 0 .5rem;
+    padding: .75rem 0 .75rem 1.625rem;
+  }
+  .day-row::after { top: 1.1rem; }
+  .day-time { text-align: left; padding: 0; }
+  .day-entry, .day-entry-heading { display: contents; }
+  .day-entry > *, .day-entry-heading a { grid-column: 1 / -1; }
+  .day-type { display: block; font-weight: 400; }
+  .day-type::before { content: none; }
+  .day-kind { grid-area: 1 / 2; text-wrap: balance; }
+}
+@container (17rem < width < 22rem) {
+  .day-picker {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    width: 100%;
+  }
+  .day-picker .field { display: block; }
 }

@@ -7,6 +7,7 @@ from urllib.parse import urlencode
 from django.core.exceptions import ValidationError
 from django.db.models import Count, F, Window
 from django.db.models.functions import RowNumber
+from django.template.defaultfilters import pluralize
 from django.urls import reverse
 
 from core.analysis.reporting import (
@@ -349,8 +350,8 @@ def vehicle_report(case, vehicle_id, start, end, page, page_size, duplicate_row=
         )
     return {
         "summary": (
-            f"{total} selected vehicle observations. Each source row "
-            "and available coverage interval remains inspectable."
+            f"{total} selected vehicle observation{pluralize(total)}. "
+            "Review source rows and available coverage intervals below."
         ),
         "metrics": metrics,
         "items": items,

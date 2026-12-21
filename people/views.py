@@ -25,7 +25,8 @@ from cases.records import (
 )
 from config.access import product_login_required
 from core.analysis.catalogue import catalogue_page
-from core.evidence.citation_navigation import citation_navigation_context
+from core.analysis.navigation import add_finding_returns
+from core.evidence.citation_navigation import citation_link, record_navigation
 from core.evidence.collection import collection_context
 from geo.map_navigation import prerequisite_return
 from people.forms import PersonDeleteForm, PersonForm
@@ -94,12 +95,31 @@ def person_detail(request, case_id, person_id):
         + evidence_params.urlencode()
     )
     evidence_params["page"] = request.GET.get("evidence_page", "1")
-    related_evidence = collection_context(case, evidence_params)
+    related_evidence = collection_context(case, evidence_params, workspace_rows=True)
     finding_params = QueryDict(mutable=True)
     finding_params["findings_page"] = request.GET.get("findings_page", "1")
     finding_params["weak"] = request.GET.get("weak", "")
     related_findings = catalogue_page(
         case, finding_params, person=person, page_parameter="findings_page"
+    )
+    account_page = _account_page(person, request.GET)
+    navigation, params = record_navigation(
+        request, case.pk, "account_page", "poi_page", "evidence_page", "findings_page"
+    )
+    if account_page and not request.GET.get("account_page"):
+        params["account_page"] = account_page
+    if related_findings["show_timing_only"]:
+        params["weak"] = "1"
+    origin = reverse("people:detail", args=[case.pk, person.pk], query=params)
+    for row in related_evidence["rows"]:
+        row["url"] = citation_link(
+            row["url"],
+            f"{origin}#evidence-{row['kind']}-{row['id']}",
+            case.pk,
+            "Back to person",
+        )
+    add_finding_returns(
+        related_findings["rows"], origin, case.pk, detail_label="Back to person"
     )
     attachment = SherlockReview.objects.filter(
         candidate__social_account_id=OuterRef("pk"),
@@ -112,7 +132,7 @@ def person_detail(request, case_id, person_id):
         "people/detail.html",
         {
             **context,
-            **citation_navigation_context(request),
+            **navigation,
             "social_accounts": Paginator(
                 person.social_accounts.annotate(
                     sherlock_scan_id=Subquery(attachment.values("scan_id")[:1]),
@@ -121,7 +141,7 @@ def person_detail(request, case_id, person_id):
                     ),
                 ),
                 ACCOUNTS_PER_PAGE,
-            ).get_page(_account_page(person, request.GET)),
+            ).get_page(account_page),
             "has_sherlock_scans": person.sherlock_scans.exists(),
             "related_evidence": related_evidence,
             "related_findings": related_findings,
@@ -195,7 +215,7 @@ def person_delete(request, case_id, person_id):
         person = get_object_or_404(people, pk=person_id)
         evidence_filters = QueryDict(mutable=True)
         evidence_filters.update({"person": str(person.pk), "state": "all"})
-        related = collection_context(case, evidence_filters)
+        related = collection_context(case, evidence_filters, workspace_rows=True)
         assignments = (
             WrittenAttribution.objects.filter(case=case, person=person)
             .filter(

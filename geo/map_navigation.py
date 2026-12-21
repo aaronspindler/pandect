@@ -6,6 +6,7 @@ from uuid import UUID
 from django.http import Http404
 from django.urls import reverse
 
+from core.evidence.citation_navigation import citation_link
 from core.evidence.navigation import (
     intake_params,
     intake_return_query,
@@ -13,6 +14,12 @@ from core.evidence.navigation import (
 )
 from geo.trip_models import VehicleTrip
 from geo.trip_processing import geometry_trips, saved_trips
+
+
+def add_endpoint_returns(trip, origin, case_id, label):
+    """Link both observation readers back to their displayed trip."""
+    for edge in (trip["start"], trip["end"]):
+        edge["url"] = citation_link(edge["url"], origin, case_id, label)
 
 
 def current_map_trip(case, trip_id, *, geometry=False):

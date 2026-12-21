@@ -134,12 +134,10 @@ class MarketingSearchTests(SimpleTestCase):
             with self.subTest(path=path):
                 self.assertEqual(len(markup.attributes("a", "href", path)), 1)
                 detail = self.client.get(path)
-                self.assertContains(
-                    detail,
-                    f'<a class="textlink story-back" href="{directory}">'
-                    '<span aria-hidden="true">←</span> Examples</a>',
-                    html=True,
+                back_links = SearchMarkup(detail.content.decode()).attributes(
+                    "a", "class", "textlink story-back"
                 )
+                self.assertEqual([link["href"] for link in back_links], [directory])
 
     def test_search_availability_and_retention_are_visible(self):
         features = self.client.get(reverse("marketing:evidence"))

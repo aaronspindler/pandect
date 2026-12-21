@@ -2,18 +2,12 @@
 {% load history_actors evidence_links %}
 {% block title %}Repeated identifiers · {{ case.name }}{% endblock %}
 {% block content %}
-<header class="page-header">
-  <h1>{% if connection %}{{ identifier_label }} occurrences{% else %}Repeated identifiers{% endif %}</h1>
-  <div class="actions">
-    <a class="button button-secondary" href="{% url 'core:analysis:relationships' case.pk %}" data-workspace-link>Narrative relationships</a>
-    <a class="button button-secondary" href="{% url 'core:analysis:browse' case.pk %}">Browse findings</a>
-  </div>
-</header>
 {% if connection %}
-<div class="actions">
-  <span>{{ connection.original_count }} retained original{{ connection.original_count|pluralize }}{% if connection.checksum_count < connection.original_count %} · {{ connection.checksum_count }} distinct checksum{{ connection.checksum_count|pluralize }}{% endif %}</span>
-  <a class="record-link" href="{{ back_url }}">Back to repeated identifiers</a>
-</div>
+<a class="back-link" href="{{ back_url }}">Back to repeated identifiers</a>
+<header class="page-header">
+  <h1>{{ identifier_label }} occurrences</h1>
+  <span class="muted">{{ connection.original_count }} retained original{{ connection.original_count|pluralize }}{% if connection.checksum_count < connection.original_count %} · {{ connection.checksum_count }} distinct checksum{{ connection.checksum_count|pluralize }}{% endif %}</span>
+</header>
 {% if connection.rule %}
 <section aria-labelledby="links">
   <h2 id="links" tabindex="-1" data-workspace-anchor-focus>Possible links · {{ connection.normalized }}</h2>
@@ -43,24 +37,64 @@
 </details>
 {% endif %}
 {% else %}
-<form method="get" class="search-form" aria-label="Filter identifiers">
+<div class="findings-catalogue">
+<header class="page-header">
+  <h1>Repeated identifiers</h1>
+</header>
+{% include 'core/analysis/finding_navigation.html' with active='identifiers' case=case only %}
+<form method="get" class="catalogue-filters" aria-label="Filter identifiers">
   {% include 'ui/components/form_errors.html' %}
   {{ form.evidence }}{{ form.evidence.errors }}
   {% include "ui/components/search_scope.html" %}
-  {{ form.q.label_tag }}
-  <div class="actions">{{ form.q }}<button class="button button-primary" type="submit">Search</button></div>
+  <div class="catalogue-toolbar">
+    {% include 'ui/components/compact_collection_query.html' with field=form.q submit_label='Search identifiers' only %}
+    <details class="catalogue-menu" data-disclosure{% if form.errors %} open{% endif %}>
+      <summary class="button button-secondary">{% include 'ui/components/icon.html' with name='filter' %}Filters{% if filters.identifier_type or filters.kind or filters.person or filters.history or filters.evidence %} · Applied{% endif %}</summary>
+      <div class="catalogue-fields">
+        {% for field in form.visible_fields %}{% if field.name != 'q' %}
+        <div><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>
+        {% endif %}{% endfor %}
+        <div class="actions">
+          <button class="button button-secondary" type="submit">Apply filters</button>
+          {% if filters.identifier_type or filters.kind or filters.person or filters.history or filters.evidence or form.errors %}<a class="record-link" href="{% url 'core:analysis:connections' case.pk %}{% querystring identifier_type=None kind=None person=None history=None evidence=None page=None %}">Clear filters</a>{% endif %}
+        </div>
+      </div>
+    </details>
+  </div>
   {{ form.q.errors }}
   {% if form.q.value %}<a class="record-link" href="{% querystring q=None page=None %}">Clear search</a>{% endif %}
-  <details class="evidence-filters"{% if form.errors %} open{% endif %}>
-    <summary>Filters{% if filters.identifier_type or filters.kind or filters.person or filters.history or filters.evidence %} · Applied{% endif %}</summary>
-    <div class="analysis-history-filters">{% for field in form.visible_fields %}{% if field.name != 'q' %}<div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endif %}{% endfor %}</div>
-    <div class="actions">
-      <button class="button button-secondary" type="submit">Apply filters</button>
-      <a class="record-link" href="{% url 'core:analysis:connections' case.pk %}{% querystring identifier_type=None kind=None person=None history=None evidence=None page=None %}">Clear filters</a>
-    </div>
-  </details>
 </form>
-<div class="analysis-highlights"><ul class="analysis-finding-rows">{% for group in groups %}<li><a id="identifier-{{ group.match_kind }}-{{ group.match_digest }}" class="analysis-finding-link" href="{{ group.url }}"><div><strong>{% if group.unavailable %}Candidate group unavailable{% else %}{{ group.value }}{% endif %}</strong><small>{{ group.label }} · {{ group.original_count }} retained originals</small>{% if group.unavailable %}<small>A representative source is unavailable or changed. Open the group for source status.</small>{% endif %}{% if group.earlier_rules %}<small>Includes candidates from earlier identifier rules</small>{% endif %}{% if group.partial_count %}<small>Includes partial analysis</small>{% endif %}{% if group.duplicate_checksums %}<small>Matching checksums</small>{% endif %}</div></a></li>{% empty %}<li><p class="muted">No matching repeated identifiers.</p></li>{% endfor %}</ul></div>
+{% if groups %}
+<div class="catalogue-results">
+  <h2>{{ page_obj.paginator.count }} repeated identifier{{ page_obj.paginator.count|pluralize }}</h2>
+  <div class="analysis-highlights">
+    <ul class="analysis-finding-rows">
+    {% for group in groups %}
+      <li>
+        <a id="identifier-{{ group.match_kind }}-{{ group.match_digest }}" data-workspace-anchor-focus class="analysis-finding-link identifier-group" href="{{ group.url }}">
+          <div>
+            <strong>{% if group.unavailable %}Candidate group unavailable{% else %}{{ group.value }}{% endif %}</strong>
+            <small>{{ group.label }} · {{ group.original_count }} retained originals</small>
+            {% if group.unavailable %}<small>A representative source is unavailable or changed. Open the group for source status.</small>{% endif %}
+            {% if group.earlier_rules %}<small>Includes candidates from earlier identifier rules</small>{% endif %}
+            {% if group.partial_count %}<small>Includes partial analysis</small>{% endif %}
+            {% if group.duplicate_checksums %}<small>Matching checksums</small>{% endif %}
+          </div>
+          {% include 'ui/components/icon.html' with name='chevron-right' only %}
+        </a>
+      </li>
+    {% endfor %}
+    </ul>
+  </div>
+</div>
+{% elif not form.errors %}
+<div class="empty-state compact-empty">
+  <h2>No matching repeated identifiers.</h2>
+  <p>A value appears here when at least two retained originals share it.</p>
+  {% if request.GET %}<a class="button button-secondary" href="{% url 'core:analysis:connections' case.pk %}">Show all repeated identifiers</a>{% endif %}
+</div>
+{% endif %}
+</div>
 {% endif %}
 {% include 'ui/components/pagination.html' with page=page_obj label='Connection pages' query=request.GET only %}
 {% if can_edit %}<div class="actions"><a class="record-link" href="{% url 'core:analysis:create' case.pk %}?operation=entities">Check identifiers in text</a><a class="record-link" href="{% url 'core:analysis:create' case.pk %}?operation=native_text">Extract document text</a></div>{% endif %}

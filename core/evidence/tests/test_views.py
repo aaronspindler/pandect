@@ -133,7 +133,9 @@ class EvidenceViewTests(EvidenceViewTestMixin, TestCase):
                 detail = self.client.get(
                     self.url("detail", message, kind="text-message")
                 )
-                self.assertContains(detail, f"<h1>{reader_label}</h1>", html=True)
+                self.assertContains(
+                    detail, f'<h1 id="original-title">{reader_label}</h1>', html=True
+                )
                 self.assertContains(detail, "Saved title")
                 self.assertContains(detail, message.title)
         message.refresh_from_db()

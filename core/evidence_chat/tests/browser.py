@@ -110,10 +110,17 @@ class ChatBrowserTests(BrowserTestCase):
                     if javascript:
                         expect(error).to_be_focused()
                     page.goto(self.url("core:chat:choose", case_id=self.case.pk))
-                    for label in ("Harbour booking", "Harper", "Booking reference"):
-                        page.get_by_role("checkbox", name=re.compile(label)).press(
-                            "Space"
-                        )
+                    for group, label in (
+                        ("Document extractions", "Harbour booking"),
+                        ("Saved sessions", "Harper"),
+                        (
+                            "Findings",
+                            "Derived finding · Booking reference From Harbour booking",
+                        ),
+                    ):
+                        page.get_by_role("group", name=group).get_by_role(
+                            "checkbox", name=label
+                        ).press("Space")
                     page.get_by_role("spinbutton", name="First message").fill("2")
                     page.get_by_role("spinbutton", name="Last message").fill("2")
                     if javascript:
@@ -200,6 +207,9 @@ class ChatBrowserTests(BrowserTestCase):
                 ):
                     self.sign_in(page)
                     page.goto(tools_url)
+                    if not javascript:
+                        page.set_viewport_size({"width": 390, "height": 844})
+                        page.locator(".rail-menu > summary").press("Enter")
                     page.get_by_role("link", name="Evidence chat", exact=True).press(
                         "Enter"
                     )
@@ -209,6 +219,15 @@ class ChatBrowserTests(BrowserTestCase):
                     expect(
                         page.get_by_role("combobox", name="Review scope")
                     ).to_be_visible()
+                    if javascript:
+                        self.assert_viewport_reflow(page, browser, "chat-draft")
+                        expect(
+                            page.get_by_role("link", name="Saved chats", exact=True)
+                        ).to_be_visible()
+                        page.set_viewport_size({"width": 1440, "height": 900})
+                    else:
+                        page.emulate_media(color_scheme="dark")
+                        self.capture(page, browser, "chat-draft-mobile-dark")
                     initial_questions = self.db(ChatTurn.objects.count)
                     page.get_by_role("link", name="Find a passage").press("Enter")
                     question = page.get_by_role("textbox", name="Question")
@@ -439,6 +458,7 @@ class ChatBrowserTests(BrowserTestCase):
                     )
                 )
                 expect(page.get_by_text("Evidence cutoff", exact=False)).to_be_visible()
+                expect(page.get_by_text("AI suggestion", exact=True)).to_be_visible()
                 expect(
                     page.get_by_text(
                         "Evidence still processing or indexing at cutoff.", exact=True
@@ -458,6 +478,13 @@ class ChatBrowserTests(BrowserTestCase):
                 page.go_back()
                 page.get_by_role("link", name="Back to conversation").press("Enter")
                 expect(page).to_have_url(re.compile(rf"\?page=1#turn-{self.turn.pk}$"))
+                sources = page.locator(f"#sources-{self.turn.pk}")
+                summary = sources.locator("summary")
+                expect(summary).to_contain_text("Dispatch receipt")
+                summary.press("Enter")
+                expect(sources.locator("blockquote")).to_have_text(
+                    "The driver field was blank."
+                )
                 expect(
                     page.get_by_role("heading", name=self.turn.question)
                 ).to_be_in_viewport()

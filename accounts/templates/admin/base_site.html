@@ -1,2 +1,9 @@
 {% extends 'admin/base_site.html' %}
-{% block extrahead %}{{ block.super }}{% include 'ui/components/private_session.html' %}{% endblock %}
+{% load static %}
+{% block extrahead %}
+  {{ block.super }}
+  {% include 'ui/components/private_session.html' %}
+  <link rel="stylesheet" href="{% static 'ui/tokens.css' %}" {% csp_nonce_attr %}>
+  <link rel="stylesheet" href="{% static 'accounts/administration.css' %}" {% csp_nonce_attr %}>
+{% endblock %}
+{% block welcome-msg %}<span class="admin-user">{{ block.super }}</span>{% endblock %}

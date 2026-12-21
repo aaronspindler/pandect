@@ -9,6 +9,7 @@ from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils.html import strip_tags
 
 from core.analysis.catalogue import project_result
 from core.analysis.errors import AnalysisError
@@ -100,10 +101,10 @@ class SynthesisTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertContains(response, "Open questions suggested by AI")
         self.assertContains(response, "reports cancellation")
-        self.assertContains(
-            response,
-            '<h1 id="finding-heading-1">AI suggestion · Contrary evidence</h1>',
-            html=True,
+        heading = response.content.decode().partition('<h1 id="finding-heading-1">')[2]
+        self.assertEqual(
+            strip_tags(heading.partition("</h1>")[0]).strip(),
+            "AI suggestion · Contrary evidence",
         )
         self.assertContains(
             response,

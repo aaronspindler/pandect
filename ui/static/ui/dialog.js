@@ -34,7 +34,7 @@
       const notes = trigger.parentElement?.querySelector("[data-notes-for]");
       if (notes) {
         notes.textContent = "Notes · " + result.note_count;
-        if (notes.dataset.notesFor) notes.setAttribute("aria-label", `Notes for ${notes.dataset.notesFor} (${result.note_count})`);
+        if (notes.dataset.notesFor) notes.setAttribute("aria-label", `${notes.textContent} for ${notes.dataset.notesFor}`);
       }
       return true;
     }
@@ -79,7 +79,12 @@
       // The mutation succeeded; keep its canonical record link for recovery.
     }
     if (location.href !== origin || dialog.open || refreshed === null) return;
-    const target = [...document.querySelectorAll("a[data-quick-form]")].find(link => link.href === href)
+    // An action can also be present inside a closed Info panel. Prefer the
+    // actual opener and find a replacement only if its record was refreshed.
+    const target = trigger.isConnected ? trigger :
+      [...document.querySelectorAll("a[data-quick-form]")].find(
+        link => link.href === href && !link.closest("details:not([open])") && link.getClientRects().length
+      )
       || document.querySelector("main h1");
     if (!target) return;
     if (!target.matches("a")) target.tabIndex = -1;
@@ -143,6 +148,14 @@
         dirty = false;
         recovery("This form is no longer available.", "Open record", trigger.href);
         return;
+      }
+      // Keep actions inside their form, outside the scrollable fields.
+      const actions = incoming.querySelector(":scope > .form-actions, :scope > .actions");
+      if (actions) {
+        const body = document.createElement("div");
+        body.className = "dialog-scroll";
+        body.append(...incoming.childNodes);
+        incoming.append(body, actions);
       }
       fields.replaceChildren(...fragment.body.childNodes);
       feedback.textContent = "";

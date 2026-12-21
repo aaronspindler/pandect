@@ -124,6 +124,11 @@ class TripDayTests(SavedTripFixtures, TestCase):
             [row["day_number"] for row in second.context["trips"]], [13, 14]
         )
         row = second.context["trips"][0]
+        source = self.client.get(row["end"]["url"])
+        self.assertContains(source, "Back to trips")
+        origin = source.context["citation_back_url"]
+        self.assertEqual(urlsplit(origin).fragment, "trip-" + row["id"])
+        self.assertEqual(self.client.get(origin).context["trips"][0]["id"], row["id"])
         detail = self.client.get(row["detail_url"])
         back = self.client.get(detail.context["back_url"])
         self.assertEqual(back.context["trips"][0]["id"], row["id"])

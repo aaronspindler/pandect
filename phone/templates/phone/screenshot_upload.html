@@ -1,11 +1,22 @@
 {% extends 'ui/base.html' %}
+{% load evidence_processing %}
 {% block title %}Import message screenshots · {{ case.name }}{% endblock %}
 {% block content %}
 <div class="page-content">
   <a class="back-link" href="{{ back_url }}">{{ back_label|default:"Back to Add evidence" }}</a>
+  {% screenshot_destination case as destination %}
   <header class="page-header">
-    <div><h1>Import message screenshots</h1><p>Choose screenshots of one direct chat from a phone.</p></div>
+    <div><h1>Import message screenshots</h1>{% if destination %}<p>Choose screenshots of one direct chat from a phone.</p>{% endif %}</div>
   </header>
+  {% if not destination %}
+  <div class="notice warning form-layout">
+    <p><strong>Screenshot processing is unavailable.</strong></p>
+    <p>{% if is_owner %}Review external services and the vision model in <a href="{% url 'cases:case_settings' case.pk %}#ai-processing">Case settings</a>.{% else %}Ask the case owner to check external services and the vision model.{% endif %}</p>
+  </div>
+  <p>You can still save the original as image evidence. When processing is available, open Images and choose Extract messages.</p>
+  <a class="button" href="{% url 'core:evidence:create' case.pk %}?kind=image">Add image evidence</a>
+  {% endif %}
+  {% if destination or form.is_bound %}
   <form method="post" enctype="multipart/form-data" class="form-layout" data-unsaved-form>
     {% csrf_token %}{{ form.submission_id }}
     {% include 'ui/components/form_errors.html' with form=form %}
@@ -23,10 +34,9 @@
       <a class="record-link" href="{% url 'core:evidence:list' case.pk %}?checksum={{ duplicate.checksum }}">Inspect matching originals</a>
     </div>
     {% endfor %}
-    {% load evidence_processing %}{% screenshot_destination case as destination %}
-    {% if destination %}<p>Preparation sends image previews to {{ destination }}.</p>
-    {% else %}<p class="notice">Screenshot processing is unavailable. Ask the case owner to check external services and the vision model.</p>{% endif %}
+    {% if destination %}<p>Preparation sends image previews to {{ destination }}.</p>{% endif %}
     <div class="actions"><button class="button button-primary" type="submit">Prepare message review</button><a class="button button-secondary" href="{{ back_url }}">Cancel</a></div>
   </form>
+  {% endif %}
 </div>
 {% endblock %}

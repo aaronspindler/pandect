@@ -1,1 +1,2 @@
-{% if link %}<a class="button button-secondary" href="{{ link.0 }}">{{ link.1 }}</a>{% endif %}
+{% load evidence_links %}
+{% if link %}<a class="button button-secondary" href="{% citation_link link.0 finding_citation_origin case.pk 'Back to finding' %}">{{ link.1 }}</a>{% endif %}

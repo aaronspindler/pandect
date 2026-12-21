@@ -1,13 +1,16 @@
 {% extends "ui/base.html" %}
 {% load static %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'core/analysis-results.css' %}">{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'core/analysis-results.css' %}">
+<link rel="stylesheet" href="{% static 'cases/records.css' %}">
+{% endblock %}
 {% block title %}{{ person }} · {{ case }}{% endblock %}
 {% block content %}
-<div class="detail-layout">
+<div class="page-content record-profile">
 {% if citation_back_url %}<a class="back-link" href="{{ citation_back_url }}">{{ citation_back_label }}</a>{% endif %}
-<p class="breadcrumb"><a href="{% url 'people:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to people</a></p>
+<a class="back-link" href="{% url 'people:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to people</a>
 <div class="page-header">
-  <div>{% partialdef heading inline %}<h1 id="record-title" data-record-part>{{ person }}</h1>{% endpartialdef %}</div>
+  <div class="profile-name">{% include 'ui/components/icon.html' with name='user' only %}{% partialdef heading inline %}<h1 id="record-title" data-record-part>{{ person }}</h1>{% endpartialdef %}</div>
   <div class="actions">
     {% if related_evidence.page_obj.paginator.count %}<a class="record-link" href="#related-evidence">Evidence · {{ related_evidence.page_obj.paginator.count }}</a>{% endif %}
     {% if related_findings.page_obj.paginator.count %}<a class="record-link" href="#related-findings">Findings · {{ related_findings.page_obj.paginator.count }}</a>{% endif %}
@@ -15,9 +18,11 @@
     {% if can_edit %}<a data-quick-form class="button button-primary" href="{% url 'people:edit' case_id=case.pk person_id=person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Edit person</a>{% endif %}
   </div>
 </div>
+<div class="profile-columns">
+<div class="profile-facts">
 {% partialdef details inline %}<div id="record-details" data-record-part>
 {% if person.email or person.phone_number or person.address %}
-<section class="content-section" aria-labelledby="contact-heading"><h2 id="contact-heading">Reported contact details</h2>
+<section aria-labelledby="contact-heading"><h2 id="contact-heading">Reported contact details</h2>
   <dl class="metadata-grid">
     {% if person.email %}<div><dt>Email</dt><dd>{{ person.email }}</dd></div>{% endif %}
     {% if person.phone_number %}<div><dt>Phone number</dt><dd>{{ person.phone_number }}</dd></div>{% endif %}
@@ -27,9 +32,9 @@
 {% else %}<p class="muted">No contact details recorded.</p>{% endif %}
 </div>{% endpartialdef %}
 
-<section class="content-section" aria-labelledby="social-accounts">
+<section aria-labelledby="social-accounts">
   <details class="disclosure"{% if social_accounts or has_sherlock_scans %} open{% endif %}>
-    <summary><h2 id="social-accounts">Social accounts</h2></summary>
+    <summary id="social-accounts" data-workspace-anchor-focus><h2>Social accounts{% if social_accounts %} <span class="profile-count" aria-hidden="true">{{ social_accounts.paginator.count }}</span>{% endif %}</h2></summary>
     <div class="actions">
     {% if can_edit or has_sherlock_scans %}<a class="button button-secondary" href="{% url 'socialmedia:sherlock_scans' case.pk person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">{% if can_edit %}Sherlock scans{% else %}View Sherlock scans{% endif %}</a>{% endif %}
     {% if can_edit %}<a class="button button-secondary" href="{% url 'socialmedia:social_account_create' case.pk person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Add social account</a>{% endif %}
@@ -53,7 +58,13 @@
   {% else %}<p class="muted">No social accounts recorded.</p>{% endif %}
   </details>
 </section>
-<section class="content-section" aria-labelledby="poi-list"><details class="disclosure"{% if poi_page %} open{% endif %}><summary><h2 id="poi-list">Points of interest</h2></summary>{% if can_edit %}<a class="button button-secondary" href="{% url 'geo:poi_create' case.pk %}?person={{ person.pk }}&amp;from_person={{ person.pk }}{% if list_query %}&amp;{{ list_query }}{% endif %}{% if poi_page.has_other_pages %}&amp;poi_page={{ poi_page.number }}{% endif %}">Add POI</a>{% endif %}{% include "geo/poi_list.html" %}</details></section>
+<section aria-labelledby="poi-list">
+  <details class="disclosure"{% if poi_page %} open{% endif %}>
+    <summary id="poi-list" data-workspace-anchor-focus><h2>Points of interest{% if poi_page %} <span class="profile-count" aria-hidden="true">{{ poi_page.paginator.count }}</span>{% endif %}</h2></summary>
+    {% if can_edit %}<a class="button button-secondary" href="{% url 'geo:poi_create' case.pk %}?person={{ person.pk }}&amp;from_person={{ person.pk }}{% if list_query %}&amp;{{ list_query }}{% endif %}{% if poi_page.has_other_pages %}&amp;poi_page={{ poi_page.number }}{% endif %}">Add POI</a>{% endif %}
+    {% include "geo/poi_list.html" %}
+  </details>
+</section>
 <details class="disclosure">
 <summary>Record details</summary>
 {% partialdef history inline %}<div class="disclosure-body" id="record-history" data-record-part>
@@ -66,17 +77,33 @@
 <dl class="metadata-grid"><div><dt>Created</dt><dd><time datetime="{{ person.created_at|date:'c' }}">{{ person.created_at|date:"j M Y, H:i T" }}</time></dd></div><div><dt>Updated</dt><dd><time datetime="{{ person.updated_at|date:'c' }}">{{ person.updated_at|date:"j M Y, H:i T" }}</time></dd></div></dl>
 </div>{% endpartialdef %}
 </details>
-<section class="content-section" aria-labelledby="related-evidence">
-  <div class="section-header"><h2 id="related-evidence" tabindex="-1">Related evidence</h2><a class="button button-secondary" href="{{ related_evidence_url }}">Browse related evidence</a></div>
-  {% for row in related_evidence.rows %}{% include 'core/evidence/row.html' %}{% empty %}<p class="muted">No evidence explicitly linked to this person.</p>{% endfor %}
+</div>
+<div class="profile-related">
+<section aria-labelledby="related-evidence">
+  <div class="section-header"><h2 id="related-evidence" tabindex="-1" data-workspace-anchor-focus>Related evidence</h2><a class="record-link" href="{{ related_evidence_url }}">Browse related evidence {% include 'ui/components/icon.html' with name='arrow-right' only %}</a></div>
+  {% for row in related_evidence.rows %}
+  <a id="evidence-{{ row.kind }}-{{ row.id }}" class="evidence-row" href="{{ row.url }}" data-workspace-anchor-focus>
+    {% include 'core/evidence/type_icon.html' with kind=row.kind only %}
+    <span class="evidence-row-content">
+      <span class="evidence-row-title">{{ row.title }}</span>
+      <span class="evidence-row-meta">{{ row.label }} · {{ row.association }}{% if row.destination %} · To {{ row.destination }}{% elif row.association == 'Recipient' and row.kind == 'text-message' %} · From {{ row.details_value }}{% elif row.details_label == 'Participants' %} · {{ row.details_value }}{% endif %}</span>
+    </span>
+    <span class="profile-clock">{% if row.time_value %}
+      {% if row.time_date_only %}<time datetime="{{ row.time_value|date:'Y-m-d' }}">{{ row.time_value|date:'j M Y' }}</time> · Date only
+      {% else %}<time datetime="{{ row.time_value|date:'c' }}">{{ row.time_value|date:'j M Y' }} <span>{{ row.time_value|date:'H:i:s T' }}</span></time>{% endif %}
+      {% else %}Time not recorded{% endif %}</span>
+  </a>
+  {% empty %}<p class="muted">No evidence explicitly linked to this person.</p>{% endfor %}
   {% include 'ui/components/pagination.html' with page=related_evidence.page_obj label='Related evidence pages' query=request.GET parameter='evidence_page' anchor='related-evidence' item_label='evidence' only %}
 </section>
 <section class="content-section" aria-labelledby="related-findings">
-  <div class="section-header"><h2 id="related-findings" tabindex="-1">Related findings</h2><a class="button button-secondary" href="{{ related_findings_url }}">Browse related findings</a></div>
+  <div class="section-header"><h2 id="related-findings" tabindex="-1" data-workspace-anchor-focus>Related findings</h2><a class="record-link" href="{{ related_findings_url }}">Browse related findings {% include 'ui/components/icon.html' with name='arrow-right' only %}</a></div>
   {% if related_findings.timing_only_count %}<p class="muted">{% if related_findings.show_timing_only %}Including {{ related_findings.timing_only_count }} timing-only finding{{ related_findings.timing_only_count|pluralize }}. <a href="{% querystring weak=None findings_page=None %}#related-findings">Hide timing-only findings</a>{% else %}{{ related_findings.timing_only_count }} timing-only finding{{ related_findings.timing_only_count|pluralize }} hidden. <a href="{% querystring weak=1 findings_page=None %}#related-findings">Show all findings</a>{% endif %}</p>{% endif %}
   {% include 'core/analysis/_catalogue_rows.html' with rows=related_findings.rows timing_only_count=related_findings.timing_only_count show_timing_only=related_findings.show_timing_only %}
   {% include 'ui/components/pagination.html' with page=related_findings.page_obj label='Related findings pages' query=request.GET parameter='findings_page' anchor='related-findings' item_label='findings' only %}
 </section>
+</div>
+</div>
 {% if is_owner %}<div class="danger-section"><a class="button button-danger" href="{% url 'people:delete' case_id=case.pk person_id=person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Delete person</a></div>{% endif %}
 </div>
 {% endblock %}

@@ -217,7 +217,7 @@ case settings govern any later AI analysis of the retained text.
 
 ## Compare PDF text
 
-From **Case Tools → Analyze evidence → Compare PDF text**, choose one saved
+From **Case overview → Analyze evidence → Compare PDF text**, choose one saved
 **Extract document text** result for each of two unencrypted PDFs. Each needs
 some native text. Run extraction again if an older result includes OCR. The
 comparison runs locally on those versions and keeps both originals unchanged.

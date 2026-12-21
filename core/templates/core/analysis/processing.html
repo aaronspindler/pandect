@@ -11,7 +11,6 @@
     <a class="button button-primary" href="{% url 'core:analysis:create' case.pk %}">Analyze evidence</a>
     <a class="button button-secondary" href="{% url 'core:analysis:reprocess' case.pk %}">Run checks again</a>
     {% endif %}
-    <a class="record-link" href="{% url 'core:analysis:browse' case.pk %}">Browse findings</a>
   </div>
 </header>
 
@@ -19,7 +18,7 @@
 <div id="processing-summary-live" data-live-region data-live-poll="false">
   <nav id="processing-summary" class="processing-summary" aria-label="Processing overview">
     {% for state in processing_summary %}
-      <a class="processing-summary-link{% if state.tone %} processing-summary-link--{{ state.tone }}{% endif %}" href="#{{ state.anchor }}">
+      <a class="processing-summary-link{% if state.count and state.tone %} processing-summary-link--{{ state.tone }}{% endif %}" href="#{{ state.anchor }}">
         <span>{{ state.label }}</span>
         <strong>{{ state.count|floatformat:'0g' }}</strong>
       </a>
@@ -28,18 +27,21 @@
 </div>
 {% endpartialdef %}
 <div class="processing-toolbar">
+  <div class="actions">
   {% if show_history %}
     <a class="record-link" data-workspace-link href="{% url 'core:analysis:processing' case.pk %}#processing-summary">Hide history</a>
   {% else %}
     <a class="record-link" data-workspace-link href="{% querystring history=1 outcome=None %}#processing-history">History</a>
   {% endif %}
+    <a class="record-link" href="{% url 'core:analysis:browse' case.pk %}">Browse findings</a>
+  </div>
   {% include 'ui/components/live_updates.html' %}
 </div>
 
 {% partialdef activity inline %}
 <div id="processing-activity" class="processing-activity" data-live-region data-live-poll="{{ live_pending|yesno:'true,false' }}"{% if refresh_ms %} data-live-refresh-after="{{ refresh_ms|unlocalize }}"{% endif %}{% if not live_pending %} data-live-outcome="Processing activity finished. Check reviews, results and failures for updates."{% endif %}>
   <section class="processing-panel{% if not pending_reviews %} processing-panel-empty{% endif %}" aria-labelledby="review-heading">
-    <h2 id="review-heading" tabindex="-1">Needs review</h2>
+    <h2 id="review-heading" tabindex="-1">{% include 'ui/components/icon.html' with name='clipboard-text' %}Needs review</h2>
     {% if pending_reviews %}
     {% with reviews=instagram.draft action="Resume review" %}{% partial instagram_rows %}{% endwith %}
     <div class="processing-group">
@@ -80,7 +82,7 @@
 {% partialdef active inline %}
 <div id="processing-active" class="processing-activity" data-live-region data-live-poll="false">
   <section class="processing-panel{% if not waiting_count %} processing-panel-empty{% endif %}" aria-labelledby="pending-heading">
-    <h2 id="pending-heading" tabindex="-1">Waiting</h2>
+    <h2 id="pending-heading" tabindex="-1">{% include 'ui/components/icon.html' with name='clock' %}Waiting</h2>
     {% with reviews=instagram.queued action="View progress" %}{% partial instagram_rows %}{% endwith %}
     {% if address_pending_count %}
     <p class="processing-meta">{{ address_pending_count }} trip address check{{ address_pending_count|pluralize }} in progress.</p>
@@ -107,7 +109,7 @@
   </section>
 
   <section class="processing-panel{% if not running_count %} processing-panel-empty{% endif %}" aria-labelledby="in-progress-heading">
-    <h2 id="in-progress-heading" tabindex="-1">Processing</h2>
+    <h2 id="in-progress-heading" tabindex="-1">{% include 'ui/components/icon.html' with name='activity' %}Processing</h2>
     {% with work=running_work heading="in-progress-heading" pager_prefix="Running" row_action="View progress" %}
       {% partial active_work %}
     {% endwith %}
@@ -121,7 +123,7 @@
 {% include 'ui/components/refresh_saved.html' with saved_scope='processing history' %}
 {% partialdef completed inline %}
 <section id="processing-completed-live" class="processing-panel" aria-labelledby="completed-heading" data-live-region data-live-saved="{{ completed_count|yesno:'true,false' }}">
-  <h2 id="completed-heading" tabindex="-1">Finished</h2>
+  <h2 id="completed-heading" tabindex="-1">{% include 'ui/components/icon.html' with name='circle-check' %}Finished</h2>
   {% if completed_count %}
     {% if partial_count or unsupported_count %}
       <p class="processing-meta">{% if partial_count %}<a href="?status=partial#processing-history">{{ partial_count }} partial check{{ partial_count|pluralize }}</a>{% endif %}{% if partial_count and unsupported_count %} · {% endif %}{% if unsupported_count %}<a href="?status=unsupported#processing-history">{{ unsupported_count }} unsupported check{{ unsupported_count|pluralize }}</a>{% endif %}</p>
@@ -186,11 +188,11 @@
 
 {% partialdef failures %}
 <section id="processing-failures-live" class="processing-panel" aria-labelledby="needs-attention-heading" data-live-region data-live-poll="false">
-  <h2 id="needs-attention-heading" tabindex="-1">Failed</h2>
+  <h2 id="needs-attention-heading" tabindex="-1">{% include 'ui/components/icon.html' with name='alert-triangle' %}Failed</h2>
   {% with reviews=instagram.failed action="Review failed import" %}{% partial instagram_rows %}{% endwith %}
   {% if failed_checks %}
   <div class="processing-group">
-    <h3>Failed checks</h3>
+    <h3 class="sr-only">Failed checks</h3>
     {% for run in failed_runs %}
       {% include 'core/analysis/processing_run.html' with row_action='Review failure' history_suffix='?outcome=failed' %}
     {% endfor %}

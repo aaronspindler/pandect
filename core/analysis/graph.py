@@ -261,6 +261,7 @@ def investigation_graph(request, case_id):
                 {
                     "title": source.item.title,
                     "kind": KIND_LABELS[source.kind],
+                    "source_kind": source.kind,
                     "attachment": addition_label(source, run.operation),
                     "edges": [],
                 },
@@ -284,6 +285,10 @@ def investigation_graph(request, case_id):
                 )
                 reader.update(
                     edge=edge,
+                    # Closing shows only the first group of sources for each finding.
+                    close_id=f"citation-{finding.pk}-{sources[0].id}"
+                    if start
+                    else edge["id"],
                     warning=warning,
                     previous=link(sources[index - 1]) if index else None,
                     next=link(sources[index + 1]) if index + 1 < len(sources) else None,

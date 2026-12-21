@@ -20,19 +20,21 @@
   </div>
   {% endif %}
   </div>
+  {% if analysis_pending %}{% include 'ui/components/live_updates.html' %}{% endif %}
   {% include 'ui/components/refresh_saved.html' with saved_scope='findings and analysis history' %}
-  <div id="evidence-saved-findings" data-live-region data-live-saved="{{ findings_page|yesno:'true,false' }}" aria-labelledby="evidence-findings-heading">
+  <div id="evidence-saved-findings" data-live-region data-live-saved="{{ findings_page|yesno:'true,false' }}">
   {% if findings_page %}
   <ul class="analysis-finding-rows">
     {% for item in findings_page %}
     <li id="evidence-finding-{{ item.id }}" tabindex="-1">
       <a data-collection-context="return_evidence" class="analysis-finding-link" href="{{ item.url }}">
+        {% if item.ai_suggestion %}<span class="ai-marker">{% include 'ui/components/icon.html' with name='sparkles' %}</span>{% else %}{% include 'ui/components/icon.html' with name='file-search' %}{% endif %}
         <div>
           <strong>{{ item.summary_text|default:item.label }}</strong>
           {% if item.unavailable %}<small>A retained source is unavailable or has changed.</small>{% else %}
           {% if item.important %}<span class="badge">Important</span>{% endif %}
           {% if item.summary_text %}<small>{{ item.label }}</small>{% endif %}
-          {% if item.ai_suggestion %}<small>AI suggestion</small>{% endif %}
+          {% if item.ai_suggestion %}<small class="ai-marker">AI suggestion</small>{% endif %}
           {% if item.review_reason %}<small>{{ item.review_reason }}</small>{% endif %}
           {% if item.warning %}<small>{{ item.warning }}</small>{% endif %}
           {% if item.weak_label %}<small>{{ item.weak_label }}</small>{% endif %}
@@ -44,6 +46,7 @@
           {% if item.partial %}<small>Partial coverage</small>{% endif %}
           {% endif %}
         </div>
+        {% include 'ui/components/icon.html' with name='chevron-right' %}
       </a>
       {% if item.other_sources %}<details class="disclosure"><summary>{{ item.other_sources|length }} other cited source{{ item.other_sources|pluralize }}</summary>
         <ul>{% for source in item.other_sources %}<li><a class="record-link" href="{{ source.url }}">{{ source.title }}</a>{% if source.attachment_label %} · {{ source.attachment_label }}{% endif %}{% if source.archived %} · Archived{% endif %}</li>{% endfor %}</ul></details>{% endif %}

@@ -5,12 +5,11 @@ visual and accessibility standards, and [validation](validation.md) for checks.
 
 ## Navigation and screens
 
-- Cases open to **Case Tools**. The labeled rail links directly to **Case Tools**,
-  **Evidence**, and **Processing**. Wide screens group shortcuts under
-  **Explore**, **Investigate**, and **Records**. Narrow screens use a
-  compact top navigation with text labels. Where the sidebar shortcuts are
-  absent, **Case Tools** includes the **Explore evidence** directory and
-  links to People and Vehicles. Section links jump to the visible groups.
+- Cases open to **Case overview**. Keep the overview, **Evidence** and
+  **Processing** one action away. Wide screens group the other destinations
+  under **Explore**, **Investigate** and **Records**. Compact screens put those
+  same links and **Theme** in **Menu** in the top bar. Escape closes the
+  open menu and returns focus to its summary. Highlight the current destination.
   **All cases** switches cases and filters accessible names and descriptions by
   ownership. Public and account workflows are covered in
   [marketing](marketing.md) and [cases](cases.md#account-settings).
@@ -18,7 +17,7 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   **Import case** appears beside **Create case** when case transfer is enabled.
   Case owners start an export from **Case settings**.
   Upload, unlock, inventory review, and progress use dedicated pages, with
-  a native file picker, manual status refresh, and a receipt on **Case Tools**.
+  a native file picker, manual status refresh, and a receipt on **Case overview**.
   See [transfer a case](cases.md#transfer-a-case).
 - The case header identifies the active case, current role and owner settings.
   **Search this case** sits beside the case name and wraps below it on narrow
@@ -35,8 +34,10 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   each result. Show verified related passages before the case coverage notice.
   **Check indexing status** opens the search section in Processing. See
   [case search](cloudflare-search.md) for coverage.
-- **Filter results** narrows both groups by record type or date. **Whole words**
-  and **Match case** refine the local count. Paging exact matches or returning
+- **Filter results** narrows both groups by record type or date. Keep **Apply
+  filters** beside the exact options, including **Whole words** and **Match
+  case**, even when date and type are collapsed. **Clear filters** keeps the
+  query and requests exact results locally. Paging exact matches or returning
   from a source stays local. **Continue local search** resumes a large search
   automatically with JavaScript or by link without it. When the source
   inventory changes, offer to refresh stale counts.
@@ -47,6 +48,8 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   unfiltered list from matches and direct the reader to **Search this case**.
 - Live collection filters apply after a 300 ms typing pause where supported.
   They update the URL, count, rows, and pagination, starting at page one.
+  Group thousands in visible evidence, finding and search counts and page
+  ranges. Keep page parameters and numeric data attributes unformatted.
   Filtering in a split Evidence workspace keeps the original open. Distinguish
   an empty collection, no matches, invalid filters, and unavailable search.
   Preserve the criteria and offer a clear or recovery action.
@@ -63,9 +66,10 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   visit. A trip through **Account** preserves the evidence filter, visibility
   of timing-only or weak findings, Processing history, vehicle imports page
   and writing comparison pages where applicable.
-  Short evidence metadata edits,
-  people and vehicle forms, and new Important notes use dialogs with full-page
-  fallbacks. Keep imports, approvals, and deletion on dedicated pages.
+  Short evidence metadata edits, people and vehicle forms, and new Important
+  notes use dialogs with full-page fallbacks. Keep the save action in reach
+  on tall forms, return focus after closing, and show save feedback beside the
+  invoking control. Keep imports, approvals, and deletion on dedicated pages.
 - Use short, local copy for the next action, current status, and limits that
   affect the records on screen. Show ranking limits and exclusions where
   they affect the results. Put transfer scope and irreversible consequences beside
@@ -80,13 +84,10 @@ claims**, including on empty days. See [Chronology](chronology.md).
 
 ## Visual reference and density
 
-The synthetic workspace reference illustrates the rail, collection, and reader.
-Use [layout and density](../DESIGN.md#layout-and-density) for breakpoints and row
-targets. At default zoom, target at most `164px` for the collection heading,
-Add, search, and filters, and `44px` for pagination. Use about `65ch` for original
-text. Let titles and larger text expand rows.
-
-![Quiet evidence workspace](design/quiet-evidence-reference.png)
+Use [layout and density](../DESIGN.md#layout-and-density) for breakpoints,
+row counts and line length. Measure with the actual case header, paging,
+mixed records and current fonts. Let long titles and larger text expand rows.
+The [earlier workspace studies](design/README.md) record design history.
 
 ## Cases and investigative records
 
@@ -101,8 +102,9 @@ effort choices. Stack model fields at narrow widths and present indexing
 status in Processing.
 Follow [cases and collaboration](cases.md) for roles, conflicts and deletion.
 
-People and Vehicles use whole-row links. Link directly to related evidence
-from a person’s profile. Group writing actions together. After a Sherlock
+People and Vehicles use whole-row links. Open related evidence directly from
+a profile and return to the same page. Keep a return from the profile to the
+filtered register or local search where available. Group writing actions together. After a Sherlock
 decision keep the filter and focus the next undecided candidate when available.
 On person and vehicle forms, pair short fields when space permits and give
 long fields and the linked error summary full width.
@@ -119,14 +121,15 @@ Vehicle headers place **Add a location** and **Import vehicle locations** beside
 
 - Expand the Evidence total to see counts for every type in the selected state
   (Active, Archived or All), including zero counts. Search, type, person,
-  checksum and page do not change that scope. **Search evidence content**
+  checksum and page do not change that scope. **Filter evidence**
   matches active evidence locally and offers a way back to structured browsing.
 - Wide collections show **Evidence**, **Type**, **Details**, and **Date and
   time** columns. In a split or narrow pane, stack details below the title.
   Show explicit person roles, archive labels and matched passages when
   available. Label each time by its role, show its timezone, and preserve
   date-only precision.
-- Use real links and expose the selected row with `aria-current`. The selected
+- Use real links and expose the selected row with `aria-current`. When a row
+  has focus, Up and Down move focus within the page. Enter opens it. The selected
   original takes the page heading, with the collection as a lower-level
   heading. When opening a source from a finding, bring the selected row into
   view once the split layout is ready. Offer **Show in list** if the record
@@ -134,10 +137,14 @@ Vehicle headers place **Add a location** and **Import vehicle locations** beside
   the same action in the reader and open the list at that row.
   Keep search and structured filters in the URL.
   Keep the filter panel, controls and focus outlines inside the pane with or
-  without keyword search. **Apply filters** and **Clear filters** keep the
+  without keyword search. In compact layouts keep active criteria and a clear
+  action visible with **Filters** closed. **Apply filters** and **Clear filters** keep the
   original, cited position and link to the referring screen.
-- A reader header presents the title, source and collection line, archive state,
-  and **Download original**. **Findings (count)** jumps past the original to
+- Keep a return link in both the split and standalone reader. Use the referring
+  screen when present and otherwise **Back to evidence** or **Back to images**.
+  Show the title, type, source and time, archive state and **Download original**.
+  Offer **Show full title** for a long title that needs more than two lines.
+  The unenhanced reader keeps the complete title. **Findings (count)** jumps past the original to
   its complete current findings, including timing-only items. Findings,
   **Analysis history**, and the Evidence list page independently.
 - **Info** holds provenance, integrity, saved descriptions and history.
@@ -272,11 +279,10 @@ See the [vehicle](vehicle-location-imports.md),
 
 ## Images workspace
 
-**Images** in the wide case sidebar opens the same gallery as the **Images**
-tile in **Case Tools**. Select a thumbnail or its title to open the image
+Open **Images** from the sidebar or **Menu**. Place search and archive state
+above the thumbnails. Show each title and date added. Select a thumbnail or its title to open the image
 reader at a real record URL. **Back to images** returns to the filtered page
-and the selected thumbnail. On narrow screens, open the gallery from
-**Case Tools**.
+and the selected thumbnail.
 
 The reader fits the private preview to its viewport. Zoom and use the viewport
 scrollbars or arrow keys to pan. **Reset to fit** returns to the initial view.
@@ -291,16 +297,19 @@ Choose [**Compare two images**](analysis-extraction.md#comparing-two-images)
 from the gallery or from **Analyze evidence** in the reader to review an exact
 byte match or possible visual reuse with both originals side by side.
 
-## Case Tools, Processing, and additional analysis
+## Case overview, Processing, and additional analysis
 
-### Case Tools and chat
+### Case overview and chat
 
-Keep **Add evidence** prominent for contributors. Lead an active case with
-waiting decisions, failures, the current editor’s Instagram imports and
+Keep **Add evidence** prominent for contributors. Offer **Upload files**,
+**Add a record** and **Import records** in an empty case, with a direct
+external services review for the owner. In an active case put **Latest records**
+beside waiting decisions, failures, the current editor’s Instagram imports and
 **Review top findings** when visible findings exist. This link opens the
 catalogue sorted by value.
 **Latest records** interleaves up to three active originals and three saved
-findings, newest first, with type and localized time. Show recent Important
+findings, newest first, with type and localized time. Retain the source title,
+AI attribution and partial coverage on finding rows. Show recent Important
 marks with direct links to their sources and notes. Name the cited original
 in finding marks, note headings, dialogs and accessible action names. Use
 the saved result and item index for Important labels in findings lists.
@@ -309,12 +318,15 @@ Keep **Case records** and **Reports** compact. Group available methods by
 question. Show unavailable methods below them by setup requirement, linking
 owners to the relevant case setting when they can change it. The filterable
 **All analysis methods** catalogue uses the same routes and evidence types.
+Filter available names and descriptions in the browser. Preserve the
+server-side evidence type filter and access to setup guidance without scripts.
 
 In the [Investigation graph](analysis.md#investigation-graph), give each
 original a named list of citing findings. Keep surrounding links visible when
 a finding is selected. Show the source reader beside the graph on wide screens
 and below it on narrow screens. **Back to graph** restores focus to the exact
-citation. Keep graph controls and selection usable without scripts or color.
+citation. Closing the preview returns to the finding in the compact graph.
+Keep graph controls and selection usable without scripts or color.
 
 Start an available chat with an editable question box and three example questions
 for finding passages, ordering events and comparing accounts. Selecting an
@@ -325,7 +337,8 @@ processing destination beside the composer. Viewers open saved chats from the
 same entry point.
 
 For a new chat, **Choose evidence** opens a paged list of document extractions,
-saved sessions and findings. Keep checked items, message ranges and the draft
+saved sessions and findings. Label AI suggestions at selection and review.
+Keep checked items, message ranges and the draft
 question across pages. Show the selected versions, gaps and destination before
 **Send**. Keep the selection visible on each turn and offer a new chat for a
 different selection.

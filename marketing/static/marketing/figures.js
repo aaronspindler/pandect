@@ -10,15 +10,15 @@
 
   function show(link) {
     const example = link.closest(".interface-example");
-    const original = example.querySelector(".interface-image");
+    const original = example?.querySelector(".interface-image");
     const disclosure = link.closest("details");
     if (disclosure) disclosure.open = true;
     opener = link;
-    title.textContent = example.querySelector("h2, h3").textContent;
+    title.textContent = link.dataset.title || example.querySelector("h2, h3").textContent;
     image.src = link.href;
-    image.alt = original.alt;
-    image.width = Number(original.getAttribute("width"));
-    image.height = Number(original.getAttribute("height"));
+    image.alt = original?.alt || link.dataset.alt;
+    image.width = Number(original?.getAttribute("width") || link.dataset.width);
+    image.height = Number(original?.getAttribute("height") || link.dataset.height);
     viewer.showModal();
     scroll.scrollTo(0, 0);
     help.hidden = scroll.scrollWidth <= scroll.clientWidth && scroll.scrollHeight <= scroll.clientHeight;

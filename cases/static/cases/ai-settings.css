@@ -1,19 +1,9 @@
-.ai-settings > h2 { font-size: 2rem; margin-bottom: 1rem; }
-
 .ai-destinations {
   margin: 1rem 0 1.5rem;
   border-bottom: 1px solid var(--divider);
   padding-bottom: .5rem;
 }
-.ai-destinations > summary {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: .25rem .75rem;
-  list-style: none;
-}
-.ai-destinations > summary::-webkit-details-marker { display: none; }
-.ai-destinations summary > .icon { width: 1.25rem; height: 1.25rem; }
+.ai-destinations > summary { font-weight: 550; }
 .ai-destinations .muted { overflow-wrap: anywhere; }
 .ai-destination-details {
   padding: .25rem 0 1rem;
@@ -75,14 +65,6 @@
   }
 }
 @media (max-width: 47.999rem) {
-  .ai-settings > h2 { font-size: 1.5rem; }
   .ai-model-row { grid-template-columns: minmax(0, 1fr); gap: .25rem; padding-block: .75rem; }
   .ai-effort-control { grid-template-columns: minmax(0, 1fr); }
-  .ai-destinations > summary {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    align-items: start;
-    column-gap: .5rem;
-  }
-  .ai-destinations summary > .icon { margin-top: .125rem; }
 }

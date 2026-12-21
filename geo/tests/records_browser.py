@@ -12,6 +12,8 @@ from playwright.sync_api import expect
 from cases.models import Case, CaseMembership
 from config.tests.browser_artifacts import capture_png
 from config.tests.browser_base import CaseBrowserTestCase
+from core.analysis.services import start_run
+from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
 from geo.models import (
     LocationEvidence,
@@ -19,10 +21,62 @@ from geo.models import (
     VehicleLocationEvidence,
 )
 from people.models import Person
+from phone.models import TextMessageEvidence
 from vehicle.models import Vehicle
 
 
 class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
+    def test_person_return_restores_the_page_chosen_in_the_other_section(self):
+        person = Person.objects.create(case=self.case, first_name="Riley")
+        message = TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            sender=person,
+            recipient=person,
+            title="Reported contacts",
+            body="\n".join(f"contact-{index}@example.test" for index in range(26)),
+        )
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "entities",
+            [{"kind": "text-message", "id": str(message.pk)}],
+        )
+        process_run(run.pk)
+        for index in range(25):
+            PersonLocationEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                person=person,
+                title=f"Reported visit {index}",
+                address=f"{index} Example Street",
+            )
+        profile = self.url("people:detail", case_id=self.case.pk, person_id=person.pk)
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                page.goto(profile + "?q=Riley&page=3")
+                page.get_by_role("link", name="Next evidence").press("Enter")
+                expect(page.locator("#related-evidence")).to_be_focused()
+                finding = page.locator(".analysis-finding-rows > li").first
+                anchor = finding.get_attribute("id")
+                finding.locator(".catalogue-title").press("Enter")
+                back = page.get_by_role("link", name="Back to person", exact=True)
+                back.press("Enter")
+                second = profile + "?q=Riley&page=3&evidence_page=2"
+                expect(page).to_have_url(second + "#" + anchor)
+                expect(finding).to_be_focused()
+                page.get_by_role("link", name="Next findings").press("Enter")
+                expect(page.locator("#related-findings")).to_be_focused()
+                evidence = page.locator(f"#evidence-text-message-{message.pk}")
+                evidence.press("Enter")
+                back.press("Enter")
+                expect(page).to_have_url(
+                    second + f"&findings_page=2#evidence-text-message-{message.pk}"
+                )
+                expect(evidence).to_be_focused()
+                expect(evidence).to_be_in_viewport()
+
     def test_filtering_a_long_roster_keeps_the_chosen_person(self):
         Person.objects.bulk_create(
             Person(case=self.case, first_name=f"Contact {number}")
@@ -142,24 +196,29 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.sign_in(page)
+                page.set_viewport_size({"width": 390, "height": 844})
                 page.goto(self.url("cases:case_detail", case_id=self.case.pk))
                 expect(page).to_have_url(
                     self.url("core:analysis:index", case_id=self.case.pk)
                 )
                 expect(
-                    page.get_by_role("heading", name="Case Tools", exact=True)
+                    page.get_by_role("heading", name="Case overview", exact=True)
                 ).to_be_visible()
-                page.get_by_role("link", name="Vehicles", exact=True).click()
+                page.locator(".rail-menu > summary").press("Enter")
+                vehicles = page.get_by_role(
+                    "navigation", name="Case destinations"
+                ).get_by_role("link", name="Vehicles", exact=True)
+                vehicles.press("Enter")
+                expect(
+                    page.get_by_role("heading", name="Vehicles", exact=True)
+                ).to_be_visible()
+                page.set_viewport_size({"width": 1440, "height": 900})
                 expect(
                     page.get_by_role("navigation", name="Investigation").get_by_role(
-                        "link", name="Case Tools", exact=True
+                        "link", name="Case overview", exact=True
                     )
-                ).to_have_attribute("aria-current", "location")
-                expect(
-                    page.get_by_role(
-                        "navigation", name="Case destinations"
-                    ).get_by_role("link", name="Vehicles", exact=True)
-                ).to_have_attribute("aria-current", "location")
+                ).not_to_have_attribute("aria-current", re.compile(".+"))
+                expect(vehicles).to_have_attribute("aria-current", "location")
                 if engine == self.engines[0]:
                     expect(
                         page.get_by_role("heading", name="No vehicles yet")
@@ -265,9 +324,17 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                     "core:evidence:detail",
                     args=[self.case.pk, "vehicle-location", observation.pk],
                 )
-                expect(
-                    page.get_by_role("link", name="10 Example Street", exact=True)
-                ).to_have_attribute("href", observation_url)
+                latest = page.get_by_role("link", name="10 Example Street", exact=True)
+                expect(latest).to_have_attribute(
+                    "href",
+                    re.compile(rf"^{re.escape(observation_url)}\?source_return="),
+                )
+                latest.press("Enter")
+                page.get_by_role("link", name="Back to vehicle", exact=True).press(
+                    "Enter"
+                )
+                expect(page).to_have_url(detail_url + "#locations-heading")
+                expect(page.locator("#locations-heading")).to_be_focused()
                 for width, height in (
                     (1440, 900),
                     (1440, 1024),
@@ -489,3 +556,15 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                     self.db(record.refresh_from_db)
                     self.assertEqual(record.source, updated_source)
                     self.assertEqual(hashlib.sha256(content).hexdigest(), record.sha256)
+                    if kind == "person-location":
+                        profile = self.url(
+                            "people:detail", case_id=self.case.pk, person_id=person.pk
+                        )
+                        page.goto(profile + "?q=Alex&page=1")
+                        row = f"#evidence-person-location-{record.pk}"
+                        page.locator(row).press("Enter")
+                        page.get_by_role(
+                            "link", name="Back to person", exact=True
+                        ).press("Enter")
+                        expect(page).to_have_url(profile + "?q=Alex&page=1" + row)
+                        expect(page.locator(row)).to_be_in_viewport()

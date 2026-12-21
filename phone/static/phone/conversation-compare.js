@@ -5,7 +5,6 @@ window.PandectPage((signal) => {
   const desktop = matchMedia("(min-width:72rem) and (min-height:36rem)");
   const dialog = document.querySelector("[data-compare-picker]");
   const view = document.querySelector("[data-compare-view]");
-  const status = view.querySelector("[data-compare-status]");
   const transcript = document.querySelector("[data-conversation-workspace] [data-conversation-scroll]");
   const leftEndpoint = new URL(opener.dataset.paneUrl, location.href);
   const listUrl = new URL(opener.dataset.listUrl, location.href);
@@ -31,6 +30,7 @@ window.PandectPage((signal) => {
     for (const key of ["list_page", "q", "match", "weak"]) {
       if (params.has(key)) url.searchParams.set(key, params.get(key));
     }
+    if (opener.dataset.sourceReturn) url.searchParams.set("source_return", opener.dataset.sourceReturn);
     if (anchor) {
       url.searchParams.set("focus", anchor);
       url.hash = "message-" + anchor;
@@ -107,7 +107,7 @@ window.PandectPage((signal) => {
   const pair = (params.get("compare") || "").split(",");
   const validPair = pair.length === 2 && pair.every(id => uuid.test(id));
   const otherDetail = validPair ? new URL(pair.sort().join("/") + "/", listUrl) : null;
-  if (!otherDetail || otherDetail.pathname === location.pathname || !desktop.matches) {
+  if (!view || !otherDetail || otherDetail.pathname === location.pathname || !desktop.matches) {
     desktop.addEventListener("change", () => {
       opener.hidden = !desktop.matches;
       if (!desktop.matches && dialog.open) dialog.close();
@@ -115,6 +115,7 @@ window.PandectPage((signal) => {
     return;
   }
 
+  const status = view.querySelector("[data-compare-status]");
   const otherEndpoint = new URL(leftEndpoint.pathname.slice(location.pathname.length), otherDetail);
   const panes = [...view.querySelectorAll("[data-compare-column]")].map((column, index) => ({
     endpoint: index ? otherEndpoint : leftEndpoint,
@@ -193,6 +194,7 @@ window.PandectPage((signal) => {
         pane.recover = () => location.replace(reopen);
       } else pane.recover = retry || (() => read(pane, query, apply));
       pane.retry.hidden = false;
+      markTimes();
       status.textContent = "";
     } finally {
       if (pane.request === request) pane.request = null;
@@ -242,10 +244,11 @@ window.PandectPage((signal) => {
     const sourceBox = anchor.getBoundingClientRect();
     let inset = sourceBox.top - viewportTop(driver);
     if (inset < 0) {
-      // For two long messages, keep the same fraction of the visible text passage.
-      const sourceRange = Math.max(1, sourceBox.height - driver.scroll.clientHeight);
+      // Only scale progress through long messages. A short message can sit
+      // half a pixel above the pane after scrollTop rounding.
+      const sourceRange = sourceBox.height - driver.scroll.clientHeight;
       const targetRange = Math.max(0, row.offsetHeight - pane.scroll.clientHeight);
-      inset = Math.max(-1, inset / sourceRange) * targetRange;
+      inset = sourceRange > 0 ? Math.max(-1, inset / sourceRange) * targetRange : 0;
     } else {
       // Keep leading context without letting another entire message precede the match.
       inset = Math.min(inset, Math.max(0, (row.previousElementSibling?.offsetHeight || 0) - 2));
@@ -253,10 +256,22 @@ window.PandectPage((signal) => {
     move(pane, row, inset);
   }
 
+  // A calendar day alone never identifies a pair of comparable timestamps.
+  function markTimes(anchor, match) {
+    for (const row of view.querySelectorAll("[data-message-key][aria-current]")) {
+      row.removeAttribute("aria-current");
+    }
+    if (anchor && match) {
+      anchor.setAttribute("aria-current", "true");
+      match.setAttribute("aria-current", "true");
+    }
+  }
+
   function showMatch(pane, anchor, row, kind) {
     pane.retry.hidden = true;
     pane.error.hidden = true;
     let label;
+    markTimes(anchor, kind === "time" ? row : null);
     if (kind === "time" && row) {
       // A quiet pane may match the same row for many source messages. Keep it steady.
       const hold = following?.row === row && (following.hold || following.anchor !== anchor);
@@ -327,6 +342,8 @@ window.PandectPage((signal) => {
       showMatch(other, anchor, row, loaded.kind);
       return;
     }
+    markTimes();
+    status.textContent = "";
     // Let this lookup finish even if scrolling advances by another row on each frame.
     if (other.request) return;
     if (!query.at && !query.day) query.page = "1";
@@ -448,6 +465,7 @@ window.PandectPage((signal) => {
     const day = event.currentTarget.elements.day.value;
     if (!day) return;
     setDriver(null);
+    markTimes();
     const missing = new Set();
     let received = 0;
     status.textContent = "Opening " + day + "…";

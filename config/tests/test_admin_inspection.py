@@ -103,7 +103,7 @@ class AdminInspectionTests(TestCase):
             "cases.CaseMembership",  # Case inline
             "cases.CaseTransfer",  # Private transfer status
             "cases.CaseTransferDeletion",  # Temporary deletion fence
-            "cases.CaseTransferReceipt",  # Import receipt in Case Tools
+            "cases.CaseTransferReceipt",  # Import receipt in Case overview
             "core.HostedSearchIndex",  # Case settings and private index cleanup
             "core.HostedSearchRecheck",  # Case Processing inventory verification
             "core.HostedSearchRefresh",  # Case search reconciliation outbox

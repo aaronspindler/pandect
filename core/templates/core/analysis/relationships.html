@@ -4,22 +4,42 @@
 {% block content %}
 <header class="page-header">
   <h1>Narrative relationships</h1>
-  <a class="button button-secondary" href="{% url 'core:analysis:connections' case.pk %}" data-workspace-link>Repeated identifiers</a>
 </header>
-<ul class="analysis-finding-rows">
+{% include 'core/analysis/finding_navigation.html' with active='relationships' case=case only %}
+{% if page_obj %}
+<p class="muted">Check each suggested relationship against the passage. A person can deny or question a connection.</p>
+<ul class="analysis-finding-rows relationship-list">
 {% for edge in page_obj %}
-<li id="relationship-{{ edge.pk }}" tabindex="-1">{% if edge.source_url %}<strong>{{ edge.subject }} · {{ edge.predicate }} · {{ edge.object }}</strong>
-<p>{{ edge.qualification|capfirst }} · {{ edge.decision|default:"Awaiting review"|capfirst }}{% if edge.current_review %} · {{ edge.current_review.reviewed_by|history_name:case }} · {{ edge.current_review.created_at|date:"j M Y, H:i T" }}{% endif %}</p>
-<blockquote>{{ edge.quote }}</blockquote>
-<a href="{{ edge.source_url }}">Open source</a> · <a href="{{ edge.finding_url }}">Inspect analysis and passage location</a>
-{% if can_edit %}<form method="post" action="{% url 'core:analysis:relationship_review' case.pk edge.pk %}" class="actions">{% csrf_token %}
-<input type="hidden" name="review_id" value="{{ edge.review_id|default:'' }}">
-<input type="hidden" name="page" value="{{ page_obj.number }}">
-<button name="decision" value="accepted" class="button button-secondary">Accept lead</button>
-<button name="decision" value="rejected" class="button button-secondary">Reject lead</button>
-<button name="decision" value="unresolved" class="button button-secondary">Mark unresolved</button>
-</form>{% endif %}{% else %}Original passage unavailable.{% endif %}</li>
-{% empty %}<li>No narrative relationships are available.</li>{% endfor %}
+  <li id="relationship-{{ edge.pk }}" tabindex="-1" data-workspace-anchor-focus>
+    {% if edge.source_url %}
+    <p class="analysis-assistance">{% include 'ui/components/icon.html' with name='sparkles' only %} AI suggestion</p>
+    <h2>{{ edge.subject }} · {{ edge.predicate }} · {{ edge.object }}</h2>
+    <p><strong>{{ edge.qualification|capfirst }} · {{ edge.decision|default:"Awaiting review"|capfirst }}</strong>{% if edge.current_review %} · {{ edge.current_review.reviewed_by|history_name:case }} · {{ edge.current_review.created_at|date:"j M Y, H:i T" }}{% endif %}</p>
+    <blockquote class="analysis-source-excerpt">{{ edge.quote }}</blockquote>
+    <div class="actions">
+      <a class="record-link" href="{{ edge.source_url }}">Open source</a>
+      <a class="record-link" href="{{ edge.finding_url }}">Inspect analysis and passage location</a>
+    </div>
+    {% if can_edit %}
+    <form method="post" action="{% url 'core:analysis:relationship_review' case.pk edge.pk %}" class="actions" aria-label="Review {{ edge.subject }} · {{ edge.predicate }} · {{ edge.object }}">
+      {% csrf_token %}
+      <input type="hidden" name="review_id" value="{{ edge.review_id|default:'' }}">
+      <input type="hidden" name="page" value="{{ page_obj.number }}">
+      <button name="decision" value="accepted" class="button button-secondary" aria-pressed="{% if edge.decision == 'accepted' %}true{% else %}false{% endif %}">Accept lead</button>
+      <button name="decision" value="rejected" class="button button-secondary" aria-pressed="{% if edge.decision == 'rejected' %}true{% else %}false{% endif %}">Reject lead</button>
+      <button name="decision" value="unresolved" class="button button-secondary" aria-pressed="{% if edge.decision == 'unresolved' %}true{% else %}false{% endif %}">Mark unresolved</button>
+    </form>
+    {% endif %}
+    {% else %}<p class="notice">Original passage unavailable.</p>{% endif %}
+  </li>
+{% endfor %}
 </ul>
 {% include 'ui/components/pagination.html' with page=page_obj label='Relationship pages' query=request.GET only %}
+{% else %}
+<div class="empty-state compact-empty">
+  <h2>No narrative relationships are available.</h2>
+  <p>This view pairs AI suggestions with the passages they came from, including denials and uncertainty.</p>
+  <a class="button button-secondary" href="{% url 'core:analysis:connections' case.pk %}">Compare repeated identifiers</a>
+</div>
+{% endif %}
 {% endblock %}

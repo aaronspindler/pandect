@@ -25,7 +25,9 @@ document page, or recording interval when the citation supplies that location.
 Opening notes, marking an item or editing its details also preserves a
 manually selected document page.
 
-Applying or clearing filters in the split view leaves the selected original
+With a row focused, use Up and Down to move through the page and Enter to
+open an original. **Back to evidence** returns to the list even when it also
+appears beside the reader. Applying or clearing filters in the split view leaves the selected original
 open, including a cited passage. If the selected record is outside the
 current page, **Show in list** locates it in the active or archived collection.
 On smaller screens the action opens the list at the selected record.
@@ -35,7 +37,8 @@ different record leaves the previous record's citation behind.
 Readers keep originals beside their source-linked findings. **Findings (count)**
 near the title jumps to every current finding citing the record or its attachments,
 25 per page. **Info** holds provenance, integrity, saved descriptions and
-a link to **Analysis history**. Owners and editors can **Edit details**,
+a link to **Analysis history**. Expand **Show full title** or **Original
+filename** to inspect long names. Owners and editors can **Edit details**,
 **Analyze evidence** or **Mark important** on active evidence. **More** holds
 removal from Important and archive or restore. See [marks and
 notes](cases.md#important-items) and [Processing](analysis.md#retained-processing).
@@ -160,8 +163,11 @@ A reload may require file reselection. Use the single-document form without
 JavaScript and **Change type** for other evidence types. See [batch states and
 fallbacks](interface-design.md#evidence-creation-and-batch-uploads).
 
-**Search evidence content** matches text anywhere in active evidence locally.
-A matching transcript or finding can link to its passage. Archived originals
+**Filter evidence** searches text anywhere in active evidence locally.
+Each matching excerpt identifies its origin and highlights the exact source
+characters. An ellipsis marks a cut at either end. A finding excerpt shows
+only the matching field, keeping any investigator decision separate from the
+finding's own text. A matching transcript or finding can link to its passage. Archived originals
 are excluded from keyword matches. **Clear keywords and keep filters** retains
 other choices. **Filters** for type, related person, and active or archived
 state still work. Related person
@@ -331,8 +337,9 @@ Pair-based analysis requires two linked people.
 
 ### Reading conversations
 
-In **Case Tools → Conversations**, owners and editors can open **Import messages**
-for CSV, HTML, Instagram and screenshot imports. When people share a name,
+In the case navigation, open **Conversations**. Owners and editors can use
+**Add text message** or open **Import messages** for CSV, HTML, Instagram and
+screenshot imports. Press Escape to close the import menu. When people share a name,
 use the distinguishing details in the person choices before linking records.
 
 The list groups imported Instagram threads under
@@ -383,15 +390,18 @@ On a wide desktop, choose **Compare with…** in the Messages reader to open
 another conversation from this case beside the one you are reading. The pairs
 can have different participants. Scroll either pane, or focus it and use the
 keyboard. As you skim, the other pane follows the closest recorded time and
-shows how much earlier or later it was. If it needs to load a match, you can
+shows how much earlier or later it was. Outlines mark the two messages whose
+timestamps are being compared. If it needs to load a match, you can
 keep scrolling and it catches up to the message you are reading. If two messages
 are equally close, it follows the earlier one. A time match helps you read the
 two records in order and does not establish a link between them.
 
 When a message reports only a date, comparison follows the same calendar day
 where possible. A transcript containing only dates can also match this way.
+These day-level comparisons leave the messages unmarked.
 If that day is missing or the message has no date, the other pane holds its
-place. **End comparison** returns to your place in the first conversation.
+place. **End comparison** returns to your place in the first conversation,
+keeping your search and any link back to the page that cited the transcript.
 
 Use **Jump to date** above the two panes to choose a displayed date from either
 conversation. **Go** moves each pane to its first message that day. If only one
@@ -452,9 +462,10 @@ excerpt, reported participants and time when supplied. **Open evidence** shows
 the full retained original. Close the panel to return to it. **Message source**
 shows the export and row, collection details, or links to the exact regions in
 retained screenshots. Screenshot details include the app, the time source when
-available, and who confirmed or estimated the time. For CSV imports, **View
-source metadata** opens Info with native IDs, reactions, status and attachment
-references. Import retains those references without fetching attachments.
+available, and who confirmed or estimated the time. For CSV and HTML imports,
+**View source metadata** jumps to **Imported source context** in Info, with
+the original export and row. CSV imports retain native IDs, reactions, status
+and attachment references without fetching attachments.
 
 An investigator can confirm that a screenshot message matches a message from
 an export or an earlier screenshot review. **Messages** and comparison show

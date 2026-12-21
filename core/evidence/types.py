@@ -31,6 +31,18 @@ KIND_LABELS = {
     "phone-call": "Phone call",
     "facetime": "FaceTime",
 }
+KIND_ICONS = {
+    "image": "photo",
+    "audio": "music",
+    "document": "file-description",
+    "text": "file-text",
+    "location": "map",
+    "person-location": "users",
+    "vehicle-location": "car",
+    "text-message": "message",
+    "phone-call": "phone",
+    "facetime": "phone",
+}
 FILE_KINDS = ("image", "audio", "document")
 CALL_KINDS = ("phone-call", "facetime")
 COMMUNICATION_KINDS = ("text-message", *CALL_KINDS)

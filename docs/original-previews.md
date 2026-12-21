@@ -10,7 +10,7 @@ original and storage before relying on a downloaded copy.
 
 ## Images
 
-Open **Images** from the case sidebar or **Case Tools** to browse the private
+Open **Images** from the case sidebar or **Menu** to browse the private
 image gallery. Photos and stickers imported from conversation HTML appear here
 as image evidence. Their readers link to the messages that carried them.
 [Instagram imports](analysis-communications.md#instagram-message-imports)
@@ -52,7 +52,10 @@ See [email extraction](analysis-extraction.md#email-extraction) for coverage.
 
 PDFs render local page images with Previous/Next navigation and a **Page number**
 field with **Go to page**, including without JavaScript. Page changes retain the
-evidence-list filters. Invalid page requests offer **Open first page**. PDFium
+evidence-list filters. On unmarked pages, use **Zoom in**, **Zoom out** and
+**Reset to fit** as in the image reader. Scroll or use the arrow keys in the
+zoomed page to pan. The original download and marked statement regions stay
+available independently. Invalid page requests offer **Open first page**. PDFium
 renders in the isolated parser. The reader displays the rendered page image.
 Preview images stay local and are generated per request.
 
@@ -83,7 +86,7 @@ citations open the cited addition directly, including audio intervals.
 
 The Audio evidence reader and the selected Call or FaceTime recording offer a
 seekable waveform when local timeline preparation is available. Use the player
-to change speed, move back or forward, or jump from a timestamp in the
+to change speed, move back or forward by ten seconds, or jump from a timestamp in the
 transcript, **Key moments**, or **Audio markers**. A conversation voice note
 links to its Audio evidence reader for these tools.
 
