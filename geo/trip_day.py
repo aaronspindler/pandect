@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from cases.permissions import case_context
-from geo.map_navigation import map_query
+from geo.map_navigation import add_endpoint_returns, map_query
 from geo.map_tiles import map_tile_context
 from geo.report_forms import TripMapForm, trip_day_intervals
 from geo.trip_processing import saved_trips
@@ -69,10 +69,16 @@ def trip_day(request, case):
             day_intervals=form.day_intervals,
             page=map_query(request.GET).get("page"),
         )
+        page_params = day_params | {"page": page.number}
+        origin = reverse("geo:case_map", args=(case.pk,), query=page_params)
         for number, trip in enumerate(page.object_list, page.start_index()):
-            return_params = day_params | {"page": page.number, "preview": trip["id"]}
+            add_endpoint_returns(
+                trip, f"{origin}#trip-{trip['id']}", case.pk, "Back to trips"
+            )
             detail = reverse(
-                "geo:trip_detail", args=(case.pk, trip["id"]), query=return_params
+                "geo:trip_detail",
+                args=(case.pk, trip["id"]),
+                query=page_params | {"preview": trip["id"]},
             )
             trip.update(
                 day_number=number,

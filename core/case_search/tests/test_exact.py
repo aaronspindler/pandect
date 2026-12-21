@@ -216,6 +216,12 @@ class LiteralSearchTests(EvidenceViewTestMixin, TestCase):
         found, start, word = self.search("unique").hits[0]
         self.assertEqual(found.locator["surface"], "note")
         self.assertIn(f"#note-{note.pk}", found.url)
+        self.login("viewer")
+        listing = self.client.get(self.url("list"), {"q": "unique"})
+        self.assertContains(
+            listing, f"Investigator note · {note.created_at.date()}", count=1
+        )
+        self.assertNotContains(listing, "Investigator note · Investigator note")
         self.assertIsNotNone(corpus.cite(self.case, found.locator, start, word))
         self.assertIn(("note", ""), material.surfaces())
         TextMessageEvidence.objects.filter(pk=message.pk).update(

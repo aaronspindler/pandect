@@ -1,0 +1,8 @@
+<div class="day-clock">
+  {% if active == 'day' %}<p class="help-text">{{ account_timezone }}{% if show_utc and account_timezone != 'UTC' %} · Times shown in UTC{% endif %}</p>
+  {% else %}<p class="help-text">Times shown in {{ display_timezone }}</p>{% endif %}
+  {% if account_timezone != 'UTC' %}
+    {% if show_utc %}<a class="record-link" data-workspace-link data-timeline-clock href="{% querystring clock=None %}">Show local times</a>
+    {% else %}<a class="record-link" data-workspace-link data-timeline-clock href="{% querystring clock='utc' %}">Show UTC times</a>{% endif %}
+  {% endif %}
+</div>

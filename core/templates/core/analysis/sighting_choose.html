@@ -18,13 +18,17 @@
 <div class="analysis-options">
   {% for observation in observations %}
   {% ifchanged observation.related %}{% if q %}<h2>{% if observation.related %}Related sources{% elif search_notice %}Unfiltered sources{% else %}Exact matches{% endif %}</h2>{% endif %}{% endifchanged %}
-  <a href="{% querystring anchor=observation.token q=None page=None find=None %}">
-    <span><strong>{{ observation.title }}</strong><small>{{ observation.label }}</small></span>
+  <a href="{% querystring anchor=observation.token find=None %}">
+    <span class="sighting-observation">
+      <strong>{{ observation.title }}</strong>
+      {% include 'core/analysis/sighting_source.html' with record=observation only %}
+    </span>
     {% include 'ui/components/icon.html' with name='chevron-right' %}
   </a>
   {% include "core/case_search/source_match.html" with match=observation.match only %}
   {% empty %}
-    {% if q and not search_notice %}<p>No matching observations were returned.</p>{% else %}<p>Add a location observation or an image to start a proposal.</p>{% endif %}
+    {% if q and not search_notice %}<p>No matching observations were returned.</p>
+    {% else %}<p>No active location observations or images. <a class="record-link" href="{% url 'core:evidence:create' case.pk %}">Add evidence</a></p>{% endif %}
   {% endfor %}
 </div>
 {% include 'ui/components/pagination.html' with page=page label='Anchor observation pages' query=request.GET only %}

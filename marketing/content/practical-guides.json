@@ -8,14 +8,16 @@
     "sections": [
       {
         "id": "create-case",
+        "jump": "Create a case",
         "title": "Create a private case",
         "paras": [
           "To follow these steps with your own records, open All cases from a verified account and choose Create case. You own the new case and can choose whom to invite later.",
-          "Case Tools opens when you create the case. Choose Add evidence."
+          "Case overview opens when you create the case. Choose Add evidence."
         ]
       },
       {
         "id": "add-messages",
+        "jump": "Import messages",
         "title": "Bring in the original exchange",
         "paras": [
           "If you have a supported message export, choose Import records, then Import message CSV. For this fictional iMessage file, Messages.csv, the clock is Toronto time. In the import review, check the timezone and match the two participants to Sam and Jo before confirming the ready messages.",
@@ -40,6 +42,7 @@
       },
       {
         "id": "enter-text",
+        "jump": "Copied text",
         "title": "What if I only have a copied message?",
         "paras": [
           "Choose Add evidence, then Add a record and Text. Paste the words you have. Give the record a title such as “Copy of Jo’s reply” and use Source to say where you read it.",
@@ -48,6 +51,7 @@
       },
       {
         "id": "check-page",
+        "jump": "PDF citations",
         "title": "Find the sentence on page 2",
         "paras": [
           "You can practice with Safety hold notice.pdf below. In your case, choose Add evidence, then Upload files. Keep the notice as a Document and open the saved file in Evidence.",
@@ -69,6 +73,7 @@
       },
       {
         "id": "what-you-found",
+        "jump": "Findings",
         "title": "What can you say now?",
         "paras": [
           "Sam asked about Friday. Jo’s reply and the hold notice both require a signed release. To establish who cleared the work and when, look for that release in the incident file and the dispatch record showing when it reached the crew."
@@ -96,6 +101,7 @@
     "sections": [
       {
         "id": "packet-preview",
+        "jump": "Sample packet",
         "title": "Open the sample packet",
         "paras": [
           "Use the exhibit index to open any of the three excerpts. The chronology puts the notice and both messages on 5 November 2026. The notice gives an issue date only.",
@@ -110,6 +116,7 @@
       },
       {
         "id": "select-sources",
+        "jump": "Select records",
         "title": "Choose what the reader needs",
         "paras": [
           "As the case owner or an editor, open Evidence and choose Prepare evidence packet. Select Sam’s imported message, Jo’s imported reply and the saved Safety hold notice.pdf from your case. Choose Add selected sources, check the list and choose Prepare exhibits.",
@@ -118,6 +125,7 @@
       },
       {
         "id": "prepare-exhibits",
+        "jump": "Prepare excerpts",
         "title": "Decide what to include",
         "paras": [
           "Give the packet a title and number the exhibits. Open each selected source to check its wording. In Text to disclose, enter the passage the reader needs. In Source citation, give a reference they can use. Review names, addresses and other details in both fields before sharing.",
@@ -126,6 +134,7 @@
       },
       {
         "id": "download",
+        "jump": "Review and download",
         "title": "Read it once as the recipient",
         "paras": [
           "Choose Preview packet. Read the exhibit index, chronology, quotations and source references. Use Edit packet to change anything that gives away too much or makes a claim the original cannot support. Keep the editing page open until you finish.",

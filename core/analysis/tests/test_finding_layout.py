@@ -126,7 +126,7 @@ class FindingLayoutTests(EvidenceTestMixin, TestCase):
         self.assertNotIn("native-0", visible)
         self.assertIn("native-0", details)
         self.assertIn("Delivery status unavailable", details)
-        self.assertIn("Characters 0–", details)
+        self.assertIn("Character offsets 0–", details)
         self.assertNotIn("Before", [row["label"] for row in item["measurements"]])
         self.assertEqual(values, original)
 

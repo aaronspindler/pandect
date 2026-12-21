@@ -1,32 +1,32 @@
 {
   "home": {
     "id": "home",
-    "title": "Investigate complex cases.",
-    "heading_tail": "Follow the evidence.",
-    "intro": "Pandect is an AI-enabled platform for investigations and evidence analysis. Build private cases, compare conversations, reconstruct timelines, and map vehicle activity. Ask questions with optional AI and follow citations to the original records.",
-    "seo_title": "AI-enabled investigation and evidence analysis · Pandect",
+    "title": "Trace findings",
+    "heading_tail": "to their source.",
+    "intro": "Compare messages, map locations and build a timeline in a private case. With AI enabled, ask questions and check the cited records.",
+    "seo_title": "Investigation and evidence analysis · Pandect",
     "seo_description": "Investigate in private cases. Compare conversations, build timelines, map vehicle activity, and get answers with citations using optional AI.",
     "primary": {
       "label": "See a worked example",
       "route": "marketing:investigation_communications"
     },
     "proof": {
-      "caption": "Pandect workspace · Fictional example",
-      "quote": "Only after Safety signs the release.",
-      "source": "Messages.csv · Row 9 · 19:18 EST"
+      "case": "North Quay warehouse",
+      "caption": "Fictional case",
+      "date": "5 November 2026 · Toronto time"
     },
     "audience": [
       {
         "title": "Review a workplace incident",
-        "description": "Compare lift instructions, an operator log and a witness message to check whether a crane crew had clearance.",
+        "description": "Did the crane crew have clearance? Compare the lift instructions with an operator’s log and a witness message.",
         "link": {
-          "label": "Check a workplace clearance",
+          "label": "Review the crane lift",
           "route": "marketing:guide_workplace_incidents"
         }
       },
       {
         "title": "Build a personal timeline",
-        "description": "Put tenant messages and a shelter email in order to check when one household received directions after a fire.",
+        "description": "When did tenants receive evacuation directions? Put their messages and a shelter email in order.",
         "link": {
           "label": "Follow the evacuation timeline",
           "route": "marketing:guide_personal_timelines"
@@ -42,11 +42,15 @@
         ],
         "rows": [
           {
-            "label": "Row 5 · 7:12 p.m.",
+            "author": "Sam",
+            "role": "Dispatch",
+            "label": "Row 5 · 19:12",
             "text": "Can the crew use Bay 4 on Friday?"
           },
           {
-            "label": "Row 9 · 7:18 p.m.",
+            "author": "Jo",
+            "role": "Safety",
+            "label": "Row 9 · 19:18",
             "text": "Only after Safety signs the release."
           }
         ],
@@ -66,7 +70,8 @@
         "source_caption": "Two rows from a fictional iMessage export. The reviewer confirmed the participants and the Toronto timezone at import.",
         "result_heading": "Sam and Jo",
         "interpretation": "Dispatch asked about Friday. Safety required a signed release. Check the incident file for the release and the dispatch log for when it reached the crew.",
-        "source_disclosure": "Check the original messages"
+        "source_disclosure": "Check the original messages",
+        "return_label": "Back to the cited messages"
       },
       {
         "id": "vehicle-locations",
@@ -167,7 +172,7 @@
   "features": {
     "id": "features",
     "title": "Investigation and analysis tools",
-    "intro": "Bring documents, messages, recordings, photos, and location data into one case. Search for exact wording, compare accounts, trace timelines, and share selected evidence. With configured services on for the case, find related passages, ask questions with cited answers, read scans, and transcribe audio.",
+    "intro": "Search original records, compare accounts and share selected evidence. With external services enabled for the case, you can also find related passages, transcribe audio and ask questions with cited answers.",
     "seo_title": "Investigation tools, evidence analysis and Case Chat · Pandect",
     "seo_description": "Explore local case search, timelines, conversation comparisons, vehicle maps, and evidence reports. Learn how to enable related passages and cited AI answers.",
     "workflow": {
@@ -175,7 +180,13 @@
       "rows": [
         {
           "label": "Build the case",
-          "text": "Organize records around people and vehicles, and invite collaborators to review the case. Pandect keeps original files so you can check the page or row behind a detail."
+          "text": "Organize records around people and vehicles, and invite collaborators to review the case. Pandect keeps original files so you can check the page or row behind a detail.",
+          "links": [
+            {
+              "label": "Walk through your first case",
+              "route": "marketing:first_case"
+            }
+          ]
         },
         {
           "label": "Put events in order",
@@ -339,6 +350,7 @@
     "sections": [
       {
         "id": "access",
+        "jump": "Case access",
         "title": "Who can open my case?",
         "paras": [
           "If you create a case, you are its owner. You can invite someone to read it or help you work on it. You can also remove their access. Pandect checks access again when someone opens a record, downloads a file or searches the case."
@@ -366,6 +378,7 @@
       },
       {
         "id": "originals",
+        "jump": "Originals",
         "title": "Original files and source references",
         "paras": [
           "Pandect keeps original files and records a checksum at intake. That value lets you check whether a file’s bytes have changed.",
@@ -380,6 +393,7 @@
       },
       {
         "id": "processing",
+        "jump": "External services",
         "title": "When could material leave my installation?",
         "heading_id": "processing-heading",
         "paras": [
@@ -408,6 +422,7 @@
       },
       {
         "id": "maps",
+        "jump": "Maps",
         "title": "What does a map provider see?",
         "paras": [
           "When external services are on for the case, an outside lookup may receive the address or a nearby area. The operator can also configure a private lookup service.",
@@ -422,6 +437,7 @@
       },
       {
         "id": "retention",
+        "jump": "Retention",
         "title": "What happens to records I put away?",
         "paras": [
           "Archiving takes a record out of active views and keeps the original and its history. An owner or editor can restore it. Permanently deleting one source requires a superuser with current access to the case, who must first confirm the full list of affected records.",
@@ -456,6 +472,7 @@
     "sections": [
       {
         "id": "available",
+        "jump": "Available today",
         "title": "Available today",
         "paras": [
           "Search exact wording within a case, build timelines, compare conversations, map vehicle activity, and share selected evidence. With configured external services on for the case, find related passages and ask Evidence chat for answers with citations."
@@ -469,6 +486,7 @@
       },
       {
         "id": "next",
+        "jump": "Plans",
         "title": "Planned work",
         "heading_id": "planned-heading",
         "paras": [],
@@ -489,6 +507,7 @@
       },
       {
         "id": "research",
+        "jump": "Research",
         "title": "Under consideration",
         "heading_id": "exploring-heading",
         "paras": [
@@ -511,6 +530,7 @@
       },
       {
         "id": "feedback",
+        "jump": "Feedback",
         "title": "Suggest something you would use",
         "paras": [
           "Tell us what you are trying to find, which records you would start with and how you would check the answer. Keep personal details out of public suggestions. A made-up example works well."
@@ -537,6 +557,7 @@
     "task_groups": [
       {
         "id": "put-events-in-order",
+        "jump": "Timelines",
         "title": "Put events in order",
         "entries": [
           {
@@ -567,6 +588,7 @@
       },
       {
         "id": "compare-records",
+        "jump": "Compare records",
         "title": "Compare details across records",
         "entries": [
           {
@@ -583,6 +605,7 @@
       },
       {
         "id": "check-approval",
+        "jump": "Approvals",
         "title": "Check what was approved",
         "entries": [
           {
@@ -599,6 +622,7 @@
       },
       {
         "id": "reconcile-payments",
+        "jump": "Payments and income",
         "title": "Reconcile payments and income",
         "entries": [
           {

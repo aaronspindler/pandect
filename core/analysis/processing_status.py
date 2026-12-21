@@ -1,4 +1,4 @@
-"""Current action and failure predicates shared by Case Tools and Processing."""
+"""Current action and failure predicates shared by Case overview and Processing."""
 
 from django.db.models import Exists, OuterRef, Q, TextField
 from django.db.models.fields.json import KeyTextTransform
@@ -119,7 +119,7 @@ def has_failed_work(case):
 
 
 def has_pending_reviews(case):
-    """Show the same review destinations on Case Tools and Processing."""
+    """Show the same review destinations on Case overview and Processing."""
     messages = pending_message_reviews(
         case, AnalysisRun.objects.filter(case=case), can_edit=True
     )

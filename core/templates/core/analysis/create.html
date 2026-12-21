@@ -7,7 +7,7 @@
 {% block title %}{{ operation_label|default:'All analysis methods' }} · {{ case.name }}{% endblock %}
 {% block page_search_notice %}{% if not operation %}{{ block.super }}{% endif %}{% endblock %}
 {% block content %}
-{% if evidence_url %}<a class="back-link" href="{{ evidence_url }}">Back to evidence</a>{% else %}<a class="back-link" href="{% url 'core:analysis:index' case.pk %}#analysis-methods">Back to Case Tools</a>{% endif %}
+{% if evidence_url %}<a class="back-link" href="{{ evidence_url }}">Back to evidence</a>{% else %}<a class="back-link" href="{% url 'core:analysis:index' case.pk %}#analysis-methods">Back to Case overview</a>{% endif %}
 <header class="page-header">
   <div><h1>{{ operation_label|default:'All analysis methods' }}</h1>
     {% if evidence %}<p>{{ evidence.title }}</p>{% endif %}
@@ -17,6 +17,13 @@
 </header>
 
 {% if not operation %}
+<div class="method-search">
+  {% if operation_groups %}
+  <div class="field" hidden data-method-filter>
+    <label for="method-query">Find an available method</label>
+    <input type="search" id="method-query" aria-controls="analysis-methods" autocomplete="off" placeholder="Search names and descriptions">
+  </div>
+  {% endif %}
 {% if not evidence %}
 <form method="get" class="analysis-picker" aria-label="Filter available analysis">
   {% if collection_query is not None %}<input type="hidden" name="return_collection" value="{{ collection_query }}">{% endif %}
@@ -31,7 +38,9 @@
   {% if chooser_kind %}<a class="record-link" href="{{ request.path }}{% if collection_query is not None %}?return_collection={{ collection_query|urlencode }}{% endif %}">Show all methods</a>{% endif %}
 </form>
 {% endif %}
-<nav class="analysis-choice-groups" aria-label="Available analysis">
+</div>
+<p id="method-count" class="result-count" role="status"></p>
+<nav id="analysis-methods" class="analysis-choice-groups" aria-label="Available analysis">
 {% for group,choices in operation_groups %}
 <section class="analysis-section">
   <h2>{{ group }}</h2>
@@ -82,7 +91,12 @@
   {% include "core/case_search/source_status.html" with related=form.related additional=show_related %}
   {% endif %}
   {% if form.retained_sources and not assignment_options %}<details class="disclosure" open><summary>Selected on other pages · {{ form.retained_sources|length }}</summary><ul>{% for value,label in form.retained_sources %}<li>{{ label }} <button class="button button-secondary" type="submit" name="remove_source" value="{{ value }}" formnovalidate>Remove selection</button></li>{% endfor %}</ul></details>{% endif %}
-  <h2 id="analysis-source-heading" tabindex="-1">{% if operation == 'recording_comparison' %}Choose two recordings or two transcripts of one recording{% elif choose_call_recording %}Choose a recording from this call{% else %}Choose evidence{% endif %}</h2>
+  <div class="analysis-source-header">
+    <h2 id="analysis-source-heading" tabindex="-1">{% if operation == 'recording_comparison' %}Choose two recordings or two transcripts of one recording{% elif operation == 'image_similarity' %}Choose two images{% elif choose_call_recording %}Choose a recording from this call{% else %}Choose evidence{% endif %}</h2>
+    {% if source_options and not assignment_options %}
+      <a class="record-link" href="#analysis-next" data-selected-sources hidden></a>
+    {% endif %}
+  </div>
   {% if operation == 'claim_comparison' %}<p>Choose the message or call transcript with the claim and up to five sources to compare with it.</p>{% endif %}
   {% if case_sources_url %}<p class="muted">Showing material for this record. <a href="{{ case_sources_url }}">Choose from all case evidence</a>.</p>{% endif %}
   {% if input_guidance %}<details class="disclosure"{% if not source_options or operation == 'source_dependence' %} open{% endif %}><summary>Supported sources</summary><p>{{ input_guidance }}</p></details>{% endif %}
@@ -97,6 +111,7 @@
       <p class="help-text" id="analysis-source-guidance">
         Showing {{ form.source_page|length }} source{{ form.source_page|length|pluralize }}{% if search_notice %} without keyword filtering{% elif query %} on this page for “{{ query }}”{% endif %}{% if assignment_options and form.retained_sources %} and {{ form.retained_sources|length }} selected on other pages{% endif %}.{% if form.related_choices %} {{ form.related_choices|length }} additional related source{{ form.related_choices|length|pluralize }} available.{% endif %}
       </p>
+      {% if operation == 'image_similarity' %}<div class="image-comparison-choices">{% endif %}
       {% for source,is_original,readiness in source_options %}
       {% if query %}{% ifchanged source.data.group %}<h3>{{ source.data.group }}</h3>{% endifchanged %}{% endif %}
       <div class="analysis-source-option">
@@ -115,12 +130,16 @@
           </select>
         </div>
         {% else %}
-        <label class="analysis-source-choice" for="{{ source.id_for_label }}">{{ source.tag }}<span>{{ source.choice_label }}</span></label>
+        <label class="analysis-source-choice" for="{{ source.id_for_label }}">
+          {% if source.data.image_id %}<img loading="lazy" decoding="async" alt="" width="320" height="200" src="{% url 'core:evidence:preview' case.pk 'image' source.data.image_id %}?size=thumbnail">{% endif %}
+          {{ source.tag }}<span>{{ source.choice_label }}</span>
+        </label>
         {% endif %}
         {% include "core/case_search/source_match.html" with match=source.data.match only %}
         <small class="muted">{% if is_original %}Original · {% endif %}{{ readiness.label }}{% if readiness.url %} · <a href="{{ readiness.url }}">{{ readiness.action_label }}</a>{% endif %}</small>
       </div>
       {% endfor %}
+      {% if operation == 'image_similarity' %}</div>{% endif %}
     {% elif not search_notice %}
       <div class="empty-state compact-empty">
         <h3>No suitable sources</h3>
@@ -143,6 +162,7 @@
   </div>
   {% endpartialdef %}
 
+  <h2 id="analysis-next" tabindex="-1">{% if form.task_fields or form.assumptions %}Analysis options{% else %}Review selection{% endif %}</h2>
   {% if operation == 'proximity' %}{% include 'geo/analysis/area_picker.html' %}{% endif %}
   {% if form.task_fields and not assignment_options %}
   <fieldset class="form-layout analysis-task-fields">

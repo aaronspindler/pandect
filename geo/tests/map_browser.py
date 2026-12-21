@@ -413,7 +413,7 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
                         "Loading day…"
                     )
                     expect(
-                        page.get_by_role("link", name="Account", exact=True)
+                        page.get_by_role("link", name="Account ·")
                     ).to_have_attribute("href", re.compile(r"day%3D2026-11-01"))
                     expect(day).to_have_value("2026-11-02")
                     self.assertEqual(len(requests), 1)
@@ -428,7 +428,7 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
                             "(el, previous) => el === previous", map_element
                         )
                     )
-                    page.get_by_role("link", name="Account", exact=True).press("Enter")
+                    page.get_by_role("link", name="Account ·").press("Enter")
                     page.get_by_role("link", name="Back to case", exact=True).press(
                         "Enter"
                     )
@@ -648,6 +648,7 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
                     tile_count = len(tile_requests)
                     page.reload()
                     expect(section).to_have_attribute("data-tile-url", "")
+                    expect(section.locator(".leaflet-control-scale")).to_be_visible()
                     expect(
                         page.get_by_text("Background maps are paused for this case.")
                     ).to_be_visible()
@@ -729,6 +730,41 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
                         expect(popup.locator("a")).not_to_have_attribute("href")
                     self.assertIsNone(page.evaluate("window.pandectInjected"))
 
+    def test_trip_endpoint_restores_paged_vehicle_observations(self):
+        profile = self.live_server_url + reverse(
+            "vehicle:detail", args=(self.case.pk, self.vehicle.pk), query={"q": "van"}
+        )
+        with sync_playwright() as playwright:
+            for engine in self.engines():
+                with (
+                    self.subTest(engine=engine),
+                    self.map_browser(playwright, engine) as browser,
+                ):
+                    context = browser.new_context()
+                    self.authenticate(context)
+                    self.mock_tiles(context, [])
+                    page = context.new_page()
+                    page.goto(profile)
+                    page.locator('[aria-labelledby="locations-heading"] summary').press(
+                        "Enter"
+                    )
+                    page.get_by_role("link", name="Next observations").press("Enter")
+                    expect(page.locator("#locations-heading")).to_be_focused()
+                    trip = page.locator(f"#trip-{self.trip.pk}")
+                    trip.locator(".trip-route a").first.press("Enter")
+                    page.get_by_role("link", name="Back to vehicle", exact=True).press(
+                        "Enter"
+                    )
+                    expect(page).to_have_url(
+                        profile + f"&locations_page=2#trip-{self.trip.pk}"
+                    )
+                    expect(trip).to_be_focused()
+                    expect(trip).to_be_in_viewport()
+                    expect(
+                        page.get_by_role("link", name="Previous observations")
+                    ).to_be_visible()
+                    context.close()
+
     def test_account_returns_to_second_trip_observation_page(self):
         with sync_playwright() as playwright:
             for engine in self.engines():
@@ -746,9 +782,7 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
                         page.wait_for_url(self.detail_url + "?sources_page=2#trip-list")
                         first = page.locator(".map-location-list > li").first
                         expect(first).to_contain_text("50 Example Street")
-                        page.get_by_role("link", name="Account", exact=True).press(
-                            "Enter"
-                        )
+                        page.get_by_role("link", name="Account ·").press("Enter")
                         page.get_by_role("link", name="Back to case", exact=True).press(
                             "Enter"
                         )
@@ -757,7 +791,7 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
                 browser.close()
 
     def test_complete_trip_keyboard_sources_and_responsive_layouts(self):
-        speed_colors = ["18,100,94", "33,83,173", "165,59,27", "86,99,109"]
+        speed_colors = ["8,125,114", "52,102,198", "186,77,35", "96,110,128"]
         with sync_playwright() as playwright:
             for engine in self.engines():
                 browser = getattr(playwright, engine).launch()
@@ -774,7 +808,9 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
                 )
                 home = reverse("core:analysis:index", args=(self.case.pk,))
                 page.goto(self.live_server_url + home)
-                page.get_by_role("link", name="Trips", exact=True).press("Enter")
+                page.get_by_role("navigation", name="Case destinations").get_by_role(
+                    "link", name="Trips", exact=True
+                ).press("Enter")
                 expect(page.locator("[data-case-map]")).to_have_attribute(
                     "data-trip-complete", "true"
                 )
@@ -918,6 +954,12 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
                         page.evaluate("document.documentElement.scrollWidth"), width
                     )
                     self.capture(page, engine, f"trip-outcome-{width}x{height}")
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                expect(page.locator(".trip-speed-key")).to_be_visible()
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 320
+                )
+                page.evaluate("document.documentElement.style.fontSize = ''")
                 expect(
                     page.get_by_role("heading", name="Trip observations", exact=True)
                 ).to_be_visible()
@@ -949,6 +991,13 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
                 expect(page.locator(".map-location-list > li").first).to_contain_text(
                     "50 Example Street"
                 )
+                first = page.locator(".map-location-list > li").first
+                first.get_by_role("link", name="50 Example Street").press("Enter")
+                page.get_by_role("link", name="Back to trip", exact=True).press("Enter")
+                expect(page).to_have_url(
+                    re.compile(r"sources_page=2[^#]*#trip-observation-")
+                )
+                expect(first).to_be_focused()
                 self.assertEqual(errors, [])
                 context.close()
                 browser.close()
@@ -1660,14 +1709,15 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
                     )
                     preview = page.locator("#map-preview")
                     for record in (records[0], records[-1]):
+                        original = reverse(
+                            "core:evidence:detail",
+                            args=(self.case.pk, "vehicle-location", record.pk),
+                        )
                         expect(
                             preview.get_by_role("link", name=record.address, exact=True)
                         ).to_have_attribute(
                             "href",
-                            reverse(
-                                "core:evidence:detail",
-                                args=(self.case.pk, "vehicle-location", record.pk),
-                            ),
+                            re.compile(rf"^{re.escape(original)}\?source_return="),
                         )
                     expect(page.locator("[data-trip-status]")).to_contain_text(
                         "4 of 7 observations mapped"

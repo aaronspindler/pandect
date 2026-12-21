@@ -1,0 +1,8 @@
+{% if item.original_filename|length > 64 %}
+<details class="file-original">
+  <summary>Original filename · {{ item.byte_size|filesizeformat }}</summary>
+  <p>{{ item.original_filename }}</p>
+</details>
+{% else %}
+<p class="file-original">{{ item.original_filename }} · {{ item.byte_size|filesizeformat }}</p>
+{% endif %}

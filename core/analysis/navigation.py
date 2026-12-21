@@ -180,20 +180,21 @@ def result_navigation(query, case_id):
     return params
 
 
-def run_url(case_id, run_id):
+def run_url(case_id, run_id, *, query=None, fragment=None):
     return reverse(
-        "core:analysis:detail", kwargs={"case_id": case_id, "run_id": run_id}
+        "core:analysis:detail", args=[case_id, run_id], query=query, fragment=fragment
     )
 
 
 def finding_url(case_id, run_id, finding_index, *, show_weak=False, history=None):
-    url = run_url(case_id, run_id)
     params = {"weak": 1} if show_weak else {}
     params.update(
         page=finding_index // FINDINGS_PER_PAGE + 1, finding=finding_index + 1
     )
     params.update(history or {})
-    return f"{url}{query_suffix(params)}#finding-{finding_index + 1}"
+    return run_url(
+        case_id, run_id, query=params, fragment=f"finding-{finding_index + 1}"
+    )
 
 
 def retained_finding_url(case_id, run, item_index, *, history=None, show_weak=False):
@@ -208,17 +209,17 @@ def retained_finding_url(case_id, run, item_index, *, history=None, show_weak=Fa
     )
 
 
-def add_finding_returns(rows, path, case_id, *, comparison=False):
-    """Keep the exact list row when opening a finding's original or conversation."""
+def add_finding_returns(rows, path, case_id, *, detail_label=""):
+    """Keep the originating row for sources and, outside the catalogue, details."""
     for row in rows:
         back = partial(
             citation_link,
             origin=f"{path}#finding-{row['id']}",
             case_id=case_id,
-            label="Back to comparison" if comparison else "Back to findings",
+            label=detail_label or "Back to findings",
         )
         # Catalogue detail links already carry the validated return_findings query.
-        if comparison:
+        if detail_label:
             row["url"] = back(row["url"])
             if row.get("cited_evidence_url"):
                 row["cited_evidence_url"] = back(row["cited_evidence_url"])

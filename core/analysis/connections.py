@@ -40,7 +40,12 @@ IDENTIFIERS = {
 
 
 class IdentifierForm(FindingScopeForm):
-    q = forms.CharField(label="Find an identifier", required=False, max_length=200)
+    q = forms.CharField(
+        label="Find an identifier",
+        required=False,
+        max_length=200,
+        widget=forms.SearchInput(attrs={"placeholder": "Find an identifier"}),
+    )
     identifier_type = forms.ChoiceField(
         label="Identifier type",
         required=False,
@@ -96,7 +101,10 @@ def _page_rows(case, queryset, request, group):
     for row in page.object_list:
         row["link_origin"] = f"{request.get_full_path()}#finding-{row['id']}"
     add_finding_returns(
-        page.object_list, request.get_full_path(), case.pk, comparison=True
+        page.object_list,
+        request.get_full_path(),
+        case.pk,
+        detail_label="Back to comparison",
     )
     return page
 

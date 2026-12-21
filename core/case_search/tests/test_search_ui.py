@@ -45,6 +45,20 @@ class CaseSearchViewTests(EvidenceViewTestMixin, TestCase):
     def related_hit(self):
         return next(exact.iter_hits(self.case, self.users["editor"], "entrance"))
 
+    def test_clipped_local_passages_identify_omissions_outside_the_source_text(self):
+        body = "a" * 100 + "Arrival" + "b" * 400
+        source = TextEvidence.objects.create(
+            case=self.case, uploaded_by=self.users["owner"], title="Quay", body=body
+        )
+        response = self.client.get(self.results, {"q": "Arrival", "local_only": "1"})
+        self.assertContains(
+            response, "…" + "a" * 80 + "<mark>Arrival</mark>" + "b" * 273 + "…"
+        )
+        self.assertContains(response, "Characters 101–107")
+        self.assertContains(response, "passage=100-107")
+        source.refresh_from_db()
+        self.assertEqual(source.body, body)
+
     @patch("core.case_search.views.passages")
     def test_literal_spacing_survives_submission_and_quick_results(self, lookup):
         local = {"q": " Gate ", "type": "text", "local_only": "1"}
@@ -56,6 +70,19 @@ class CaseSearchViewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(self.client.get(hints, {"q": "  Gate"}).json()["results"], [])
         self.client.get(self.results, {"q": "   "})
         lookup.assert_not_called()
+
+    def test_large_match_counts_keep_the_exact_record_total(self):
+        TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.case.owner,
+            title="Gate register",
+            body="Wharf " * 1250,
+        )
+        page = self.client.get(
+            self.results, {"q": "Wharf", "type": "text", "local_only": "1"}
+        )
+        self.assertContains(page, "1,250 occurrences in 1 record.")
+        self.assertContains(page, "Page 1 of 42")
 
     @patch("core.case_search.views.passages")
     def test_local_pagination_and_stale_counts_never_send_queries(self, lookup):
@@ -161,6 +188,18 @@ class CaseSearchViewTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertContains(page, "No exact matches in the available text.")
         self.assertNotContains(page, "No exact matches found.")
+
+    def test_same_extraction_gap_is_reported_once(self):
+        gaps = exact.Result(
+            "revision", "source", missing=2, missing_extractions=2, failed_extractions=1
+        )
+        with patch("core.case_search.exact.search", return_value=gaps):
+            page = self.client.get(self.results, {"q": "absent", "local_only": "1"})
+        self.assertNotContains(page, "Text is unavailable for 2 sources.")
+        self.assertContains(
+            page, "2 sources have no extracted text, including 1 failed extraction."
+        )
+        self.assertContains(page, "Review processing")
 
     @patch("core.case_search.views.passages")
     def test_deleted_index_and_return_links_keep_exact_search_local(self, lookup):
@@ -397,7 +436,7 @@ class CaseSearchViewTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(response, message.occurred_at.isoformat())
         self.assertContains(response, "Dates use America/Toronto.")
         found, start, match = response.context["exact"].hits[0]
-        self.assertEqual(exact.excerpt(found, start, match), message.body)
+        self.assertEqual(exact.excerpt(found, start, match)["excerpt"], message.body)
         self.assertNotIn("message_sender", found.locator)
         self.assertNotIn("message_time", found.locator)
         quick = reverse("core:search:suggestions", args=[self.case.pk])

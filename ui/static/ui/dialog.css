@@ -1,7 +1,8 @@
 .quick-dialog {
   background: var(--surface);
   color: var(--text);
-  border: 1px solid var(--boundary);
+  border: 1px solid var(--divider);
+  box-shadow:var(--shadow);
   border-radius: .75rem;
   padding: clamp(1rem, 3vw, 2rem);
   width: min(42rem, calc(100% - 2rem));
@@ -10,10 +11,43 @@
   overflow-wrap: anywhere;
   overscroll-behavior: contain;
 }
-.quick-dialog .section-header { align-items: center; }
+.quick-dialog .section-header { align-items:center; flex-wrap:nowrap; gap:.75rem; }
+.quick-dialog .section-header .icon-button {
+  flex:none;
+  display:grid;
+  place-items:center;
+  min-height:44px;
+  border:0;
+  border-radius:var(--radius);
+  background:transparent;
+  color:var(--secondary);
+  cursor:pointer;
+}
+.quick-dialog .icon-button:hover { background:var(--hover); }
 .quick-dialog h2 { margin-bottom: 0; }
 .quick-dialog [data-dialog-feedback]:empty { display: none; }
 .quick-dialog .form-layout { width: 100%; margin: 0; }
+.quick-dialog .field { margin-bottom:1rem; }
+.quick-dialog .form-layout > .form-actions { margin-top:1rem; }
+@media (min-height:32rem) {
+  #quick-form-dialog[open],
+  .quick-dialog [data-dialog-fields],
+  .quick-dialog [data-dialog-fields] > form {
+    display:flex;
+    flex-direction:column;
+  }
+  .quick-dialog [data-dialog-fields] { min-height:0; }
+  .quick-dialog .dialog-scroll {
+    min-height:0;
+    overflow:auto;
+    overscroll-behavior:contain;
+    margin:-.375rem;
+    padding:.375rem;
+    scroll-padding-block:.75rem;
+  }
+  .quick-dialog [data-dialog-fields] > form { min-height:0; }
+  .quick-dialog .form-actions { flex:none; }
+}
 .quick-dialog [data-dialog-feedback]:not(:empty) { margin-block: 1rem; }
 .quick-save-feedback { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; color: var(--success); }
 @media (max-width: 32rem) {

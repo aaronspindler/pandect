@@ -1,230 +1,196 @@
 # Pandect interface design standard
 
-Apply the [project principles](PRINCIPLES.md) through these interface standards.
-See [screen specifications](docs/interface-design.md) and
-[validation procedures](docs/validation.md).
+Design for the investigator checking a statement against a source. At every
+point the investigator should know which case is open, what they are reading,
+where it came from and how to get back. Apply the [project principles](PRINCIPLES.md)
+and the [screen specifications](docs/interface-design.md) together.
 
 ## Principles
 
-- Give each screen a task, title, and primary action. Keep controls beside their
-  material, choose sensible defaults, and ask only for necessary decisions.
-  Simplify confusing interactions before adding explanations.
-- Favor compact navigation, aligned rows, and progressive disclosure. Use strong
-  hierarchy and consistent controls. Let evidence, source references, and useful
-  actions establish the product's investigative character; decoration must not
-  compete with reading or imply capabilities the product does not have.
+1. **Start with the records.** Show the original wording, page, image, recording
+   or observation at a useful size. Put the most relevant action within reach.
+   A new case can start with a file, an import or a manually entered record.
+2. **Keep an investigation connected.** A finding has citations. A message has a
+   surrounding conversation. A person has linked originals. Provide real links
+   between them and a way back to the same selection, filter and page.
+3. **Make authorship visible.** Distinguish original content, extraction,
+   investigator assertions and AI suggestions at the point of reading. Keep
+   contested interpretations, missing times and incomplete coverage visible.
+4. **Spend space on the task.** Use a stable navigation area, compact aligned
+   lists and an open reading surface. Avoid decorative panels, charts, gradients,
+   nested cards and oversized headings. A divider can separate two groups.
+5. **Keep decisions explicit.** Reveal secondary settings on demand. Leave
+   consequences, privacy boundaries, incomplete selections, permission limits
+   and the next action visible at the decision.
 
 ## Visual foundations
 
-Use warm paper and oxblood in light mode, and charcoal, ivory, and muted rose in
-dark mode across public pages, authentication, and investigator screens. Shared
-semantic colors and system fonts live in `ui/static/ui/primitives.css`.
-Surface-specific styles adapt layout and density using those foundations.
-Avoid one-off page palettes, remote fonts, arbitrary spacing, and dependencies
-added only for styling.
+[Tokens](ui/static/ui/tokens.css) define colors, type families, corner radius
+and shadow. [Primitives](ui/static/ui/primitives.css) provide the base typography,
+focus treatment, icons and wordmark. The [app stylesheet](ui/static/ui/app.css)
+owns shared forms, collection controls, notices and action styles. Put
+screen-specific layout in the app that owns the screen.
 
-| Role | Light | Dark |
-| --- | --- | --- |
-| Page background | `#F7F4EE` | `#171419` |
-| Content surface | `#FFFCF7` | `#211D24` |
-| Primary text | `#271F25` | `#F1E9DA` |
-| Secondary text | `#60515A` | `#C6B8BE` |
-| Decorative divider | `#DDD2CD` | `#423841` |
-| Control boundary | `#85736C` | `#9A8791` |
-| Action and focus | `#692D39` | `#E6ABBA` |
-| Text on filled action | `#FFFFFF` | `#251820` |
-| Selected surface | `#F0E1E4` | `#392730` |
-| Destructive text and fill | `#B42318` | `#FF8A80` |
-| Text on filled destructive action | `#FFFFFF` | `#2C1514` |
-| Success text | `#16743A` | `#80D99B` |
+| Purpose | Token | Light | Dark |
+| --- | --- | --- | --- |
+| Navigation and inset context | `--background` | `#f6f8fc` | `#0e121b` |
+| Reading surface | `--surface` | `#ffffff` | `#151a25` |
+| Hover | `--hover` | `#edf1f8` | `#202839` |
+| Text | `--text` | `#151d30` | `#edf1fa` |
+| Supporting detail | `--secondary` | `#525f77` | `#afbad0` |
+| Decorative divider | `--divider` | `#dfe4ee` | `#2c3648` |
+| Control boundary | `--boundary` | `#7c889f` | `#8190a9` |
+| Action, focus and current position | `--accent` | `#354bd1` | `#a6b4ff` |
+| Text on a filled action | `--accent-ink` | `#ffffff` | `#101936` |
+| Selected surface | `--selected` | `#e7edff` | `#25335c` |
+| Important and caution | `--warning` | `#915000` | `#ffc375` |
+| Success | `--success` | `#076d56` | `#74dec1` |
+| Destructive action or error | `--danger` | `#b2233d` | `#ff98a4` |
+| Text on a filled destructive action | `--danger-ink` | `#ffffff` | `#320c17` |
+| AI attribution | `--suggestion` | `#7741b0` | `#d4adff` |
 
-Use each filled action's matching text color. Verify actual foreground/background
-combinations for hover, selected, error, and disabled states. Use the control
-boundary color for input boundaries. Preserve labels and visual cues such as
-underlines, markers, and dash patterns alongside color. Trip legend swatches use
-the map's light backdrop so the path colors and patterns stay readable in both
-themes. Self-contained HTML evidence packets mirror the screen colors and use
-grayscale for print.
+Use indigo for actions, links and selection. Pair the active destination with
+a marker and an accessible current state. Use **AI suggestion** alongside its
+icon. A file-type icon can use color as a scanning aid. The accompanying label
+still carries its meaning. Preserve path styles, patterns and a common map
+backdrop for trip legends. Self-contained packets include their own colors and
+a grayscale print treatment.
 
-- Follow `prefers-color-scheme` without requiring an account preference.
-- Fonts: `system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`.
-  Use system monospace for technical values such as checksums and short indexes
-  in the workspace. See the public type rules below.
-- Body: `1rem`, line height `1.5`. Type scale: `0.875rem`, `1rem`, `1.25rem`,
-  `1.5rem`, `2rem`. Use weight `650` for page headings and `600` for section
-  headings and buttons. Do not shrink important text to increase density.
-- Spacing: `0.25`, `0.5`, `0.75`, `1`, `1.5`, `2`, `3`, `4rem`. Radii: `0.375rem`
-  for controls, `0.75rem` for occasional grouped surfaces.
-- Prefer grouping and fine dividers to nested cards. Reserve shadows for overlays;
-  avoid glass effects, decorative gradients, and giant rounded panels.
-- Use one locally served, licensed outline icon set. Label actions with text and
-  hide decorative icons from assistive tools. Icon-only controls, including labels
-  hidden at narrow widths, need accessible names and hover/focus tooltips. Tooltips
-  must stay within the viewport, remain hoverable, dismiss with Escape, and never
-  replace the accessible name. Retain native title tooltips without JavaScript.
+**Theme** follows the system by default. The investigator can select Light,
+Dark or System in the app. [Theme initialization](ui/static/ui/theme.js)
+reads a single appearance preference before paint and follows changes from
+other tabs. The setting belongs to this browser and origin. Never persist
+case identifiers, evidence, queries or other private material with it.
+The site follows the system when storage or scripts are unavailable.
+The operator console retains Django's own theme control.
 
-Use the [approved gothic arch identity](docs/design/brand/pandect-arch/README.md)
-from `ui/static/ui/brand/`: oxblood on light surfaces, ivory on dark. Preserve
-proportions and clear space; lettering is artwork and needs no downloaded font.
-Linked logos need the accessible name **Pandect** and a `44px` hit area. Use readable
-system-font text in forced colors and the standalone arch on ivory for app icons.
+- Use the local Hubot Sans for the wordmark and headings, system sans for
+  controls and prose, and local JetBrains Mono for code, checksums and short
+  source references. Keep system fallbacks and the
+  [bundled font licenses](docs/marketing.md). Use tabular figures for times.
+- Body text starts at `1rem/1.5`. Use `0.875rem` for supporting labels,
+  `0.9375rem` for compact record titles and `1.25rem` for section headings.
+  Most page headings span `1.5–1.875rem`. Use semibold emphasis sparingly.
+- Start with a quarter-rem spacing unit. Use `0.5–0.75rem` between controls,
+  `1–1.5rem` between related groups and wider gutters when space permits.
+  Use the shared `0.5rem` radius for controls. Reserve shadows for overlays.
+- Use the [local Tabler sprite](ui/static/ui/icons/README.md) via
+  [the icon component](ui/templates/ui/components/icon.html). Give icon-only
+  actions an accessible name and a visible explanation on hover or focus.
+  Keep custom tooltips within the viewport, hoverable and dismissible.
+- Preserve the proportions of the [arch](docs/design/brand/pandect-arch/README.md).
+  The web wordmark uses the silhouette beside live lettering. Keep the name
+  **Pandect** on the link and readable text in forced colors. Preserve original
+  artwork and app icons independently of the web treatment.
 
 ## Marketing identity
 
-Public pages introduce Pandect as an AI-enabled platform for investigations and
-evidence analysis. Show the product and the records behind a finding. Use confident
-typography, aligned columns, fine rules, and reviewed product illustrations.
-Keep the arch identity prominent. Avoid surveillance imagery, fake terminal
-output, decorative network graphs, and generic claims about discovering truth.
+Introduce Pandect with a concrete investigative question and a way to check
+the record. Use fictional material with visible provenance. Keep the relevant
+source action near the claim. Give reviewed product illustrations a caption,
+accessible description and a full-size link. Use the same arch, type and theme
+as the workspace. Leave room for a larger opening statement on public pages.
 
-- Use the shared light and dark foundations above. The approved logo remains
-  oxblood in light mode and ivory in dark mode; do not recolor its artwork.
-- Use the locally served Hubot Sans at normal width and semibold weight for
-  major public headings. Use JetBrains Mono Regular for marked source metadata
-  such as filenames, page and row references, and timestamps. Disable code
-  ligatures and allow long references to wrap. Use system sans serif for prose,
-  quotations, navigation, and controls. Provide system sans and system monospace
-  fallbacks for the local fonts.
-- Build hierarchy with fine rules, grids, and open space. Use modest `0.25–0.5rem`
-  corners and restrained background patterns. Do not use decorative motion,
-  glass effects, or nested panels without a clear grouping purpose.
-- Use reviewed illustrations of the product with fictional records. Give each
-  screen a plain-language caption, accessible image description, and full-size
-  link. Place source and citation actions beside the illustration. Keep recorded
-  facts, missing details and optional external processing clear.
-- Share the header, footer, heading treatment, and section rhythm across public
-  pages. Keep outcomes and setup requirements visible beside current features.
-  Use native disclosures for detail and keep filters and links usable without
-  JavaScript.
-- Reflow structured illustrations and multi-column content into document order on
-  small screens. Keep essential labels and limitations readable at increased
-  text sizes. Forced colors replace custom fills and patterns with system colors;
-  selection and hierarchy must remain understandable without color.
-
-See the [marketing guide](docs/marketing.md) for public page layouts, routes,
-and copy requirements.
+Share the header, footer and section rhythm. Show prerequisites and limits
+where a visitor evaluates a capability. Keep examples, filtering and setup links
+usable without scripts. Reflow columns into reading order on narrow screens.
+See the [marketing guide](docs/marketing.md) for routes and content.
 
 ## Layout and density
 
-Investigator screens use case navigation, a compact record list, and a substantial
-reader. These density requirements apply to the investigator workspace;
-public pages follow the marketing identity above.
-
-- At `80rem` and above, use a `12.5rem` sidebar with labeled links to case
-  destinations. From `64rem` to `80rem`, keep the `7rem` rail for All cases,
-  Case Tools, Evidence, Processing, and Account. Below `64rem`, use compact top navigation. Below `48rem`, stack fields and
-  supporting metadata. Keep navigation labels visible at every width, wrapping
-  the navigation onto its own row when needed.
-- From `72rem` wide and `36rem` tall, selected evidence uses a fluid record list
-  between `20rem` and `26rem` alongside a flexible reader. The list fills the
-  workspace when no record is selected. Below either threshold, the collection
-  and detail each use the workspace width and scroll with the document.
-- Desktop evidence rows have a `3.5rem` minimum height and a readable title link
-  covering the row. Align type, details, and date and time in the wide collection.
-  Stack supporting fields under the title in narrow collections and split panes.
-  Keep secondary actions in the detail page. Target 12 complete rows at
-  `1440 × 900` and 14 at `1440 × 1024` with ordinary synthetic titles at default
-  zoom. Never clip text or controls to meet counts.
-- Keep headings, search, filters, and pagination compact. Avoid repeated case
-  titles and timestamps. Use fluid gutters and let multi-column views and
-  structured results use the available width. Keep reading passages around
-  `65–70ch` and forms up to `42rem`.
-- Name each pane accessibly. Independent scrolling needs visible scrollbars and
-  keyboard access. At narrow widths/high zoom, use document scrolling and
-  canonical detail pages.
-- Give every item a real URL. Selection updates it; Back restores the previous
-  selection, and returning to a list retains filters/page. Full-page navigation
-  is the baseline; partial updates are optional.
+- At `72rem` and above, a `13.75rem` sidebar groups destinations by task.
+  At smaller widths, keep the case switcher, overview, Evidence, Processing,
+  Menu and account near the top. Menu exposes the same case destinations.
+  The case header keeps search beside the case name or directly below it.
+- Use the available pane width to determine whether controls fit together.
+  A desktop reader can have a phone-width collection. Collapse secondary
+  filters and stack row metadata in that pane. Keep active criteria visible.
+- At least `72rem` wide and `36rem` tall, the selected original sits beside a
+  fluid list of `21–26rem`. With less space, give each page the full width
+  and return to the list through the reader. Let zoom reflow the workspace.
+- Aim for 12 full Evidence rows at `1440 × 900` and 14 at `1440 × 1024` with
+  ordinary synthetic titles at default zoom. Let rows grow for source context,
+  long names and text enlargement. Keep the title a real link.
+- Use open columns for related details and aligned tables for measurements.
+  Keep prose close to `65–70ch` and most forms within `42rem`. Name scrollable
+  regions and make them keyboard accessible.
 
 ## Accessibility
 
-Target [WCAG 2.2 Level AA](https://www.w3.org/TR/WCAG22/); automated and keyboard
-checks do not establish full compliance. Manual screen-reader testing and system
-accessibility changes require an explicit user request and must not block handoff.
+Target [WCAG 2.2 Level AA](https://www.w3.org/TR/WCAG22/). Automated checks and
+keyboard journeys alone cannot establish conformance.
 
-- Core tasks must work with a keyboard and without JavaScript. Use native forms
-  and controls, landmarks, a skip link, one page heading, logical section headings,
-  and an explicit current-navigation state.
-- Maintain `4.5:1` text contrast (`3:1` for qualifying large text and essential
-  control/state indicators). Convey status and selection beyond color.
-- Provide `44 × 44` CSS-pixel hit areas for standalone controls and record links;
-  inline prose links follow normal text layout. This Pandect target exceeds the
-  WCAG AA minimum.
-- Use a contrasting `3px` focus outline with `2px` offset, retained in forced
-  colors. Sticky content must not obscure focus; focus order follows reading order.
-- Support `320` CSS-pixel reflow, `200%` text resizing, and `400%` browser zoom.
-  Wrap long names, addresses, URLs, and hashes or provide accessible reveal
-  controls. Never truncate the only accessible record name.
-- No task may require dragging, hovering, color recognition, or precise gestures.
-  Support password managers, paste, and standard authentication autocomplete.
-- Associate labels, help, and errors with fields. Failed submissions retain values
-  and focus a linked error summary. Announce save/upload outcomes through status
-  regions without announcing every progress tick or moving focus on updates.
-- Honor forced colors and reduced motion. Keep transitions brief (normally
-  `150ms` or less) and nonessential motion removable.
-- Use a native dialog for short adds and edits that benefit from the surrounding
-  record or list. Give it a name, initial focus, Escape, focus containment, and
-  focus return. Keep uploads, multi-step reviews, approvals, and deletion on
-  dedicated pages. Every dialog action has a working full-page form.
+- Use a skip link, meaningful landmarks, one page heading, ordered subheadings,
+  native links, forms and disclosures. Make core tasks usable without JavaScript.
+- Maintain `4.5:1` text contrast and `3:1` for qualifying large text and essential
+  control boundaries. Check selected, hover, error and dark states. Pair colors
+  with text, shapes, indicators or underlines.
+- Aim for `44 × 44` CSS-pixel standalone controls and record links. Desktop
+  sidebar links can be denser with a fine pointer. Restore touch spacing on
+  coarse pointers. Keep adjacent targets separate.
+- Keep the `3px` focus outline and `2px` offset visible. Check every scroll
+  region and sticky action row. Restore focus when closing a disclosure,
+  dialog or comparison. Keep a focused input in place during live updates.
+- Test `320px` reflow, `200%` text, `400%` zoom, reduced motion and forced colors.
+  Provide keyboard alternatives to gestures, hover and dragging. Keep motion
+  brief and optional. Never truncate the only accessible record name.
+- Associate labels, help and errors. Preserve input on failure, focus the
+  linked error summary and open the relevant controls. Support password
+  managers, paste and standard autocomplete.
+- Use a named native dialog for short edits and notes. Keep a full-page form,
+  a clear way out, focus containment and return, and a warning for unsaved
+  changes. Use dedicated pages for imports, approvals and deletion.
 
 ## Interaction and writing
 
-| Pattern | Required behavior |
+Use verbs and the investigator's vocabulary. Label actions **Add evidence**,
+**Open original**, **Invite collaborator**, **Save changes** or **Restore**.
+Use the local display timezone and make precision explicit. A date alone is
+a date. A missing time remains unknown.
+
+| State | What the investigator needs |
 | --- | --- |
-| Navigation | Stable case context and predictable Back. A task opened from a filtered collection should return to the same view and record after cancellation or completion. |
-| Create/edit | Named fields and explicit Save/Cancel. |
-| Read-only | Explain what the viewer can inspect. Show only actions allowed by their [case role](docs/cases.md). |
-| Search/filter | Labeled controls, submit fallback, result count, clear action, filters in URL. |
-| Empty/no results | Separate a new collection, an unsuccessful search, and invalid filters. Preserve entered criteria and offer a permitted next action. |
-| Busy/success | Name the action, prevent repeat submission, and show when a decision awaits the investigator. Announce the outcome of background work and provide the next useful action. |
-| Error/access removed | Explain failure and recovery without secrets/storage paths; stop revoked work and return to All cases. |
-| Edit conflict | Preserve proposed values and require review of newer saved details. |
-| Archive/delete | Explain retention or removal, identify the target/consequences, provide safe cancellation; mutate through POST. |
+| New collection | A useful first step permitted by the current role |
+| No matches | Criteria and a way to broaden or clear them |
+| Partial coverage | What was checked, what is missing and where to inspect it |
+| Waiting or saving | A named operation and protection against repeat submission |
+| Complete | An announced outcome next to the action and a link to the result |
+| Failed or interrupted | What failed, what was retained and a recovery route |
+| Read-only or revoked | Current permissions and safe navigation away from inaccessible data |
+| Edit conflict | Proposed values alongside newer information and a fresh review |
+| Archive or delete | Target, inventory where required, consequences, safe cancellation and a confirmed POST |
 
-Use everyday actions: **Create case**, **Add evidence**, **Save changes**,
-**Invite collaborator**, **Archive**, **Restore**, **Download original**. Routine
-flows must not require knowledge of parsers, models, queues, or deployment settings.
-Use exact dates and an explicit timezone where time matters; relative dates may
-supplement an accessible exact value.
-
-Keep guidance local and brief. Disclose optional detail/history; keep required
-fields, next actions, and decision-critical context visible. Explain deletion,
-external processing, and consequential uncertainty at the decision. Preserve
-confirmations and source attribution without repeated warnings. Use concise
-labels such as **AI suggestion** and **Partial coverage**.
+Only offer authorized actions. Repeat access checks on the server. Identify
+each external destination, the material it receives and the user's choice
+before transfer. Keep the original available when optional services are off.
+Avoid exposing storage locations, credentials or internal error details.
 
 ## Evidence reader
 
-- Keep the original, source links, and findings easy to reach. Long originals
-  need keyboard-accessible navigation. Follow the
-  [reader specification](docs/interface-design.md#evidence-browsing-and-reading)
-  for action placement and pagination.
-- Give original text stronger desktop emphasis (`1.5rem` at wide sizes, `1rem` on
-  narrow screens).
-- Originals are read-only; changes create new evidence. Distinguish declared
-  metadata, saved read-only investigator descriptions, and derived suggestions.
-  Checksums establish integrity, not truth, file format, or identity.
-- Keep a concise source line near the original, with full metadata/checksums in
-  the supporting details. Shortened checksums need full inspection/copy access.
-- Apply the [retention and deletion contract](docs/evidence.md#permanent-deletion)
-  when presenting authorized actions and confirmation inventories.
-- Provide a file picker alongside optional drag/drop, visible batch states, and
-  individual recovery. Show processing only when the server actually processes.
-- Follow [original capture rules](docs/evidence.md#investigator-workflow); offer
-  document upload when exact file bytes matter. Never expose storage URLs or embed
-  untrusted HTML, SVG, or documents as application content.
+Place the [original and citations](docs/interface-design.md#evidence-browsing-and-reading)
+at the center of the workspace. Show the title, source type and relevant time
+near the content. Keep a direct return, the full original and the findings
+reachable. Original passages use a measure of `67ch` and a line height of `1.6`.
+Provide a way to expand long filenames. Keep source history and checksums in
+Info, with full inspection and copying available.
+
+Preserve immutable originals, source anchors, attribution and processing
+history. Keep extraction, investigator review and AI assistance identifiable.
+A checksum establishes integrity only. Follow the [capture rules](docs/evidence.md#investigator-workflow)
+and [deletion contract](docs/evidence.md#permanent-deletion). Offer a native
+file picker alongside drop, and individual recovery for a batch. Never embed
+untrusted documents, SVG or HTML directly in the application.
 
 ## Completion and design review
 
-Walk through the task as a first-time user in each relevant case role. Check
-empty and error states, recovery, and full-page fallbacks.
+Walk through the task as an owner, editor and viewer as applicable. Inspect
+empty, busy, success, partial, error and revoked-access states, including
+full-page fallbacks and a return from a source.
 
-Inspect `1440 × 900`, `1440 × 1024`, `768 × 1024`, and `390 × 844`, plus `320px`
-reflow and zoom. Verify keyboard/focus behavior, labels/status announcements,
-light/dark contrast, reduced motion, and forced colors. Capture desktop/mobile
-screenshots and compare density and alignment with the selected reference.
-Report material limits separately from implementation status.
-
-References: [Apple accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility),
-[interface design tips](https://developer.apple.com/design/tips/), and
-[WCAG target size](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html).
+Inspect `1440 × 900`, `1440 × 1024`, `768 × 1024` and `390 × 844` in both themes,
+then test narrow widths and zoom. Check keyboard focus, names and announcements,
+light and dark contrast, reduced motion and forced colors. Capture synthetic
+examples and compare tasks, visible records and legibility with the previous
+version. Follow the [coverage catalogue](docs/interface-review.md) and
+[validation procedures](docs/validation.md). Report local and hosted results
+separately and name any unverified behavior.

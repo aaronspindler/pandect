@@ -287,6 +287,35 @@ class VehicleInterfaceTests(RecordNavigationContract, TestCase):
         self.assertEqual(self.client.post(url, data).status_code, 404)
         self.assertFalse(Vehicle.objects.filter(pk=vehicle_id).exists())
 
+    def test_delete_review_distinguishes_repeated_observation_titles(self):
+        self.client.force_login(self.owner)
+        source = {
+            "case": self.case,
+            "uploaded_by": self.owner,
+            "vehicle": self.vehicle,
+            "title": "North gate GPS",
+            "address": "10 Example Street",
+        }
+        undated = VehicleLocationEvidence.objects.create(**source)
+        VehicleLocationEvidence.objects.create(
+            **source, observed_at=datetime(2026, 9, 16, 18, 12, 21, tzinfo=UTC)
+        )
+        VehicleLocationEvidence.objects.create(
+            **source,
+            observed_at=datetime(2026, 9, 16, 18, 37, 21, tzinfo=UTC),
+            is_archived=True,
+            archive_changed_by=self.owner,
+            archive_changed_at=datetime(2026, 9, 17, tzinfo=UTC),
+        )
+        review = self.client.get(self.url("delete", self.vehicle))
+        self.assertContains(review, "North gate GPS", count=3)
+        self.assertContains(review, "Observed <time", count=2)
+        self.assertContains(review, ":12:21")
+        self.assertContains(review, ":37:21")
+        self.assertContains(review, f"Time not recorded · {str(undated.pk)[:8]}")
+        self.assertContains(review, '<span class="status">Archived</span>')
+        self.assertNotContains(review, "Permanently delete vehicle")
+
     def test_only_owner_can_delete_after_explicit_confirmation(self):
         url = self.url("delete", self.vehicle)
         self.client.force_login(self.editor)
@@ -418,6 +447,65 @@ class VehicleInterfaceTests(RecordNavigationContract, TestCase):
             response,
             f'href="{trips_url}?vehicle_id={self.vehicle.pk}#id_day">Jump to date</a>',
         )
+
+    def test_observation_return_restores_the_vehicle_and_expands_the_right_page(self):
+        self.client.force_login(self.viewer)
+        url = self.url("detail", self.vehicle)
+        for index in range(26):
+            VehicleLocationEvidence.objects.create(
+                case=self.case,
+                vehicle=self.vehicle,
+                uploaded_by=self.owner,
+                title=f"Observation {index}",
+                address=f"{index} Example Street",
+                observed_at=datetime(2026, 9, index + 1, tzinfo=UTC),
+            )
+        for number in (1, 2):
+            params = {"q": "Hatchback", "page": 4, "next": "//example.test"}
+            if number > 1:
+                params["locations_page"] = number
+            response = self.client.get(url, params)
+            location = response.context["locations"][0]
+            reader = self.client.get(location.url)
+            self.assertContains(reader, "Back to vehicle")
+            self.assertEqual(reader.context["item"], location)
+            back = reader.context["citation_back_url"]
+            self.assertEqual(
+                back,
+                f"{url}?q=Hatchback&page=4&locations_page={number}#observation-{location.pk}",
+            )
+            restored = self.client.get(back)
+            self.assertContains(restored, f'id="observation-{location.pk}"')
+            self.assertContains(restored, '<details class="disclosure" open>')
+        CaseMembership.objects.filter(case=self.case, user=self.viewer).delete()
+        self.assertEqual(self.client.get(back).status_code, 404)
+        self.assertEqual(self.client.get(location.url).status_code, 404)
+
+    def test_vehicle_original_round_trip_preserves_only_signed_search(self):
+        VehicleLocationEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            vehicle=self.vehicle,
+            title="Vehicle observation",
+            address="2 Example Street",
+        )
+        self.client.force_login(self.viewer)
+        search = reverse(
+            "core:search:results",
+            args=[self.case.pk],
+            query={"q": "Hatchback", "type": "vehicle", "local_only": 1},
+        )
+        profile = self.client.get(search).context["exact_rows"][0]["url"]
+        for suffix in ("", "x"):
+            with self.subTest(tampered=bool(suffix)):
+                page = self.client.get(profile + suffix)
+                reader = self.client.get(page.context["locations"][0].url)
+                restored = self.client.get(reader.context["citation_back_url"])
+                if suffix:
+                    self.assertNotContains(restored, "Back to case search")
+                    self.assertNotIn("source_return", restored.wsgi_request.GET)
+                else:
+                    self.assertEqual(restored.context["citation_back_url"], search)
 
     def test_search_includes_vehicle_details_and_bounds_numeric_queries(self):
         self.vehicle.year = 2020

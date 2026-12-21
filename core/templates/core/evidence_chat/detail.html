@@ -8,7 +8,7 @@
     <a class="chat-library-link" href="{% url 'core:chat:list' case.pk %}#saved-chats">{% include 'ui/components/icon.html' with name='chevron-left' %} Saved chats</a>
     <h1>{{ thread.title }}</h1>
   </div>
-  {% if route_token %}<a class="button chat-new" href="{% url 'core:chat:list' case.pk %}">{% include 'ui/components/icon.html' with name='pencil' %} New chat</a>{% endif %}
+  {% if route_token %}<a class="button chat-new" href="{% url 'core:chat:list' case.pk %}">{% include 'ui/components/icon.html' with name='plus' %} New chat</a>{% endif %}
   {% include 'ui/components/live_updates.html' %}
 </header>
 {% partialdef live inline %}

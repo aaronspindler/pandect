@@ -1,7 +1,7 @@
 {% extends "ui/base.html" %}
-{% block title %}{% if creating %}Add person{% else %}Edit person{% endif %}{% endblock %}
+{% block title %}{% if creating %}Add person{% else %}Edit person{% endif %} · {{ case }}{% endblock %}
 {% block content %}
-<p class="breadcrumb">{% if resume_url %}<a href="{{ resume_url }}">Back to location</a>{% elif creating %}<a href="{% url 'people:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to people</a>{% else %}<a href="{% url 'people:detail' case_id=case.pk person_id=person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to person</a>{% endif %}</p>
+{% if resume_url %}<a class="back-link" href="{{ resume_url }}">Back to location</a>{% elif creating %}<a class="back-link" href="{% url 'people:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to people</a>{% else %}<a class="back-link" href="{% url 'people:detail' case_id=case.pk person_id=person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to person</a>{% endif %}
 <div class="page-header"><div><h1>{% if creating %}Add person{% else %}Edit person{% endif %}</h1></div></div>
 {% partialdef dialog inline %}
 
@@ -12,9 +12,9 @@
   {% csrf_token %}
   {% include "ui/components/form_errors.html" %}
   {% for field in form.hidden_fields %}{{ field }}{% endfor %}
-  <fieldset class="field-group">
+  <fieldset class="field-group" aria-describedby="person-identifiers-help">
     <legend>Person identifiers</legend>
-    <p class="help-text">Enter at least a first name, last name, phone number, or email. Unknown names are fine.</p>
+    <p class="help-text" id="person-identifiers-help">Enter a first name, last name, phone number or email. One is enough.</p>
     <div class="field-grid">
       {% for field in form.visible_fields %}{% if field.name != 'address' %}{% include 'ui/components/form_field.html' with field=field required_group=True only %}{% endif %}{% endfor %}
     </div>

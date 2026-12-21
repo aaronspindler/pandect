@@ -1,0 +1,15 @@
+<li>
+  <a class="collection-row" href="{{ url }}">
+    {% include 'core/evidence/type_icon.html' with kind=kind only %}
+    <span class="collection-row-content">
+      <strong class="collection-row-title">{{ title }}</strong>
+      <span class="collection-row-meta">
+        {% if archived %}<span class="status">Archived</span> {% endif %}
+        {% if party %}{{ role }} {{ party }} · {% endif %}
+        {% if date_only %}Date only <time datetime="{{ when|date:'Y-m-d' }}">{{ when|date:'j M Y' }}</time>
+        {% elif when %}{{ event }} <time datetime="{{ when|date:'c' }}">{{ when|date:'j M Y, H:i:s T' }}</time>
+        {% else %}Time not recorded · {{ record_id|stringformat:"s"|slice:":8" }}{% endif %}
+      </span>
+    </span>
+  </a>
+</li>

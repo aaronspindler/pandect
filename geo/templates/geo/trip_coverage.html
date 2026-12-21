@@ -1,5 +1,5 @@
 {% if trip_report.gaps %}
-<details class="disclosure" id="coverage-gaps"{% if request.GET.gap_page %} open{% endif %}>
+<details class="disclosure" id="coverage-gaps" tabindex="-1" data-workspace-anchor-focus{% if request.GET.gap_page %} open{% endif %}>
   <summary>{{ trip_report.gap_page_obj.paginator.count }} gap{{ trip_report.gap_page_obj.paginator.count|pluralize }} in location coverage</summary>
   <div class="disclosure-body">
     <p>No trip is inferred across gaps longer than one hour.</p>

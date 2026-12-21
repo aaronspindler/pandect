@@ -146,7 +146,7 @@ same active focus and preserves the failed attempt.
 
 ## Compare a claim
 
-Open **Case Tools → Analyze evidence → Compare a claim**.
+Open **Case overview → Analyze evidence → Compare a claim**.
 Choose the message or call transcript with the statement and one to five other
 active text sources. Comparison evidence can include retained text, messages,
 supplied call transcripts, or exact versions of saved text extractions and
@@ -191,7 +191,7 @@ current decisions and leaves the saved suggestion unchanged.
 
 ## Pairwise authorship comparison
 
-In **Case Tools → Analyze evidence → Compare two writing samples**, assign
+In **Case overview → Analyze evidence → Compare two writing samples**, assign
 original texts or messages to two separate samples. Choose **First writing
 sample**, **Second writing sample** or **Leave out** beside each source. These
 choices follow you through source pages and searches. The saved report gives
@@ -296,7 +296,7 @@ retain submitted text even when a tool saves no case report.
 
 ### Writing samples by person
 
-Open **Case Tools → People**, select a person, and choose **Writing style**.
+Open **People** in the case navigation, select a person, and choose **Writing style**.
 Current case members can read saved runs and their available sources. Owners
 and editors can queue **Describe writing style** or **Compare writing over time**.
 Both methods run locally without AI credentials.
@@ -872,7 +872,7 @@ installation staging limits. Each copy counts toward those limits.
 
 Open the conversation to see its linked attachments. Photos and stickers are
 image evidence, audio is audio evidence, and video is available as a downloadable
-document original. Find retained images in **Case Tools → Images**. A supported
+document original. Find retained images in **Images**. A supported
 attachment can be a message's entire content. Missing attachments appear in the
 import report, including filenames when recorded. Messages containing only missing
 attachments have no transcript entry. Messages with a caption or another available
@@ -959,7 +959,7 @@ encrypted case package includes the thread and its exact source links.
 
 ## Message screenshot imports
 
-In **Case Tools → Images**, choose **Extract messages** to select retained
+In **Images**, choose **Extract messages** to select retained
 screenshots, or open an image and start with it selected. Add more screenshots
 of the same direct chat and arrange them from earliest to latest. The picker
 checks active case originals and uses the same limits as the upload flow below.
@@ -968,9 +968,12 @@ images from earlier reviews, Pandect sends eligible new images for extraction.
 The picker and review link to the earlier reviews or to saved messages if an
 earlier draft is unavailable.
 
-To bring in new files, choose **Add evidence → Import records → Import message
-screenshots**. Select
-iMessage, WhatsApp, Snapchat, Instagram, or Facebook Messenger and add up to
+To bring in new files, choose **Import message screenshots** from
+**Conversations → Import messages** or **Add evidence → Import records**.
+If processing is unavailable, **Add image evidence** lets you retain a screenshot
+now and extract messages later from **Images**.
+
+Select iMessage, WhatsApp, Snapchat, Instagram, or Facebook Messenger and add up to
 eight JPEG or PNG screenshots of one direct chat from a phone. The form shows
 the upload limits, up to 8 MiB per file and 32 MiB per import. Choose
 **Prepare message review** to retain the images and start background extraction.

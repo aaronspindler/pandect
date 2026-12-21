@@ -1,0 +1,15 @@
+{% partialdef title %}{% if item.ai_suggestion %}<span class="chat-origin chat-suggestion">{% include 'ui/components/icon.html' with name='sparkles' %} {{ item.label }}</span>{% else %}{{ item.label }}{% endif %}{% endpartialdef %}
+<span>
+  {% if link %}<a class="record-link" href="{{ item.url }}">{% partial title %}{% if item.source_title %}<span class="visually-hidden">, version {{ item.version }}</span>{% endif %}</a>{% else %}{% partial title %}{% endif %}
+  {% if item.source_title %}
+    <small>From {{ item.source_title }}{% if item.more_sources %} · {{ item.more_sources }} more source{{ item.more_sources|pluralize }}{% endif %}</small>
+  {% endif %}
+  {% if item.detail %}
+    <small class="chat-choice-meta">
+      <span>{{ item.detail }}</span>
+      {% if item.version %}<span>Version {{ item.version }}</span>{% endif %}
+      {% if item.date %}<time datetime="{{ item.date|date:'c' }}">{% if item.session %}Session started {% endif %}{{ item.date|date:'j M Y, H:i T' }}</time>{% endif %}
+    </small>
+  {% endif %}
+  {% if item.partial or item.gap %}<small><span class="chat-coverage">{{ item.gap|default:"Partial coverage" }}</span></small>{% endif %}
+</span>

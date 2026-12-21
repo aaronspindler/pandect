@@ -8,13 +8,16 @@
     {% for saved_chat in chats %}
     <li>
       <a href="{% url 'core:chat:detail' case.pk saved_chat.pk %}#latest-turn"{% if saved_chat.pk == thread.pk %} aria-current="page"{% endif %}>
-        <span>{{ saved_chat.title }}</span>
+        <span class="chat-history-title">{% include 'ui/components/icon.html' with name='message-circle' %} {{ saved_chat.title }}</span>
         {% if saved_chat.last_asked_at %}<time datetime="{{ saved_chat.last_asked_at|date:'c' }}">{{ saved_chat.last_asked_at|date:'j M Y, H:i T' }}</time>{% endif %}
       </a>
     </li>
     {% endfor %}
   </ul>
   {% if not thread %}{% include 'ui/components/pagination.html' with page=page_obj label='Saved chat pages' query=request.GET anchor='saved-chats' only %}{% endif %}
-  {% else %}<p class="muted">No saved chats yet.</p>{% endif %}
+  {% else %}
+    <p class="muted">No saved chats yet.</p>
+    {% if not can_edit %}<a class="record-link" href="{% url 'core:search:results' case.pk %}?local_only=1">Search this case locally</a>{% endif %}
+  {% endif %}
   {% if thread %}<a class="record-link chat-history-all" href="{% url 'core:chat:list' case.pk %}#saved-chats">All saved chats {% include 'ui/components/icon.html' with name='chevron-right' %}</a>{% endif %}
 </section>

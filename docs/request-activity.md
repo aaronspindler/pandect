@@ -13,16 +13,22 @@ are outside its coverage. Collection is off by default.
 
 Active Django superusers with admin access can open **Request activity** in
 Django administration. History remains accessible when capture is turned off.
-Browse newest first or filter by a Pandect username or account UUID, exact
-client IP, complete versioned browser fingerprint, and inclusive UTC dates.
+Browse newest first or search by Pandect username, account UUID or exact
+client IP. Open **Filter by date or fingerprint** to add inclusive UTC dates
+or a complete versioned browser fingerprint. The section stays open after
+you search by date or fingerprint, and when a field needs correction.
+
 The account UUID continues to work after a rename or account deletion.
 Account searches include activity across signed-in sessions. History is
 installation-wide, including searches and uploads from every case.
 
-Check capture warnings above the results before interpreting gaps. Open a
-request from a filtered list and use the return control to restore the
-filters and page. These controls submit the search criteria by POST to keep
-them out of the address bar. Deletion is separate from browsing.
+Check capture warnings above the results before interpreting gaps. Expand
+**Fingerprint** in a result to inspect its full value, or select the UTC
+timestamp to open the request. Select an account, IP or fingerprint in the
+request details to find matching activity. **Back to filtered requests**
+restores the previous filters and page. Search criteria travel by POST to
+keep them out of the address bar. Deletion requires a separate confirmation
+showing the request, UTC timestamp and request ID.
 
 Open a request for its timestamp, method, endpoint and query, named route when
 resolved, protocol, incoming header pairs, authentication state and account UUID

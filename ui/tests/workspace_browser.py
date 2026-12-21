@@ -30,6 +30,61 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 body=f"Synthetic text {index}.",
             )
 
+    def test_back_restores_reading_position_without_moving_the_next_original(self):
+        source = TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Long original",
+            body="Synthetic field observations.\n" * 120,
+        )
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.goto(self.url("core:evidence:list", case_id=self.case.pk))
+                rows = page.locator(".evidence-row")
+                first = rows.first
+                first.focus()
+                first.press("ArrowDown")
+                expect(rows.nth(1)).to_be_focused()
+                rows.nth(1).press("ArrowUp")
+                expect(first).to_be_focused()
+                first.press("Enter")
+                title = page.locator(".evidence-reader h1")
+                expect(title).to_have_text(source.title)
+                reader = page.locator("#evidence-reader")
+                reader.evaluate("node => node.scrollTop = 620")
+                expect(reader).to_have_js_property("scrollTop", 620)
+                rows.nth(1).click()
+                expect(title).to_have_text("Record 26")
+                expect(reader).to_have_js_property("scrollTop", 0)
+                page.go_back()
+                expect(title).to_have_text(source.title)
+                expect(reader).to_have_js_property("scrollTop", 620)
+
+    def test_theme_survives_soft_and_full_visits_and_can_follow_the_system(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                page.emulate_media(color_scheme="light")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.goto(self.url("core:analysis:index", case_id=self.case.pk))
+                picker = page.get_by_role("combobox", name="Theme", exact=True)
+                picker.select_option("dark")
+                page.locator("#rail-evidence").click()
+                expect(page.locator("#evidence-records")).to_be_visible()
+                expect(page.locator("html")).to_have_css("color-scheme", "dark")
+                page.reload()
+                expect(picker).to_have_value("dark")
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.locator(".rail-menu:not([open]) > summary").press("Enter")
+                picker.select_option("light")
+                expect(page.locator("html")).to_have_css("color-scheme", "light")
+                page.emulate_media(color_scheme="dark")
+                expect(page.locator("html")).to_have_css("color-scheme", "light")
+                picker.select_option("system")
+                expect(page.locator("html")).not_to_have_attribute("data-theme")
+
     def test_tools_reader_paging_and_history(self):
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
@@ -63,7 +118,10 @@ class WorkspaceBrowserTests(BrowserTestCase):
                     page.evaluate("window.copied"),
                     info.locator("#evidence-checksum").inner_text(),
                 )
-                info.get_by_role("button", name="Close info").press("Enter")
+                close_info = info.locator(":scope > summary")
+                expect(close_info).to_have_accessible_name("Close info")
+                close_info.press("Enter")
+                expect(close_info).to_have_accessible_name("Info")
                 page.locator(".evidence-reader").evaluate(
                     "node => window.readerNode = node"
                 )
@@ -312,9 +370,7 @@ class WorkspaceBrowserTests(BrowserTestCase):
                     page.set_viewport_size({"width": width, "height": height})
                     self.sign_in(page)
                     page.goto(self.url("core:evidence:list", case_id=self.case.pk))
-                    search = page.get_by_role(
-                        "searchbox", name="Search evidence content"
-                    )
+                    search = page.get_by_role("searchbox", name="Filter evidence")
                     search.fill("Record")
                     page.wait_for_url("**/evidence/?q=Record")
                     page.get_by_role("link", name="Next page", exact=True).click()
@@ -458,7 +514,7 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 expect(date).to_have_value("2026-11-16")
                 pending.pop().continue_()
                 expect(
-                    page.get_by_role("heading", name="Case Tools", exact=True)
+                    page.get_by_role("heading", name="Case overview", exact=True)
                 ).to_be_visible()
                 expect(page).to_have_url(tools)
 
@@ -514,7 +570,7 @@ class WorkspaceBrowserTests(BrowserTestCase):
                     held.pop().continue_()
                 self.assertTrue(replacement.value.is_navigation_request())
                 expect(
-                    page.get_by_role("heading", name="Case Tools", exact=True)
+                    page.get_by_role("heading", name="Case overview", exact=True)
                 ).to_be_visible()
                 expect(page).to_have_url(changed)
 
@@ -534,7 +590,7 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 tools = self.url("core:analysis:index", case_id=self.case.pk)
                 page.goto(evidence)
                 rail_requests = hold_requests(page, tools)
-                rail = page.get_by_role("link", name="Case Tools", exact=True)
+                rail = page.get_by_role("link", name="Case overview", exact=True)
                 next_link = page.get_by_role("link", name="Next page", exact=True)
                 rows = page.locator("#evidence-records .evidence-row")
                 driver = page.locator("[data-workspace-status]")
@@ -578,9 +634,7 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 expect(rows).to_have_count(25)
                 with page.expect_request(tools):
                     rail.click()
-                evidence_filter = page.get_by_role(
-                    "searchbox", name="Search evidence content"
-                )
+                evidence_filter = page.get_by_role("searchbox", name="Filter evidence")
                 with page.expect_response(
                     lambda response: response.ok and "q=Record+04" in response.url
                 ):
@@ -679,9 +733,7 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 expect(rows).to_have_count(2)
                 page.goto(evidence_url + "?type=text&state=all&page=2")
                 filters = page.get_by_role("search", name="Evidence list filter")
-                filters.get_by_role("searchbox", name="Search evidence content").fill(
-                    "Record"
-                )
+                filters.get_by_role("searchbox", name="Filter evidence").fill("Record")
                 filters.get_by_role("button", name="Submit evidence search").press(
                     "Enter"
                 )

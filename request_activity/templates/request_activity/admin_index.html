@@ -1,10 +1,12 @@
 {% extends "admin/index.html" %}
 {% load request_activity_admin %}
 
-{% block content %}
+{% block object-tools %}
+  {{ block.super }}
   {% can_view_request_activity request.user as show_request_activity %}
   {% if show_request_activity %}
-    <p><a href="{% url 'request_activity' %}">Request activity</a></p>
+    <ul class="object-tools">
+      <li><a href="{% url 'request_activity' %}">Request activity</a></li>
+    </ul>
   {% endif %}
-  {{ block.super }}
 {% endblock %}

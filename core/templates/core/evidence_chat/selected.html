@@ -1,9 +1,5 @@
 <ul class="record-list chat-selected">
   {% for item in items %}
-  <li class="record-row"><div>
-    <a class="record-link" href="{{ item.url }}">{{ item.label }}</a>
-    <small>{{ item.detail }} · Version {{ item.version }}{% if item.date %} · {% if item.session %}Session started {% endif %}<time datetime="{{ item.date|date:'c' }}">{{ item.date|date:'j M Y, H:i T' }}</time>{% endif %}</small>
-    {% if item.gap %}<p class="chat-meta chat-coverage">{{ item.gap }}</p>{% endif %}
-  </div></li>
+  <li class="record-row">{% include "core/evidence_chat/choice_item.html" with item=item link=True only %}</li>
   {% endfor %}
 </ul>

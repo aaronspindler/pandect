@@ -61,8 +61,8 @@ window.PandectPage(signal => {
       if (!context) return;
       context.scale(scale, scale);
       const styles = getComputedStyle(waveform);
-      const accent = styles.getPropertyValue("--accent");
-      context.fillStyle = styles.getPropertyValue("--boundary");
+      const accent = styles.color;
+      context.fillStyle = styles.borderTopColor;
       const width = box.width / timeline.waveform.length;
       timeline.waveform.forEach((peak, index) => {
         const height = Math.max(2, peak * (box.height - 12));
@@ -275,6 +275,7 @@ window.PandectPage(signal => {
 
     const resize = new ResizeObserver(drawWaveform);
     resize.observe(waveform);
+    document.addEventListener("pandect:theme", drawWaveform, {signal});
     for (const query of ["(prefers-color-scheme: dark)", "(forced-colors: active)"]) {
       matchMedia(query).addEventListener("change", drawWaveform, {signal});
     }

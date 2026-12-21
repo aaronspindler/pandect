@@ -43,6 +43,7 @@ CASE_RESULT_LIMIT = 30
 
 class SearchForm(forms.Form):
     q = forms.CharField(
+        label="Search this case",
         max_length=200,
         strip=False,
         required=False,
@@ -146,7 +147,9 @@ def _rows(case, matches, query, params, *, literal=False):
         loc = found.locator
         url = passage_url(case, found, start, text, query)
         row = {
-            "title": loc["label"],
+            "title": f"Sighting group · {found.sighting_anchor}"
+            if found.sighting_anchor
+            else loc["label"],
             "url": citation_link(url, origin, case.pk, "Back to case search"),
             "label": kind_label(loc),
             "origin": exact.origin_label(loc),
@@ -162,19 +165,10 @@ def _rows(case, matches, query, params, *, literal=False):
                 if metadata and query.casefold() in metadata.casefold():
                     row.update(origin="Record details", excerpt=metadata[:360])
         if literal:
-            offset = start - loc.get("window_start", 0)
-            body_end = loc.get("metadata_start", 0) - 1
-            left = max(0, offset - 80)
-            right = left + 360
-            if start < body_end:
-                right = min(right, body_end - loc.get("window_start", 0))
+            row.update(exact.excerpt(found, start, text))
+            if start < loc.get("metadata_start", 0) - 1:
                 row["first_character"] = start + 1
                 row["last_character"] = start + len(text)
-            row.update(
-                excerpt=found.text[left:right],
-                match=text,
-                offset=offset - left,
-            )
         rows.append(row)
     return rows
 

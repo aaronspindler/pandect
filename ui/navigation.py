@@ -1,5 +1,6 @@
 """Navigation shared by searchable record lists and original readers."""
 
+import re
 from urllib.parse import urlencode
 
 from django.urls import reverse
@@ -20,13 +21,14 @@ def call_attachment_url(case_id, kind, evidence_id, attachment_id, *, query=None
     )
 
 
-def list_params(request):
+def list_params(request, *section_pages):
     values = {}
     query = request.GET.get("q", "").strip()[:200]
     if query:
         values["q"] = query
-    if request.GET.get("page", "").isdigit():
-        values["page"] = request.GET["page"]
+    for key in ("page", *section_pages):
+        if re.fullmatch(PAGE_PATTERN, request.GET.get(key, "")):
+            values[key] = request.GET[key]
     return values
 
 

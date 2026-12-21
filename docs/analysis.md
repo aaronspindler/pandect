@@ -4,7 +4,7 @@ New evidence queues [applicable checks](#retained-processing). Owners and
 editors can start and cancel work.
 Viewers inspect originals and results. Case permissions apply to workers,
 search, downloads and playback. See the
-[interface guide](interface-design.md#case-tools-processing-and-additional-analysis)
+[interface guide](interface-design.md#case-overview-processing-and-additional-analysis)
 for navigation.
 
 - [Review findings](#findings-and-related-records), [compare identifiers](#repeated-identifiers),
@@ -17,7 +17,7 @@ for navigation.
 
 ## Findings and related records
 
-**Case Tools → Latest records** previews up to three findings from the 40 most
+**Case overview → Latest records** previews up to three findings from the 40 most
 recent eligible runs with published results. The preview uses the result's save
 time and keeps the latest result per method and source or attachment.
 For automatic message leads, the saved comparison set determines which runs
@@ -40,6 +40,11 @@ entries still open the exact saved result. Ordinary extracted text remains
 searchable. Date mentions are available in **Chronology**, and inferred message
 groupings in **Conversations**.
 
+**Character offsets** in a finding or saved example use the retained range.
+The first character starts at zero and the end is excluded. Offsets 0–7 refer
+to the first seven characters. The **Characters** label in exact search results
+gives the same range as positions 1–7, including both ends.
+
 Review [image metadata and OCR](analysis-extraction.md#reviewing-image-metadata-and-ocr)
 in **Processing** or the evidence's **Analysis history**. OCR text remains
 searchable in case search.
@@ -59,8 +64,10 @@ one range, the reader explains why there is no highlight.
 **View cited evidence** opens the full citations,
 including multiple sources and extraction versions. A row with one cited
 message or observation can also link directly to its conversation or trip.
-From the finding, original or linked conversation, **Back to findings**
+From the finding, original, linked conversation or trip, **Back to findings**
 restores the search, sort, filters, page and row.
+When you follow a citation to compare sources or choose an address estimate,
+the return link stays available after you save a decision.
 **Mark important** saves the exact result in [Important](cases.md#important-items).
 The Important label follows that result and item in Findings and the evidence reader.
 
@@ -119,8 +126,8 @@ shows its playback interval and model uncertainty.
 
 ### Investigation graph
 
-Open **Case Tools → Investigation graph** to see which findings cite the same
-original. Each page checks up to six current findings and shows up to three
+Open **Investigation graph** in the case navigation to see which findings cite
+the same original. Each page checks up to six current findings and shows up to three
 citations per finding at a time. An original or call attachment appears once
 on the page even when several findings cite it. Matching names or checksums
 alone do not combine records. Narrative relationships stay in their own review
@@ -134,7 +141,8 @@ readings this can differ from the camera rotation in the full image reader.
 Multiple regions or an unknown orientation leave the preview unmarked.
 **Next source** and **Previous source** reach further citations. Use **Open
 original** for the full reader, then **Back to graph** to return to the same
-page and selected link. These links work with a keyboard and without JavaScript.
+page and selected link. **Close citation** returns to that link in the compact
+list, or the first link for the same finding when the source is beyond the first three. These links work with a keyboard and without JavaScript.
 
 The graph checks the saved identities and checksums of all required inputs,
 including those outside the page. An invalid reference withholds the finding.
@@ -146,7 +154,7 @@ source**. Browsing starts no analysis or hosted search.
 
 ### Repeated identifiers
 
-**Case Tools → Repeated identifiers** groups exact candidate emails, phones,
+**Findings → Repeated identifiers** groups exact candidate emails, phones,
 URLs, bare domains, explicit identifiers and [eligible single-line plate
 readings](analysis-extraction.md#vehicle-plate-candidates). Normalization
 preserves email local-part and identifier case, phone international-prefix
@@ -186,7 +194,7 @@ Archived or changed sources withhold that snapshot until they can be verified.
 
 ### Narrative relationships
 
-Open **Case Tools → Narrative relationships** or follow the link from
+Open **Findings → Narrative relationships** or follow the link from
 **Repeated identifiers**. Check each
 [suggested relationship](analysis-communications.md#suggest-narrative-relationships)
 against its quotation. Choose **Open source** to read the surrounding passage.
@@ -200,10 +208,27 @@ takes precedence, as it does for geographic review.
 
 ### Sighting groups
 
-Open **Case Tools → Sighting groups**. Owners and editors choose one anchor
+Open **Case overview → Sighting groups**. Owners and editors choose one anchor
 observation or image region, one to 12 direct connections, and up to 12
 supporting and 12 contrary records. Viewers can inspect the proposal and
 review history.
+
+Use the linked person or vehicle and the observed time to distinguish
+locations with the same title. An image shows its collection time. If a
+time is missing, a short record ID helps identify the source. **Back to
+anchor observations** restores the search and page locally.
+
+Use **Inspect record** to read a possible supporting or contrary record in
+a separate tab before choosing its role. Case search identifies a proposal by
+its cited anchor when available. Search and Evidence chat open the proposal
+directly. Saved
+connections show observation times from their verified sources. A short
+record ID distinguishes locations with missing times. From a cited original,
+choose **Back to sighting group**. After reviewing a proposal you can
+return to the person, findings list or local case search that led you there,
+even if another investigator recorded a decision while you were reviewing it.
+If the review changed, your decision stays unsaved. **Check the latest
+decision** takes you to the expanded history.
 
 Connections use the reported person or vehicle on location records, exact
 normalized plate candidates, or retained spatial group and co-location
@@ -220,8 +245,8 @@ available after verification. Start a new proposal to use newer comparisons.
 ## Evidence chat
 
 A verified owner or editor can ask a question when the Cloudflare destinations
-are configured and external services are enabled. In **Case Tools →
-Evidence chat**, write a question or choose an example to find passages, trace
+are configured and external services are enabled. Open **Evidence chat** in the
+case navigation. Write a question or choose an example to find passages, trace
 a timeline, or compare accounts. An example opens in the question box for
 editing. **Send** shares the question with current case members and starts the
 investigation. The composer identifies the external destination before sending.
@@ -286,6 +311,10 @@ Beside **Review scope**, select **Choose evidence**. Pick current document
 extractions (native text or OCR), saved sessions, findings or a combination.
 For a session, the first and last message numbers include both endpoints in
 the original saved order. Raw files and attachments are excluded.
+Finding choices distinguish **AI suggestion**, **Derived finding** and
+**Address estimate**. Use the cited original and short version ID to tell
+similar findings apart across pages, during review and in the saved chat.
+Check partial coverage before including an extraction or finding.
 
 Choose up to eight items covering at most 64 passages, messages and findings
 and 64,000 characters including source details. Each derived result can have
@@ -336,7 +365,7 @@ labels for hourly analysis.
 
 ### Check source independence
 
-Use **Case Tools → Analyze evidence → Check source independence** before
+Use **Case overview → Analyze evidence → Check source independence** before
 counting several accounts as corroboration. Choose two to eight active
 originals. Select a saved extraction to check both the original file and
 its wording. For a call, select a recording, supplied transcript or saved
@@ -424,8 +453,8 @@ counts, possible destinations and material before starting. An identical scope
 with the same execution settings and case policy can have one active request.
 Earlier results remain in
 history. For a method that needs a selection or interpretation, open **Analyze
-evidence** in Case Tools or Processing. Choose **All analysis methods** in Case
-Tools to filter the catalogue by evidence type. The chooser checks configured
+evidence** in Case overview or Processing. Choose **All analysis methods** in the
+overview to filter by evidence type or search available names and descriptions. The chooser checks configured
 routes without reading every source. Methods with a local variant remain
 available when external services are off. Unavailable methods are grouped
 by reason. Submission rechecks the selected sources and destination.
@@ -493,8 +522,9 @@ reported participant names, original quotations, export rows, and the provenance
 of transcripts, extractions, estimates and prior findings. **View cited evidence**
 near the finding title jumps to these links. **View in conversation** opens the
 cited text message in its direct conversation when available. **View trip** opens
-a saved trip that currently contains the cited vehicle observation. Each citation
-keeps its source link. Downloads retain saved wording and internal IDs.
+a saved trip that currently contains the cited vehicle observation. Use **Back to
+finding** from either view to return to that finding. Each citation keeps its
+source link. Downloads retain saved wording and internal IDs.
 Historical OCR keeps its [visible structure](analysis-extraction.md#visible-structure-in-images),
 and plate findings keep source regions, private crops and score warnings.
 

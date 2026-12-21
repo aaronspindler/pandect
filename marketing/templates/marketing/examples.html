@@ -1,11 +1,12 @@
 {% extends 'marketing/base.html' %}
 {% load static %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'marketing/stories.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'marketing/stories.css' %}">{% endblock %}
 {% block content %}
 <article class="marketing-story examples-directory">
   <header class="hero">
     <h1 id="investigations-heading">{{ page_copy.title }}</h1>
     <p>{{ page_copy.intro }}</p>
+    {% include 'marketing/section_links.html' with sections=page_copy.task_groups only %}
   </header>
   {% for group in page_copy.task_groups %}
     <section class="readsection example-task" id="{{ group.id }}" aria-labelledby="{{ group.id }}-heading">

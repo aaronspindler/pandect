@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from django.test import TestCase
 from django.urls import reverse
@@ -112,7 +113,9 @@ class DailyChronologyTests(EvidenceViewTestMixin, TestCase):
                 collected.pk,
             ],
         )
-        self.assertContains(response, "Collected")
+        self.assertContains(response, "Collected · Person location")
+        self.assertContains(response, "Reported person location observation")
+        self.assertContains(response, "Possible trip")
         self.assertContains(response, "North platform")
         self.assertContains(response, "Blair")
         for row in rows:
@@ -121,8 +124,17 @@ class DailyChronologyTests(EvidenceViewTestMixin, TestCase):
                     self.client.get(row["url"], follow=True).status_code, 200
                 )
         self.assertIn(f"instance={sessions[1].pk}", rows[3]["url"])
+        trip_row = rows[1]
         self.assertEqual(
-            rows[1]["url"], reverse("geo:trip_detail", args=(self.case.pk, trip.pk))
+            urlsplit(trip_row["url"]).path,
+            reverse("geo:trip_detail", args=(self.case.pk, trip.pk)),
+        )
+        self.assertContains(response, f'id="{trip_row["anchor"]}"')
+        trip_page = self.client.get(trip_row["url"])
+        self.assertContains(trip_page, "Back to daily timeline")
+        self.assertEqual(
+            trip_page.context["citation_back_url"],
+            f"{response.wsgi_request.get_full_path()}#{trip_row['anchor']}",
         )
 
     def test_day_boundaries_use_local_midnights_while_clock_switches_independently(

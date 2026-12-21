@@ -182,7 +182,7 @@ class CatalogueForm(FindingScopeForm):
         label="Search findings",
         required=False,
         max_length=200,
-        widget=forms.SearchInput,
+        widget=forms.SearchInput(attrs={"placeholder": "Search findings"}),
     )
     method = forms.ChoiceField(label="Method", required=False)
     sort = forms.ChoiceField(label="Sort by", required=False)

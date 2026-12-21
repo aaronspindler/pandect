@@ -541,9 +541,14 @@ def candidate_links(case, anchor):
         )
         for other in related:
             key = source_id({"kind": anchor.kind, "id": other.pk})
-            candidates.append(
-                selection.association(anchor, Source(key, anchor.kind, other))
-            )
+            pair = selection.association(anchor, Source(key, anchor.kind, other))
+            # Identify same-titled choices without changing the saved proposal format.
+            for endpoint, record in zip(
+                pair["endpoints"], (anchor.item, other), strict=True
+            ):
+                if record.observed_at:
+                    endpoint["observed_at"] = record.observed_at.isoformat()
+            candidates.append(pair)
     if anchor.kind == "image":
         plates = (
             finding_queryset(case, {"method": "plate_ocr"})

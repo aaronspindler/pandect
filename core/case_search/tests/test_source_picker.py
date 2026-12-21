@@ -118,6 +118,7 @@ class SourceSearchTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(list(options), [first])
         self.assertEqual(options[first][0], "Exact matches")
         self.assertIn("Airport pickup", options[first][1]["excerpt"])
+        self.assertContains(local, "<mark>Airport</mark> pickup")
         self.assertEqual(
             options[first][1]["url"],
             call_attachment_url(self.case.pk, "phone-call", call.pk, airport.pk),

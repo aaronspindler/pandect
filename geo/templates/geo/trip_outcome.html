@@ -3,7 +3,8 @@
 <header class="page-header"><h1>Trip unavailable</h1></header>
 <p class="notice" role="status">The trip may have changed. <a href="{{ back_url }}">Open current trips</a>.</p>
 {% else %}
-<a class="back-link" href="{{ back_url }}">Back to trips</a>
+{% if citation_back_url %}<a class="back-link" href="{{ citation_back_url }}">{{ citation_back_label }}</a>
+{% else %}<a class="back-link" href="{{ back_url }}">Back to trips</a>{% endif %}
 <header class="page-header">
   <h1>Possible trip</h1>
   <nav class="actions trip-jump-links" aria-label="On this page">
@@ -13,16 +14,5 @@
     {% if has_poi_section %}<a class="record-link" href="#poi-list">Points of interest</a>{% endif %}
   </nav>
 </header>
-<section class="content-section" aria-labelledby="trip-outcome-heading">
-  <div class="section-header">
-    <h2 id="trip-outcome-heading"><a href="{{ selected_trip.vehicle_url }}">{{ selected_trip.vehicle }}</a></h2>
-    <span class="muted">{{ selected_trip.minutes|floatformat:'-1' }} min elapsed · {{ selected_trip.source_count }} observations · {{ selected_trip.basis }}</span>
-  </div>
-  <div class="trip-route">
-    <div><span class="muted">First observation</span><a class="record-link" href="{{ selected_trip.start.url }}">{{ selected_trip.start.place }}</a><time datetime="{{ selected_trip.start.time|date:'c' }}">{{ selected_trip.start.time|date:'j M Y, H:i T' }}</time></div>
-    <span class="trip-arrow" aria-hidden="true">→</span>
-    <div><span class="muted">Last observation</span><a class="record-link" href="{{ selected_trip.end.url }}">{{ selected_trip.end.place }}</a><time datetime="{{ selected_trip.end.time|date:'c' }}">{{ selected_trip.end.time|date:'j M Y, H:i T' }}</time></div>
-  </div>
-</section>
 {% endif %}
 </div>

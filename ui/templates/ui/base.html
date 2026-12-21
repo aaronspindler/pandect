@@ -8,8 +8,11 @@
   <title>{% block title %}Investigation workspace{% endblock %} · Pandect</title>
   <link rel="icon" type="image/png" sizes="32x32" href="{% static 'ui/brand/favicon.png' %}">
   <link rel="apple-touch-icon" sizes="180x180" href="{% static 'ui/brand/apple-touch-icon.png' %}">
+  <script src="{% static 'ui/theme.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'ui/tokens.css' %}">
   <link rel="stylesheet" href="{% static 'ui/primitives.css' %}">
   <link rel="stylesheet" href="{% static 'ui/app.css' %}">
+  <link rel="stylesheet" href="{% static 'ui/navigation.css' %}">
   {% include 'ui/components/private_session.html' %}
   <script src="{% static 'ui/timezone.js' %}" data-automatic="{% if user.timezone %}false{% else %}true{% endif %}" data-method="{{ request.method }}"></script>
   <script src="{% static 'ui/page.js' %}" defer></script>
@@ -38,18 +41,24 @@
   {% if user.is_authenticated %}
   {% include "ui/components/navigation.html" %}
   {% else %}
-  <header class="global-header"><a class="wordmark" href="{% url 'marketing:home' %}" aria-label="Pandect">{% include 'ui/components/brand.html' %}</a><nav aria-label="Main navigation"><a href="{% url 'account_login' %}">Sign in</a>{% if allow_signups %}<a href="{% url 'account_signup' %}">Create account</a>{% endif %}</nav></header>
+  <header class="global-header">
+    <a class="wordmark" href="{% url 'marketing:home' %}" aria-label="Pandect">{% include 'ui/components/brand.html' %}</a>
+    {% include 'ui/components/theme_picker.html' %}
+    {% if request.resolver_match.url_name != 'account_login' and request.resolver_match.url_name != 'account_signup' and request.resolver_match.url_name != 'account_reset_password' %}
+      <nav aria-label="Main navigation"><a href="{% url 'account_login' %}">Sign in</a>{% if allow_signups %}<a href="{% url 'account_signup' %}">Create account</a>{% endif %}</nav>
+    {% endif %}
+  </header>
   {% endif %}
   <main id="main-content" class="main-content" tabindex="-1">
     {% if case %}
     <header class="case-header">
       {% if case_activity_versions %}{{ case_activity_versions|json_script:'case-activity-versions' }}{% endif %}
       <div class="case-identity">
-      {% block case_context %}<a class="case-context" href="{% url 'core:analysis:index' case.pk %}"><span class="muted">Case</span> <span class="case-context-name">{{ case.name|default:case }}</span></a>{% endblock %}
+      {% block case_context %}<a class="case-context" href="{% url 'core:analysis:index' case.pk %}"><span class="muted">Case</span> {% include 'ui/components/icon.html' with name='chevron-right' %}<span class="case-context-name">{{ case.name|default:case }}</span></a>{% endblock %}
       {% if case_role %}<span class="case-role">{% if case_role == 'viewer' %}Viewer · Read only{% else %}{{ case_role|capfirst }}{% endif %}</span>{% endif %}
       </div>
-      {% if is_owner %}<a class="case-settings-link" href="{% url 'cases:case_settings' case.pk %}"{% if request.resolver_match.view_name == 'cases:case_settings' %} aria-current="page"{% endif %}>{% include 'ui/components/icon.html' with name='settings' %}<span>Case settings</span></a>{% endif %}
       {% if case_role %}{% include 'ui/components/case_search.html' %}{% endif %}
+      {% if is_owner %}<a class="case-settings-link" aria-label="Case settings" data-tooltip="Case settings" title="Case settings" href="{% url 'cases:case_settings' case.pk %}"{% if request.resolver_match.view_name == 'cases:case_settings' %} aria-current="page"{% endif %}>{% include 'ui/components/icon.html' with name='settings' %}<span>Case settings</span></a>{% endif %}
     </header>
     <div class="actions" data-activity-feedback hidden>
       <span role="status" data-activity-message></span>

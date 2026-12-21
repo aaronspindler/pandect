@@ -2,7 +2,7 @@
 {% if links %}
   <div class="textlinks">
     {% for link in links %}
-      <a class="textlink" href="{% marketing_link link %}">{{ link.label }} <span aria-hidden="true">→</span></a>
+      <a class="textlink" href="{% marketing_link link %}">{{ link.label }} {% include 'ui/components/icon.html' with name='arrow-right' only %}</a>
     {% endfor %}
   </div>
 {% endif %}

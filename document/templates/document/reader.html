@@ -9,23 +9,26 @@
     {% include 'document/email_manifest.html' with manifest=preview.email_manifest only %}
     <div class="original-text" tabindex="0" role="region" aria-label="Decoded email text">{{ preview.text }}</div>
   {% elif preview.format == 'PDF' %}
+    <div class="document-page-controls">
     <nav class="actions" aria-label="Document pages">
-      {% if previous %}<a class="button button-secondary" href="{{ previous }}">Previous page</a>{% endif %}
+      {% if previous %}<a class="button button-secondary" href="{{ previous }}" aria-label="Previous page" data-tooltip="Previous page">{% include 'ui/components/icon.html' with name='chevron-left' %}<span>Previous</span></a>{% endif %}
       <span>Page {{ number }} of {{ preview.page_count }}</span>
-      {% if next %}<a class="button button-secondary" href="{{ next }}">Next page</a>{% endif %}
+      {% if next %}<a class="button button-secondary" href="{{ next }}" aria-label="Next page" data-tooltip="Next page"><span>Next</span>{% include 'ui/components/icon.html' with name='chevron-right' %}</a>{% endif %}
     </nav>
     <form method="get" action="#document-preview" class="document-page-form actions" aria-label="Go to document page">
       {% for name,value in page_fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
       <label for="document-page-number">Page number</label>
       <input type="number" name="document_page" id="document-page-number" value="{{ number }}" min="1" max="{{ preview.page_count }}" required inputmode="numeric">
-      <button class="button button-secondary" type="submit">Go to page</button>
+      <button class="button button-secondary" type="submit" aria-label="Go to page">Go <span>to page</span></button>
     </form>
+    </div>
     {% if marked %}
       <p>Marked on page {{ number }} · <strong>{{ selection }}</strong></p>
       {% include 'image/preview_region.html' with marked_preview=marked description='Original PDF page with the selected statement text marked' only %}
     {% else %}
       {% if unavailable %}<p class="notice">This statement reference could not be verified. Showing the page without a highlight.</p>{% endif %}
-      <img src="{% url 'core:evidence:document_page' case_id=case.pk evidence_id=item.pk page=number %}" data-record-label="Page {{ number }} of " alt="Page {{ number }} of {{ item.title }}" loading="lazy">
+      {% url 'core:evidence:document_page' case_id=case.pk evidence_id=item.pk page=number as preview_url %}
+      {% include "image/preview_frame.html" with src=preview_url title=item.title page=number only %}
     {% endif %}
   {% endif %}
 </section>

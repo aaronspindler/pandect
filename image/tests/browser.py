@@ -493,9 +493,10 @@ class ImagePreviewBrowserTests(CaseBrowserTestCase):
                 page.set_viewport_size({"width": 320, "height": 844})
                 self.sign_in(page)
                 page.goto(self.url("cases:case_detail", case_id=self.case.pk))
+                page.locator(".rail-menu > summary").press("Enter")
                 page.get_by_role("link", name="Images", exact=True).click()
                 expect(page).to_have_url(gallery)
-                page.get_by_text("Search and filters", exact=True).click()
+                expect(page.get_by_label("Search images")).to_be_visible()
                 page.get_by_label("State", exact=True).select_option("archived")
                 page.get_by_role("button", name="Apply filters", exact=True).press(
                     "Enter"
@@ -708,6 +709,9 @@ class ImageComparisonBrowserTests(CaseBrowserTestCase):
                     action.focus()
                     expect(action).to_be_focused()
                     action.press("Enter")
+                    self.check_previews(
+                        page.locator(".image-comparison-choices img"), 2
+                    )
                     poster = page.get_by_label("Image · Winter poster", exact=True)
                     start = page.get_by_role(
                         "button", name="Start analysis", exact=True

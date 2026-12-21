@@ -198,6 +198,32 @@ class CaseSearchBrowserTests(BrowserTestCase):
                     expect(progress.get_by_role("button")).to_have_count(0)
                     self.capture(page, engine, "coverage-progress")
 
+    def test_correcting_a_query_clears_the_preserved_search_error(self):
+        self.owner = self.make_user("search-recovery")
+        case = Case.objects.create(owner=self.owner, name="Transit")
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                page.goto(
+                    self.url("core:search:results", case_id=case.pk) + "?q=" + "x" * 201
+                )
+                query = page.locator("#case-search-query")
+                expect(query).to_have_attribute("aria-invalid", "true")
+                query.evaluate("node => window.preservedSearch = node")
+                query.fill("gate")
+                page.get_by_label("Whole words").check()
+                page.get_by_role("button", name="Apply filters").click()
+                expect(page.locator("#case-exact")).to_be_visible()
+                self.assertTrue(
+                    query.evaluate("node => window.preservedSearch === node")
+                )
+                expect(query).not_to_have_attribute("aria-invalid")
+                expect(query).to_have_attribute("aria-describedby", "case-search-scope")
+                expect(page.get_by_label("Whole words")).to_be_checked()
+                page.get_by_role("link", name="Clear filters").press("Enter")
+                expect(page.get_by_label("Whole words")).not_to_be_checked()
+                expect(query).to_have_value("gate")
+
     def test_search_status_and_filters(self):
         self.owner = self.make_user("search-owner")
         case = Case.objects.create(
@@ -305,7 +331,9 @@ class CaseSearchBrowserTests(BrowserTestCase):
                         ).press("Enter")
                         tools = page.get_by_role("main")
                         expect(
-                            tools.get_by_role("heading", name="Case Tools", exact=True)
+                            tools.get_by_role(
+                                "heading", name="Case overview", exact=True
+                            )
                         ).to_be_visible()
                         add = tools.get_by_role("link", name="Add evidence", exact=True)
                         author = editor if actor == viewer else actor

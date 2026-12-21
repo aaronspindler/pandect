@@ -1,7 +1,8 @@
 # Chronology
 
-**Case Tools → Chronology** opens the **Daily timeline** on the latest date with
-activity. Scroll down for older dates or up for newer dates, skipping empty days.
+In the case navigation, open **Chronology** to see the **Daily timeline** on the
+latest date with activity. Scroll down for older dates or up for newer dates,
+skipping empty days.
 **Go to date** opens the exact date, even if empty. **Older dates** and
 **Newer dates** also work without scroll loading.
 
@@ -13,20 +14,25 @@ its displayed local date, even when that date has two separate time intervals.
 A conversation or trip spanning both intervals appears once on that date.
 **Show UTC times** changes the clock while keeping the selected local day.
 
+On narrow screens, **Unplaced evidence** also includes time claims and
+**Date references** opens extracted dates.
 Use the Chronology views links to switch between the daily timeline, recorded
 chronology, unplaced evidence and time claims, and extracted date references.
 Opening **Recorded chronology** from a day sets both date filters to that day.
 While scrolling, use **Recorded events** beside a date to open that exact day.
 Switching back from a single-day range reopens that date. Both links keep your
 local or UTC display choice. **Back to daily timeline** returns from a linked
-original or conversation to the same day, page and entry.
+original, conversation or trip to the same day, page and entry.
 
 ## Reading a day
 
 Entries run earliest first, with 25 per page after grouping. Each links to its
 original or the saved grouping and supporting records. The timeline uses active
-evidence. A **Collected** entry dates acquisition. Its original also appears under
-**Unplaced evidence and time claims** when its event time is unknown.
+evidence. Open circles mark **Collected** entries for acquisition times. Filled
+circles mark other entries. Read the label beside each entry to distinguish
+a reported time from a grouping such as a possible trip. An original with a
+collection time but no known event time also appears under **Unplaced evidence
+and time claims**.
 
 | Entry | How to read it |
 | --- | --- |

@@ -126,7 +126,7 @@ class CaseCollaborationBrowserTests(CaseBrowserTestCase):
                 self.capture(page, engine, "case-create")
                 page.get_by_role("button", name="Create case", exact=True).click()
                 expect(
-                    page.get_by_role("heading", name="Case Tools", exact=True)
+                    page.get_by_role("heading", name="Case overview", exact=True)
                 ).to_be_visible()
                 case = self.db(Case.objects.get, name=name, owner=self.owner)
                 expect(page).to_have_url(
@@ -226,10 +226,8 @@ class CaseCollaborationBrowserTests(CaseBrowserTestCase):
                 )
 
                 page.goto(self.url("core:evidence:list", case_id=case.pk))
-                page.get_by_label("Search evidence content", exact=True).fill(
-                    "captured source"
-                )
-                page.get_by_label("Search evidence content", exact=True).press("Enter")
+                page.get_by_label("Filter evidence", exact=True).fill("captured source")
+                page.get_by_label("Filter evidence", exact=True).press("Enter")
                 expect(page.locator(".evidence-row")).to_have_count(1)
                 expect(page.locator(".evidence-row")).to_contain_text(title)
 
@@ -343,7 +341,9 @@ class CaseCollaborationBrowserTests(CaseBrowserTestCase):
                         self.url("core:analysis:index", case_id=case.pk)
                     )
                     expect(
-                        guest_page.get_by_role("heading", name="Case Tools", exact=True)
+                        guest_page.get_by_role(
+                            "heading", name="Case overview", exact=True
+                        )
                     ).to_be_visible()
                     expect(guest_page.locator(".case-context")).to_have_text(
                         "Case " + name

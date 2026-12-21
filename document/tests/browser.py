@@ -220,6 +220,46 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
                 expect(table.get_by_role("link", name="-12.30")).to_be_visible()
                 self.capture(page, capture, "statement-compare")
 
+    def test_long_pdf_name_and_zoom_preserve_the_original_and_page(self):
+        name = "Station_directory_" * 11 + "signed.pdf"
+        DocumentEvidence.objects.filter(pk=self.pdf.pk).update(
+            title=name, original_filename=name
+        )
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.goto(self.detail_url(self.pdf))
+                number = page.get_by_label("Page number", exact=True).bounding_box()
+                go = page.get_by_role("button", name="Go to page").bounding_box()
+                self.assertLess(abs(number["y"] - go["y"]), 4)
+                title = page.get_by_role("heading", level=1)
+                expect(title).to_have_text(name)
+                toggle = page.locator(".title-toggle")
+                expect(toggle).to_have_attribute("aria-expanded", "false")
+                expect(toggle).to_be_visible()
+                height = title.bounding_box()["height"]
+                toggle.press("Enter")
+                expect(toggle).to_have_attribute("aria-expanded", "true")
+                self.assertGreater(title.bounding_box()["height"], height)
+                toggle.press("Enter")
+                area = page.get_by_role("region", name="PDF page preview")
+                preview = area.get_by_role("img", name=f"Page 1 of {name}")
+                expect(preview).to_have_js_property("naturalWidth", 400)
+                expect(preview).to_be_in_viewport()
+                page.get_by_role("button", name="Zoom in").press("Enter")
+                expect(area).to_have_attribute("tabindex", "0")
+                area.focus()
+                area.press("ArrowRight")
+                page.wait_for_function(
+                    "document.querySelector('#image-viewer-viewport').scrollLeft > 0"
+                )
+                page.get_by_role("button", name="Reset to fit").press("Enter")
+                page.get_by_role("link", name="Next page", exact=True).press("Enter")
+                expect(
+                    area.get_by_role("img", name=f"Page 2 of {name}")
+                ).to_have_js_property("naturalWidth", 400)
+
     def test_pdf_text_and_recording_readers_without_javascript(self):
         for engine in self.engines:
             with (

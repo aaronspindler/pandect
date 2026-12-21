@@ -1,8 +1,43 @@
 window.PandectPage(signal => {
   "use strict";
+  const methods = document.querySelector("[data-method-filter]");
+  if (methods) {
+    const query = methods.querySelector("input");
+    const groups = document.querySelectorAll("#analysis-methods section");
+    const result = document.getElementById("method-count");
+    const filter = () => {
+      const terms = query.value.trim().toLowerCase().split(/\s+/);
+      let total = 0;
+      for (const group of groups) {
+        let matches = 0;
+        for (const choice of group.querySelectorAll("a")) {
+          const text = choice.textContent.toLowerCase();
+          choice.hidden = !terms.every(term => text.includes(term));
+          if (!choice.hidden) matches++;
+        }
+        group.hidden = !matches;
+        total += matches;
+      }
+      result.textContent = total ? total + " available method" + (total === 1 ? "" : "s") :
+        "No available methods match. Try a shorter search.";
+    };
+    methods.hidden = false;
+    query.addEventListener("input", filter, {signal});
+    filter();
+  }
   const form = document.querySelector("#analysis-selection");
+  if (!form) return;
+  const countSources = () => {
+    const link = form.querySelector("[data-selected-sources]");
+    if (!link) return;
+    const count = form.querySelectorAll('input[name="sources"]:checked, input[name="sources"][type=hidden]').length;
+    link.hidden = !count;
+    link.textContent = count + " selected · Continue";
+  };
+  form.addEventListener("change", countSources, {signal});
+  countSources();
   const workspace = window.PandectWorkspace;
-  if (!form || !workspace) return;
+  if (!workspace) return;
   const driver = document.querySelector("[data-workspace-status]");
   const loading = document.querySelector("[data-workspace-loading]");
 
@@ -57,6 +92,7 @@ window.PandectPage(signal => {
           for (const [element, replacement] of [[actions, freshActions], [picker, fresh]]) {
             htmx.swap(element, replacement.outerHTML, {swapStyle: "outerHTML", swapDelay: 0, settleDelay: 0});
           }
+          countSources();
           if (focus) document.getElementById(focus)?.focus({preventScroll: true});
           else if (focusPicker) {
             const query = search && document.getElementById("analysis-query");

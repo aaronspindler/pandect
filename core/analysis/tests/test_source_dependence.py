@@ -1,12 +1,14 @@
 """Contrary source reviews stay with one exact, authorized pair."""
 
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.http import Http404
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils.html import escape
 
 from cases.models import CaseMembership
 from core.analysis.navigation import finding_url, run_url
@@ -19,6 +21,7 @@ from core.analysis.tests.report_fixtures import ReportTestMixin
 from core.analysis.tests.test_gateway import CONFIG
 from core.analysis.tests.testing import external_grant_kwargs, mock_worker_operation
 from core.analysis.worker import process_run
+from core.evidence.citation_navigation import citation_link
 from core.models import AnalysisResult, AnalysisReview, AnalysisRun
 from document.models import DocumentEvidence
 from phone.models import (
@@ -223,6 +226,56 @@ class SourceDependenceTests(ReportTestMixin, TestCase):
         self.assertNotContains(reviewed, "Save decision")
         self.assertEqual(self.review(run).status_code, 403)
         self.assertEqual(run.result.reviews.count(), 2)
+
+    def test_pair_review_keeps_its_cited_origin_on_save_and_conflict(self):
+        run = self.complete(
+            f"text:{self.note('Notice').pk}", f"text:{self.note('Copy').pk}"
+        )
+        origin = reverse(
+            "core:search:results",
+            args=[self.case.pk],
+            query={"q": "ferry", "local_only": "1"},
+        )
+        reader = finding_url(self.case.pk, run.pk, 0)
+        link = citation_link(reader, origin, self.case.pk, "Back to case search")
+        page = self.client.get(link)
+        action = reverse(
+            "core:analysis:source_review",
+            args=[self.case.pk, run.pk],
+            query=page.context["review_query"] | {"finding": 1},
+        )
+        self.assertContains(page, f'action="{escape(action)}"')
+        self.assertContains(page, f'href="{escape(link)}">Cancel</a>')
+        decision = {"decision": "accepted", "comment": "Same notice"}
+        self.assertRedirects(self.client.post(action, decision), link)
+        conflict = self.client.post(action, decision)
+        self.assertContains(conflict, f'href="{escape(origin)}"', status_code=409)
+        self.assertContains(conflict, f'action="{escape(action)}"', status_code=409)
+        self.assertContains(
+            conflict, f'href="{escape(link)}">Cancel</a>', status_code=409
+        )
+
+    def test_review_keeps_url_text_in_filters_and_ignores_unsigned_returns(self):
+        run = self.complete(
+            f"text:{self.note('Notice').pk}", f"text:{self.note('Copy').pk}"
+        )
+        outside = "https://example.test/report?version=2#details"
+        filters = urlencode({"q": outside})
+        action = reverse(
+            "core:analysis:source_review",
+            args=[self.case.pk, run.pk],
+            query={"finding": 1, "source_return": outside, "return_findings": filters},
+        )
+        response = self.client.post(action, {"decision": "accepted", "comment": "Copy"})
+        self.assertRedirects(
+            response,
+            reverse(
+                "core:analysis:detail",
+                args=[self.case.pk, run.pk],
+                query={"page": 1, "finding": 1, "return_findings": filters},
+                fragment="finding-1",
+            ),
+        )
 
     def test_chains_and_cycles_never_propagate_review_or_imply_independence(self):
         tokens = [f"text:{self.note(str(i), f'Account {i}').pk}" for i in range(3)]

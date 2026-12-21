@@ -1,13 +1,12 @@
 {% extends 'ui/base.html' %}
-{% load tz %}
+{% load static chronology_times %}
 {% block title %}Chronology · {{ case }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'core/daily-chronology.css' %}">{% endblock %}
 {% block content %}
-<div class="detail-layout">
-  <div class="page-header">
-    <div><h1>Chronology</h1><p class="help-text">Times shown in {{ display_timezone }}</p></div>
-  </div>
+<div class="page-content chronology-view">
+  <header class="page-header"><h1>Chronology</h1></header>
   {% include 'core/evidence/_chronology_views.html' with active='recorded' %}
-  <details class="disclosure"{% if form.errors %} open{% endif %}><summary>Filter chronology{% if not form.errors %} · {{ form.summary|join:" · " }}{% endif %}</summary><div class="disclosure-body">
+  <details class="disclosure chronology-filter"{% if form.errors %} open{% endif %}><summary>Filter chronology{% if not form.errors %} · {{ form.summary|join:" · " }}{% endif %}</summary><div class="disclosure-body">
     <form method="get" class="filter-form" aria-label="Filter chronology">
       <p class="help-text">Date ranges apply to recorded timestamps in {{ account_timezone }}.</p>
       {% if show_utc %}<input type="hidden" name="clock" value="utc">{% endif %}
@@ -18,19 +17,21 @@
       <div class="actions"><button class="button button-primary" type="submit">Apply filters</button>{% if filters_applied or form.errors %}<a class="button button-secondary" href="{% url 'core:evidence:chronology' case.pk %}{% if show_utc %}?clock=utc{% endif %}">Clear filters</a>{% endif %}</div>
     </form>
   </div></details>
-  <section class="content-section" aria-labelledby="chronology-events">
+  <section class="chronology-results" aria-labelledby="chronology-events">
     <div class="section-header">
       <h2 id="chronology-events">{% if form.cleaned_data.category == 'acquired' %}Acquisition times{% else %}Recorded chronology{% endif %}</h2>
-      {% if account_timezone != 'UTC' %}
-      {% if show_utc %}<a class="record-link" href="{% querystring clock=None %}">Show local times</a>{% else %}<a class="record-link" href="{% querystring clock='utc' %}">Show UTC times</a>{% endif %}
-      {% endif %}
+      {% include 'core/evidence/_timeline_clock.html' %}
     </div>
-    {% if not form.errors %}<ol class="record-list">
-      {% for row in rows %}<li class="record-row"><div>
-        <a id="{{ row.anchor }}" data-workspace-anchor-focus class="record-link" href="{{ row.url }}">{{ row.title }}</a>
-        {% include 'core/evidence/_recorded_clock.html' %}
-        {% include 'geo/_chronology_journeys.html' %}
-      </div></li>
+    {% if not form.errors %}<ol class="day-timeline">
+      {% for row in rows %}
+      <li class="record-row day-row{% if row.event_label == 'Collected' %} is-collected{% endif %}">
+        <div class="day-time">{% timeline_time row.event_at display_timezone %}</div>
+        <div class="day-entry">
+          {% include 'core/evidence/_timeline_entry_heading.html' %}
+          {% include 'core/evidence/_recorded_clock.html' %}
+          {% include 'geo/_chronology_journeys.html' %}
+        </div>
+      </li>
       {% empty %}
       <li class="empty-state compact-empty">
         {% if form.cleaned_data.category == 'observed' %}

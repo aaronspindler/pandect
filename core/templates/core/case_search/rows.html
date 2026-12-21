@@ -1,10 +1,11 @@
 {% load search_matches %}
+{% partialdef excerpt %}{% if row.match %}{% if row.clipped_start %}…{% endif %}{% highlight_match row.excerpt row.offset row.match %}{% if row.clipped_end %}…{% endif %}{% elif query %}{{ row.excerpt|highlight_first_match:query }}{% else %}{{ row.excerpt }}{% endif %}{% endpartialdef %}
 {% partialdef hit %}
   <a class="case-search-hit" href="{{ row.url }}">
     {% if not passage.messages %}<strong>{{ row.title }}</strong>{% endif %}
     {% if row.message %}<span class="case-search-meta">{% include "core/case_search/message_details.html" with message=row.message only %}</span>{% endif %}
     <span class="case-search-meta">{% if passage.messages %}{{ row.title }} · {% endif %}{{ row.origin }}{% if row.message_metadata %} · Message metadata{% endif %}{% if row.first_character %} · Characters {{ row.first_character }}–{{ row.last_character }}{% endif %}</span>
-    <span class="case-search-excerpt">{% if row.match %}{% highlight_match row.excerpt row.offset row.match %}{% else %}{{ row.excerpt|highlight_first_match:query }}{% endif %}</span>
+    <span class="case-search-excerpt">{% partial excerpt %}</span>
   </a>
 {% endpartialdef %}
 <ul class="case-search-hits">

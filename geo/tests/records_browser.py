@@ -12,6 +12,8 @@ from playwright.sync_api import expect
 from cases.models import Case, CaseMembership
 from config.tests.browser_artifacts import capture_png
 from config.tests.browser_base import CaseBrowserTestCase
+from core.analysis.services import start_run
+from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
 from geo.models import (
     LocationEvidence,
@@ -19,10 +21,62 @@ from geo.models import (
     VehicleLocationEvidence,
 )
 from people.models import Person
+from phone.models import TextMessageEvidence
 from vehicle.models import Vehicle
 
 
 class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
+    def test_person_return_restores_the_page_chosen_in_the_other_section(self):
+        person = Person.objects.create(case=self.case, first_name="Riley")
+        message = TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            sender=person,
+            recipient=person,
+            title="Reported contacts",
+            body="\n".join(f"contact-{index}@example.test" for index in range(26)),
+        )
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "entities",
+            [{"kind": "text-message", "id": str(message.pk)}],
+        )
+        process_run(run.pk)
+        for index in range(25):
+            PersonLocationEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                person=person,
+                title=f"Reported visit {index}",
+                address=f"{index} Example Street",
+            )
+        profile = self.url("people:detail", case_id=self.case.pk, person_id=person.pk)
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                page.goto(profile + "?q=Riley&page=3")
+                page.get_by_role("link", name="Next evidence").press("Enter")
+                expect(page.locator("#related-evidence")).to_be_focused()
+                finding = page.locator(".analysis-finding-rows > li").first
+                anchor = finding.get_attribute("id")
+                finding.locator(".catalogue-title").press("Enter")
+                back = page.get_by_role("link", name="Back to person", exact=True)
+                back.press("Enter")
+                second = profile + "?q=Riley&page=3&evidence_page=2"
+                expect(page).to_have_url(second + "#" + anchor)
+                expect(finding).to_be_focused()
+                page.get_by_role("link", name="Next findings").press("Enter")
+                expect(page.locator("#related-findings")).to_be_focused()
+                evidence = page.locator(f"#evidence-text-message-{message.pk}")
+                evidence.press("Enter")
+                back.press("Enter")
+                expect(page).to_have_url(
+                    second + f"&findings_page=2#evidence-text-message-{message.pk}"
+                )
+                expect(evidence).to_be_focused()
+                expect(evidence).to_be_in_viewport()
+
     def test_filtering_a_long_roster_keeps_the_chosen_person(self):
         Person.objects.bulk_create(
             Person(case=self.case, first_name=f"Contact {number}")
@@ -139,27 +193,44 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                         expect(page.get_by_text(message, exact=False)).to_be_visible()
 
     def test_vehicle_workflow_responsive_keyboard_and_read_only_access(self):
+        activity_url = self.url("cases:activity", case_id=self.case.pk)
+
+        # Leaving a page mid-request can make WebKit report a cancelled case
+        # access check as a script error. Let each check finish before moving on.
+        def case_activity(request):
+            return request.url == activity_url
+
+        def follow(page, name):
+            with page.expect_request_finished(case_activity):
+                page.get_by_role("link", name=name, exact=True).press("Enter")
+
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.sign_in(page)
-                page.goto(self.url("cases:case_detail", case_id=self.case.pk))
+                page.set_viewport_size({"width": 390, "height": 844})
+                with page.expect_request_finished(case_activity):
+                    page.goto(self.url("cases:case_detail", case_id=self.case.pk))
                 expect(page).to_have_url(
                     self.url("core:analysis:index", case_id=self.case.pk)
                 )
                 expect(
-                    page.get_by_role("heading", name="Case Tools", exact=True)
+                    page.get_by_role("heading", name="Case overview", exact=True)
                 ).to_be_visible()
-                page.get_by_role("link", name="Vehicles", exact=True).click()
+                page.locator(".rail-menu > summary").press("Enter")
+                vehicles = page.get_by_role(
+                    "navigation", name="Case destinations"
+                ).get_by_role("link", name="Vehicles", exact=True)
+                vehicles.press("Enter")
+                expect(
+                    page.get_by_role("heading", name="Vehicles", exact=True)
+                ).to_be_visible()
+                page.set_viewport_size({"width": 1440, "height": 900})
                 expect(
                     page.get_by_role("navigation", name="Investigation").get_by_role(
-                        "link", name="Case Tools", exact=True
+                        "link", name="Case overview", exact=True
                     )
-                ).to_have_attribute("aria-current", "location")
-                expect(
-                    page.get_by_role(
-                        "navigation", name="Case destinations"
-                    ).get_by_role("link", name="Vehicles", exact=True)
-                ).to_have_attribute("aria-current", "location")
+                ).not_to_have_attribute("aria-current", re.compile(".+"))
+                expect(vehicles).to_have_attribute("aria-current", "location")
                 if engine == self.engines[0]:
                     expect(
                         page.get_by_role("heading", name="No vehicles yet")
@@ -202,7 +273,8 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                     )
                     self.capture(page, engine, f"vehicle-form-{width}-{height}")
                 page.get_by_role("button", name="Add vehicle", exact=True).click()
-                page.get_by_role("link", name="Open vehicle").click()
+                with page.expect_request_finished(case_activity):
+                    page.get_by_role("link", name="Open vehicle").click()
                 title = f"2020 Synthetic Motors Hatchback {engine}"
                 expect(
                     page.get_by_role("heading", name=title, exact=True)
@@ -213,7 +285,7 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                     license_plate=f"SYN-{engine}",
                 )
                 detail_url = page.url
-                page.get_by_role("link", name="Jump to date", exact=True).press("Enter")
+                follow(page, "Jump to date")
                 expect(page).to_have_url(
                     self.live_server_url
                     + reverse(
@@ -232,18 +304,15 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                 expect(
                     page.get_by_label(re.compile(r"^Jump to date \("))
                 ).to_be_visible()
-                page.goto(detail_url)
-                page.get_by_role(
-                    "link", name="Import vehicle locations", exact=True
-                ).press("Enter")
+                with page.expect_request_finished(case_activity):
+                    page.goto(detail_url)
+                follow(page, "Import vehicle locations")
                 expect(page.get_by_label("Vehicle", exact=True)).to_have_value(
                     str(vehicle.pk)
                 )
-                page.get_by_role("link", name="Cancel", exact=True).press("Enter")
+                follow(page, "Cancel")
                 expect(page).to_have_url(detail_url)
-                page.get_by_role("link", name="Add a location", exact=True).press(
-                    "Enter"
-                )
+                follow(page, "Add a location")
                 expect(page.get_by_label("Vehicle", exact=True)).to_have_value(
                     str(vehicle.pk)
                 )
@@ -261,13 +330,24 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                 expect(
                     page.get_by_text("Latest dated observation", exact=False)
                 ).to_be_visible()
+                # The new observation starts trip preparation and a second check.
+                expect(page.locator("#vehicle-trips")).to_have_attribute(
+                    "data-live-poll", "true"
+                )
                 observation_url = reverse(
                     "core:evidence:detail",
                     args=[self.case.pk, "vehicle-location", observation.pk],
                 )
-                expect(
-                    page.get_by_role("link", name="10 Example Street", exact=True)
-                ).to_have_attribute("href", observation_url)
+                latest = page.get_by_role("link", name="10 Example Street", exact=True)
+                expect(latest).to_have_attribute(
+                    "href",
+                    re.compile(rf"^{re.escape(observation_url)}\?source_return="),
+                )
+                with page.expect_request_finished(case_activity):
+                    latest.press("Enter")
+                follow(page, "Back to vehicle")
+                expect(page).to_have_url(detail_url + "#locations-heading")
+                expect(page.locator("#locations-heading")).to_be_focused()
                 for width, height in (
                     (1440, 900),
                     (1440, 1024),
@@ -298,15 +378,18 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                     self.enterContext,
                     indexed(self.case, [("record", "vehicle", vehicle.pk)]),
                 )
-                page.get_by_role("link", name="Back to vehicles").click()
+                with page.expect_request_finished(case_activity):
+                    page.get_by_role("link", name="Back to vehicles").click()
                 page.get_by_role("searchbox", name="Search vehicles").fill(
                     "no matching vehicle"
                 )
-                page.get_by_role("button", name="Search", exact=True).click()
+                with page.expect_request_finished(case_activity):
+                    page.get_by_role("button", name="Search", exact=True).click()
                 expect(
                     page.get_by_role("heading", name="No matching vehicles")
                 ).to_be_visible()
-                page.get_by_role("link", name="Clear filters").first.click()
+                with page.expect_request_finished(case_activity):
+                    page.get_by_role("link", name="Clear filters").first.click()
                 for width, height in ((1440, 900), (390, 844), (320, 844)):
                     page.set_viewport_size({"width": width, "height": height})
                     self.assertLessEqual(
@@ -489,3 +572,15 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                     self.db(record.refresh_from_db)
                     self.assertEqual(record.source, updated_source)
                     self.assertEqual(hashlib.sha256(content).hexdigest(), record.sha256)
+                    if kind == "person-location":
+                        profile = self.url(
+                            "people:detail", case_id=self.case.pk, person_id=person.pk
+                        )
+                        page.goto(profile + "?q=Alex&page=1")
+                        row = f"#evidence-person-location-{record.pk}"
+                        page.locator(row).press("Enter")
+                        page.get_by_role(
+                            "link", name="Back to person", exact=True
+                        ).press("Enter")
+                        expect(page).to_have_url(profile + "?q=Alex&page=1" + row)
+                        expect(page.locator(row)).to_be_in_viewport()

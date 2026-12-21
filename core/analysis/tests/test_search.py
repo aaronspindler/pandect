@@ -59,7 +59,9 @@ class ExtractedSearchTests(EvidenceViewTestMixin, TestCase):
         with indexed(self.case, sources):
             url = self.url("list")
             valid = self.client.get(url, {"q": "needle in extracted"})
-            self.assertContains(valid, "Synthetic needle in extracted content")
+            self.assertContains(
+                valid, "Synthetic <mark>needle in extracted</mark> content", count=2
+            )
             # Collection filters are local. The peer's retained extraction also
             # matches even though only the first passage is indexed remotely.
             rows = {r["id"]: r for r in valid.context["rows"]}

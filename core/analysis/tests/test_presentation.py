@@ -81,7 +81,7 @@ class AnalysisPresentationTests(EvidenceViewTestMixin, TestCase):
         self.assertIn("&lt;script&gt;source wording&lt;/script&gt;", content)
         self.assertNotIn("<script>", content)
         self.assertIn(self.source.url, content)
-        self.assertIn("Characters 2–10", content)
+        self.assertIn("Character offsets 2–10", content)
         self.assertIn("None observed", content)
         self.assertNotIn(self.source.id, content)
         self.assertNotIn("source_measurement", content)

@@ -66,6 +66,21 @@ class ScreenshotReviewViewTests(EvidenceViewTestMixin, TestCase):
             response = self.client.get(self.upload())
             self.assertContains(response, "Screenshot processing is unavailable")
             self.assertNotContains(response, "Preparation sends image previews to")
+            self.assertNotContains(response, "Prepare message review")
+            self.assertNotContains(response, 'type="file"')
+            image_url = reverse(
+                "core:evidence:create", args=[self.case.pk], query={"kind": "image"}
+            )
+            self.assertContains(response, f'href="{image_url}"')
+            self.assertEqual(self.client.get(image_url).status_code, 200)
+            settings_url = reverse(
+                "cases:case_settings", args=[self.case.pk], fragment="ai-processing"
+            )
+            self.assertNotContains(response, f'href="{settings_url}"')
+            self.login("owner")
+            self.assertContains(
+                self.client.get(self.upload()), f'href="{settings_url}"'
+            )
 
     def review(self, run_id, **query):
         return reverse(

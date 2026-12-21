@@ -7,6 +7,7 @@ from itertools import groupby
 
 from django.db.models import Count, Q
 from django.db.models.functions import Greatest, Least
+from django.template.defaultfilters import pluralize
 
 from core.analysis.reporting import (
     BATCH_SIZE,
@@ -201,8 +202,9 @@ def call_report(
         )
     return {
         "summary": (
-            f"{total} selected call records, with {known_count} known "
-            "reported durations. Recorded hour counts use UTC."
+            f"{total} selected call record{pluralize(total)} · "
+            f"{known_count} known reported duration{pluralize(known_count)}. "
+            "Recorded hour counts use UTC."
         ),
         "metrics": metrics,
         "items": items,

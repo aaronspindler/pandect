@@ -1,15 +1,27 @@
 {% extends "ui/base.html" %}
 {% load static %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'geo/trips.css' %}">{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'geo/trips.css' %}">
+<link rel="stylesheet" href="{% static 'cases/records.css' %}">
+{% endblock %}
 {% block title %}{{ vehicle }} · {{ case }}{% endblock %}
 {% block content %}
-<div class="detail-layout">
+<div class="page-content record-profile">
 {% if citation_back_url %}<a class="back-link" href="{{ citation_back_url }}">{{ citation_back_label }}</a>{% endif %}
-<p class="breadcrumb"><a href="{% url 'vehicle:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to vehicles</a></p>
-<div class="page-header"><div><p class="eyebrow">Vehicle</p>{% partialdef heading inline %}<h1 id="record-title" data-record-part>{{ vehicle }}</h1>{% endpartialdef %}</div>{% if can_edit %}<div class="actions"><a data-quick-form class="button button-secondary" href="{% url 'vehicle:edit' case_id=case.pk vehicle_id=vehicle.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Edit vehicle</a><a class="button button-secondary" href="{% url 'geo:vehicle_import_upload' case_id=case.pk %}?vehicle={{ vehicle.pk }}{% if list_query %}&amp;return_vehicles={{ list_query|urlencode }}{% endif %}">Import vehicle locations</a><a class="button button-primary" href="{% url 'core:evidence:create' case_id=case.pk %}?kind=vehicle-location&amp;vehicle={{ vehicle.pk }}">Add a location</a></div>{% endif %}</div>
+<a class="back-link" href="{% url 'vehicle:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to vehicles</a>
+<div class="page-header">
+  <div class="profile-name">{% include 'ui/components/icon.html' with name='car' only %}{% partialdef heading inline %}<h1 id="record-title" data-record-part>{{ vehicle }}</h1>{% endpartialdef %}</div>
+  {% if can_edit %}<div class="actions">
+    <a data-quick-form class="button button-secondary" href="{% url 'vehicle:edit' case_id=case.pk vehicle_id=vehicle.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Edit vehicle</a>
+    <a class="button button-secondary" href="{% url 'geo:vehicle_import_upload' case_id=case.pk %}?vehicle={{ vehicle.pk }}{% if list_query %}&amp;return_vehicles={{ list_query|urlencode }}{% endif %}">Import vehicle locations</a>
+    <a class="button button-primary" href="{% url 'core:evidence:create' case_id=case.pk %}?kind=vehicle-location&amp;vehicle={{ vehicle.pk }}">{% include 'ui/components/icon.html' with name='plus' only %} Add a location</a>
+  </div>{% endif %}
+</div>
+<div class="profile-columns">
+<div class="profile-facts">
 {% partialdef details inline %}<div id="record-details" data-record-part>
 {% if vehicle.color or vehicle.license_plate or vehicle.vin %}
-<section class="content-section" aria-labelledby="vehicle-heading"><h2 id="vehicle-heading">Reported vehicle details</h2>
+<section aria-labelledby="vehicle-heading"><h2 id="vehicle-heading">Reported vehicle details</h2>
   <dl class="metadata-grid">
     {% if vehicle.color %}<div><dt>Color</dt><dd>{{ vehicle.color }}</dd></div>{% endif %}
     {% if vehicle.license_plate %}<div><dt>License plate</dt><dd>{{ vehicle.license_plate }}</dd></div>{% endif %}
@@ -18,35 +30,9 @@
 </section>
 {% else %}<p class="muted">No identifiers or color recorded.</p>{% endif %}
 </div>{% endpartialdef %}
-<section class="content-section" aria-labelledby="locations-heading">
-  <h2 id="locations-heading">Reported locations</h2>
-  {% if latest_observation %}
-  <p class="muted">Latest dated observation · <time datetime="{{ latest_observation.observed_at|date:'c' }}">{{ latest_observation.observed_at|date:'j M Y, H:i:s T' }}</time></p>
-  <a class="record-link" href="{% url 'core:evidence:detail' case_id=case.pk kind='vehicle-location' evidence_id=latest_observation.pk %}">
-    {% if latest_observation.address.strip %}{{ latest_observation.address|truncatechars:160 }}{% else %}{{ latest_observation.latitude }}, {{ latest_observation.longitude }}{% endif %}
-  </a>
-  {% elif locations %}<p class="muted">The recorded locations have no observation times.</p>
-  {% else %}<p class="muted">No active locations for this vehicle.</p>{% endif %}
-  {% if locations %}
-  <details class="disclosure"{% if request.GET.locations_page %} open{% endif %}>
-    <summary>Show observations · {{ locations.paginator.count }}</summary>
-    <p class="muted">Showing {{ locations.start_index }}–{{ locations.end_index }} of {{ locations.paginator.count }}.</p>
-    <ul class="record-list">
-      {% for location in locations %}
-      <li class="record-row">
-        <div><a class="record-link" href="{% url 'core:evidence:detail' case_id=case.pk kind='vehicle-location' evidence_id=location.pk %}">{{ location.title }}</a>
-          <p class="muted">{% if location.observed_at %}<time datetime="{{ location.observed_at|date:'c' }}">{{ location.observed_at|date:'j M Y, H:i:s T' }}</time>{% else %}No observation time{% endif %}</p>
-        </div>
-      </li>
-      {% endfor %}
-    </ul>
-    {% include 'ui/components/pagination.html' with page=locations label='Vehicle observation pages' query=request.GET parameter='locations_page' anchor='locations-heading' item_label='observations' only %}
-  </details>
-  {% endif %}
-</section>
 {% if imports %}
 <details class="disclosure"{% if request.GET.imports_page %} open{% endif %}>
-  <summary id="vehicle-imports">Location imports · {{ imports.paginator.count }}</summary>
+  <summary id="vehicle-imports" data-workspace-anchor-focus>Location imports · {{ imports.paginator.count }}</summary>
   <ul class="record-list">{% for batch in imports %}<li class="record-row">
     <a class="record-link" href="{% url 'geo:vehicle_import_review' case.pk batch.pk %}?vehicle={{ vehicle.pk }}{% if list_query %}&amp;return_vehicles={{ list_query|urlencode }}{% endif %}">{{ batch.document.original_filename }}</a>
     <span>{{ batch.get_status_display }}{% if batch.document.is_archived %} · Archived{% endif %}</span>
@@ -54,15 +40,6 @@
   {% include 'ui/components/pagination.html' with page=imports parameter='imports_page' label='Location import pages' query=request.GET anchor='vehicle-imports' only %}
 </details>
 {% endif %}
-{% if trip_report.pending or trip_report.processing_pending or trip_report.needs_prepare %}{% include 'ui/components/live_updates.html' %}{% endif %}
-{% partialdef live inline %}
-<section id="vehicle-trips" data-live-region data-live-poll="{{ trip_report.processing_pending|yesno:'true,false' }}" class="content-section" aria-labelledby="trips-heading">
-<div class="section-header"><h2 id="trips-heading">Trips</h2><a class="record-link" href="{% url 'geo:case_map' case.pk %}?vehicle_id={{ vehicle.pk }}{% if not more_trips %}#id_day{% endif %}">{% if more_trips %}See all trips{% else %}Jump to date{% endif %}</a></div>
-{% if more_trips %}<p class="muted">Showing the five most recent possible trips.</p>{% endif %}
-{% include 'geo/analysis/trips.html' with hide_vehicle=True %}
-</section>
-{% endpartialdef %}
-
 <details class="disclosure">
 <summary>Record details</summary>
 {% partialdef history inline %}<div class="disclosure-body" id="record-history" data-record-part>
@@ -76,6 +53,55 @@
 <dl class="metadata-grid"><div><dt>Created</dt><dd><time datetime="{{ vehicle.created_at|date:'c' }}">{{ vehicle.created_at|date:"j M Y, H:i T" }}</time></dd></div><div><dt>Updated</dt><dd><time datetime="{{ vehicle.updated_at|date:'c' }}">{{ vehicle.updated_at|date:"j M Y, H:i T" }}</time></dd></div></dl>
 </div>{% endpartialdef %}
 </details>
+</div>
+<div class="profile-related">
+<section aria-labelledby="locations-heading">
+  <div class="section-header">
+    <h2 id="locations-heading" tabindex="-1" data-workspace-anchor-focus>Reported locations</h2>
+    {% if trip_report.items %}<a class="record-link" href="#vehicle-trips">Trips · {{ trip_report.page_obj.paginator.count }}</a>{% endif %}
+  </div>
+  {% if latest_observation %}
+  <div class="profile-latest">
+    {% include 'ui/components/icon.html' with name='map-pin' only %}
+    <div>
+      <a class="record-link" href="{{ latest_observation.url }}">{% if latest_observation.address.strip %}{{ latest_observation.address|truncatechars:160 }}{% else %}{{ latest_observation.latitude }}, {{ latest_observation.longitude }}{% endif %}</a>
+      <p class="muted">Latest dated observation · <time datetime="{{ latest_observation.observed_at|date:'c' }}">{{ latest_observation.observed_at|date:'j M Y, H:i:s T' }}</time></p>
+    </div>
+  </div>
+  {% elif locations %}<p class="muted">The recorded locations have no observation times.</p>
+  {% else %}<p class="muted">No active locations for this vehicle.</p>{% endif %}
+  {% if locations %}
+  <details class="disclosure"{% if request.GET.locations_page %} open{% endif %}>
+    <summary>Show observations · {{ locations.paginator.count }}</summary>
+    <p class="muted">Showing {{ locations.start_index }}–{{ locations.end_index }} of {{ locations.paginator.count }}.</p>
+    <ul class="record-list">
+      {% for location in locations %}
+      <li id="observation-{{ location.pk }}" tabindex="-1" data-workspace-anchor-focus>
+        <a class="collection-row" href="{{ location.url }}">
+          {% include 'ui/components/icon.html' with name='map-pin' only %}
+          <span class="collection-row-content">
+            <strong class="collection-row-title">{{ location.title }}</strong>
+            <span class="collection-row-meta">{% if location.observed_at %}<time datetime="{{ location.observed_at|date:'c' }}">{{ location.observed_at|date:'j M Y, H:i:s T' }}</time>{% else %}No observation time{% endif %}{% if location.address.strip and location.address != location.title %} · {{ location.address|truncatechars:160 }}{% endif %}</span>
+          </span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% include 'ui/components/pagination.html' with page=locations label='Vehicle observation pages' query=request.GET parameter='locations_page' anchor='locations-heading' item_label='observations' only %}
+  </details>
+  {% endif %}
+</section>
+{% if trip_report.pending or trip_report.processing_pending or trip_report.needs_prepare %}{% include 'ui/components/live_updates.html' %}{% endif %}
+{% partialdef live inline %}
+<section id="vehicle-trips" tabindex="-1" data-workspace-anchor-focus data-live-region data-live-poll="{{ trip_report.processing_pending|yesno:'true,false' }}" class="content-section" aria-labelledby="trips-heading">
+<div class="section-header"><h2 id="trips-heading">Trips</h2><a class="record-link" href="{% url 'geo:case_map' case.pk %}?vehicle_id={{ vehicle.pk }}{% if not more_trips %}#id_day{% endif %}">{% if more_trips %}See all trips{% else %}Jump to date{% endif %}</a></div>
+{% if more_trips %}<p class="muted">Showing the five most recent possible trips.</p>{% endif %}
+{% include 'geo/analysis/trips.html' with hide_vehicle=True %}
+</section>
+{% endpartialdef %}
+
+</div>
+</div>
 {% if is_owner %}<div class="danger-section"><a class="button button-danger" href="{% url 'vehicle:delete' case_id=case.pk vehicle_id=vehicle.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Delete vehicle</a></div>{% endif %}
 </div>
 {% endblock %}

@@ -1,0 +1,14 @@
+<figure class="evidence-image-preview image-viewer" data-image-preview{% if page %} data-preview-caption="PDF preview"{% elif resized %} data-preview-caption="Resized preview"{% endif %}>
+  <div class="actions image-viewer-controls" data-image-viewer-controls hidden>
+    <button type="button" class="button button-secondary" data-image-zoom="out" aria-label="Zoom out" data-tooltip="Zoom out" aria-controls="image-viewer-viewport" aria-disabled="true">{% include 'ui/components/icon.html' with name='zoom-out' %}</button>
+    <button type="button" class="button button-secondary" data-image-zoom="in" aria-label="Zoom in" data-tooltip="Zoom in" aria-controls="image-viewer-viewport">{% include 'ui/components/icon.html' with name='zoom-in' %}</button>
+    <button type="button" class="button button-secondary" data-image-zoom="fit" aria-controls="image-viewer-viewport" aria-disabled="true">{% include 'ui/components/icon.html' with name='maximize' %} Reset to fit</button>
+    <span class="muted" role="status" data-image-zoom-status>Fit</span>
+  </div>
+  <div class="image-viewer-viewport" id="image-viewer-viewport" data-image-viewer-viewport role="region" aria-label="{% if page %}PDF page preview{% else %}Image preview{% endif %}">
+    {% partialdef prefix %}{% if page %}Page {{ page }} of {% else %}Image preview of {% endif %}{% endpartialdef %}
+    <img src="{{ src }}" data-record-label="{% partial prefix %}" alt="{% partial prefix %}{{ title }}" decoding="async" aria-describedby="image-preview-caption">
+  </div>
+  <p class="muted image-viewer-pan" id="image-viewer-pan" hidden>Scroll or use arrow keys in the image area to pan.</p>
+  <figcaption id="image-preview-caption" aria-live="polite">{% if page %}PDF preview{% elif resized %}Resized preview{% else %}Preview{% endif %}</figcaption>
+</figure>

@@ -1,5 +1,7 @@
 """Short workspace forms keep the investigator at the originating record."""
 
+import sys
+
 from django.utils import timezone
 from playwright.sync_api import expect
 
@@ -26,7 +28,7 @@ class QuickFormBrowserTests(BrowserTestCase):
                 self.sign_in(page)
                 page.goto(listing)
                 stalled = []
-                rail = page.get_by_role("link", name="Case Tools", exact=True)
+                rail = page.get_by_role("link", name="Case overview", exact=True)
                 destination = rail.evaluate("link => link.href")
 
                 def hold(route, _request, stalled=stalled):
@@ -83,7 +85,48 @@ class QuickFormBrowserTests(BrowserTestCase):
                     page.get_by_role("heading", name="No matching evidence")
                 ).to_be_visible()
                 expect(trigger).to_be_focused()
+                expect(page.locator(".quick-save-feedback")).to_be_visible()
                 self.assertTrue(page.evaluate("window.originalNode.isConnected"))
+
+    def test_keyboard_leaves_info_and_returns_from_its_nested_edit(self):
+        source = TextEvidence.objects.create(
+            case=self.case, uploaded_by=self.owner, title="Gate", body="Gate record"
+        )
+        url = self.url(
+            "core:evidence:detail",
+            case_id=self.case.pk,
+            kind="text",
+            evidence_id=source.pk,
+        )
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                page.set_viewport_size({"width": 320, "height": 780})
+                page.goto(url)
+                modifier = (
+                    "Alt+" if engine == "webkit" and sys.platform == "darwin" else ""
+                )
+                info = self.open_evidence_panel(page, "info")
+                info.locator("summary").first.press(modifier + "Shift+Tab")
+                expect(info).to_have_js_property("open", False)
+                expect(
+                    page.get_by_role("link", name="Download original")
+                ).to_be_focused()
+                self.open_evidence_panel(page, "info")
+                edit = info.get_by_role("link", name="Edit details")
+                edit.press("Enter")
+                dialog = page.get_by_role("dialog")
+                title = dialog.get_by_label("Title", exact=True)
+                expect(title).to_be_focused()
+                expect(
+                    dialog.get_by_role("button", name="Save changes")
+                ).to_be_in_viewport()
+                title.press("Escape")
+                expect(dialog).not_to_be_visible()
+                expect(edit).to_be_focused()
+                info.locator("a, button").last.press(modifier + "Tab")
+                expect(info).to_have_js_property("open", False)
+                expect(page.locator(".evidence-more > summary")).to_be_focused()
 
     def test_person_edit_preserves_draft_focus_and_location(self):
         for engine in self.engines:
@@ -177,7 +220,7 @@ class QuickFormBrowserTests(BrowserTestCase):
                 self.capture(page, engine, "add-note-mobile")
                 dialog.get_by_role("button", name="Add note").click()
                 expect(
-                    row.get_by_role("link", name=f"Notes for {source.title} (1)")
+                    row.get_by_role("link", name=f"Notes · 1 for {source.title}")
                 ).to_be_visible()
                 expect(trigger).to_be_focused()
                 expect(page).to_have_url(url)

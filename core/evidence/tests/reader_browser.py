@@ -39,7 +39,8 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
         # Leave room for the 3px focus ring and its 2px offset, including
         # when the menu scrolls independently at enlarged text sizes.
         edges = field.evaluate("""field => {
-            const panel = field.closest(".evidence-filter-panel")
+            const panel = field
+                .closest(".evidence-filter-panel, .evidence-list-toolbar")
                 .getBoundingClientRect();
             const box = field.getBoundingClientRect();
             return [box.left - Math.max(0, panel.left),
@@ -67,7 +68,7 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                     page.goto(url)
                     toolbar = page.locator(".evidence-list-toolbar")
                     local = toolbar.get_by_role(
-                        "searchbox", name="Search evidence content", exact=True
+                        "searchbox", name="Filter evidence", exact=True
                     )
                     expect(local).to_be_visible()
                     local.focus()
@@ -115,6 +116,10 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                     )
                     mark = page.locator("mark#cited-passage")
                     expect(mark).to_have_text("Synthetic")
+                    expect(panel).to_be_hidden()
+                    expect(
+                        toolbar.locator(".applied-evidence-filters")
+                    ).to_contain_text("Text")
                     clear = toolbar.get_by_role("link", name="Clear filters")
                     clear.focus()
                     self.assert_filter_focus(clear)
@@ -178,17 +183,20 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                     navigation.get_by_role("link", name="Evidence", exact=True)
                 ).to_have_attribute("aria-current", "page")
                 tools_link = navigation.get_by_role(
-                    "link", name="Case Tools", exact=True
+                    "link", name="Case overview", exact=True
                 )
                 tools_link.focus()
                 tools_link.press("Enter")
                 expect(
-                    page.get_by_role("heading", name="Case Tools", exact=True)
+                    page.get_by_role("heading", name="Case overview", exact=True)
                 ).to_be_visible()
-                explore = page.get_by_role("navigation", name="Explore case")
+                menu = page.locator(".rail-menu > summary")
+                menu.press("Enter")
+                explore = page.get_by_role("navigation", name="Case destinations")
                 expect(
                     explore.get_by_role("link", name="Trips", exact=True)
                 ).to_be_visible()
+                menu.press("Enter")
                 case_details = page.get_by_role("region", name="Case details")
                 expect(case_details).to_have_count(1)
                 expect(
@@ -236,7 +244,7 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                 page.set_viewport_size({"width": 1440, "height": 900})
                 expect(
                     page.get_by_role("navigation", name="Investigation").get_by_role(
-                        "link", name="Case Tools", exact=True
+                        "link", name="Case overview", exact=True
                     )
                 ).to_be_visible()
                 expect(summary).to_be_hidden()
@@ -254,7 +262,13 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                 expect(page.locator("#evidence-reader")).to_be_visible()
                 self.assertIn("state=all", page.url)
                 expect(summary).to_be_visible()
+                expect(state).to_be_hidden()
+                expect(page.locator(".applied-evidence-filters")).to_contain_text(
+                    "Active and archived"
+                )
+                summary.press("Enter")
                 expect(state).to_be_visible()
+                expect(state).to_have_value("all")
                 summary.press("Enter")
                 expect(state).to_be_hidden()
                 expect(page.locator(".evidence-list-pane")).to_be_visible()

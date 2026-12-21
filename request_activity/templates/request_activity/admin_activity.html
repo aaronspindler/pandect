@@ -4,47 +4,54 @@
 {% block extrastyle %}
   {{ block.super }}
   <link rel="stylesheet" href="{% static 'request_activity/history.css' %}" {% csp_nonce_attr %}>
-  <link rel="stylesheet" href="{% static 'admin/css/forms.css' %}" {% csp_nonce_attr %}>
-  <link rel="stylesheet" href="{% static 'admin/css/changelists.css' %}" {% csp_nonce_attr %}>
+{% endblock %}
+
+{% block content_subtitle %}
+  <p>Installation-wide history includes anonymous requests and activity from every case.</p>
 {% endblock %}
 
 {% block content %}
 {% timezone "UTC" %}
 <div id="content-main" class="request-history">
   {% if page %}{% if not capture_enabled or gaps or capture.stale or not capture or capture.queued_count %}
-    <p class="errornote" role="status">Request history may be incomplete. <a href="#capture-heading">Review capture status and gaps</a></p>
+    <p class="capture-warning" role="status"><strong>Request history may be incomplete.</strong> <a href="#capture-heading">Review capture status and gaps</a></p>
   {% endif %}{% endif %}
-  <section class="module" aria-labelledby="request-search-heading">
-    <h2 id="request-search-heading">Search requests</h2>
-    <form action="{% url 'request_activity' %}" method="post">
-      {% csrf_token %}
-      {% if search_form.errors %}
-        <p class="errornote" role="alert" tabindex="-1" autofocus>Check the search fields below.</p>
-      {% endif %}
-      {{ search_form.cursor.errors }}
-      {{ search_form.gap_cursor.errors }}
-      <div class="aligned">
-        {% for field in search_form.visible_fields %}
-          <div class="form-row">{{ field.as_field_group }}</div>
-        {% endfor %}
+  <form action="{% url 'request_activity' %}" method="post" class="request-filter" aria-label="Search requests">
+    {% csrf_token %}
+    {% if search_form.errors %}
+      <p class="errornote" role="alert" tabindex="-1" autofocus>Check the search fields below.</p>
+    {% endif %}
+    {{ search_form.non_field_errors }}
+    {{ search_form.cursor.errors }}
+    {{ search_form.gap_cursor.errors }}
+    <div class="filter-fields">
+      <div>{{ search_form.account.as_field_group }}</div>
+      <div>{{ search_form.ip.as_field_group }}</div>
+    </div>
+    <details{% if search_form.start.value or search_form.end.value or search_form.fingerprint.value or search_form.errors %} open{% endif %}>
+      <summary>Filter by date or fingerprint</summary>
+      <div class="filter-fields">
+        <div>{{ search_form.start.as_field_group }}</div>
+        <div>{{ search_form.end.as_field_group }}</div>
+        <div>{{ search_form.fingerprint.as_field_group }}</div>
       </div>
-      <div class="submit-row">
-        <input type="submit" value="Search">
-        <a href="{% url 'request_activity' %}">Clear filters</a>
-      </div>
-    </form>
-  </section>
+    </details>
+    <div class="request-actions">
+      <input type="submit" value="Search">
+      <a href="{% url 'request_activity' %}">Clear filters</a>
+    </div>
+  </form>
 
   {% if store_unavailable %}
     <p class="errornote" role="alert">Request history is temporarily unavailable. Try again later.</p>
   {% elif page %}
-    <section class="module" aria-labelledby="request-results-heading">
-      <h2 id="request-results-heading">Request history</h2>
+    <section aria-labelledby="request-results-heading">
+      <h2 id="request-results-heading" tabindex="-1">Request history</h2>
       {% if page.rows %}
         {% if page.first_seen and page.last_seen %}
-          <p>
-            First seen <time datetime="{{ page.first_seen|date:'c' }}">{{ page.first_seen|date:"Y-m-d H:i:s" }}</time> UTC.
-            Last seen <time datetime="{{ page.last_seen|date:'c' }}">{{ page.last_seen|date:"Y-m-d H:i:s" }}</time> UTC.
+          <p class="request-range">
+            <span>First seen <time datetime="{{ page.first_seen|date:'c' }}">{{ page.first_seen|date:"Y-m-d H:i:s" }}</time> UTC</span>
+            <span>Last seen <time datetime="{{ page.last_seen|date:'c' }}">{{ page.last_seen|date:"Y-m-d H:i:s" }}</time> UTC</span>
           </p>
         {% endif %}
         {% if search_form.is_bound %}
@@ -53,41 +60,41 @@
             {% for field in search_form %}{% if field.value %}<input type="hidden" name="{{ field.name }}" value="{{ field.value }}">{% endif %}{% endfor %}
           </form>
         {% endif %}
-        <div id="changelist-form">
-          <div class="results" role="region" aria-labelledby="request-results-heading" tabindex="0">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Request time (UTC)</th>
-                  <th scope="col">Method</th>
-                  <th scope="col">Endpoint</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Account</th>
-                  <th scope="col">Client IP</th>
-                  <th scope="col">Fingerprint</th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for row in page.rows %}
-                  <tr>
-                    <td>
-                      {% url 'request_activity_detail' row.event_id as detail %}
-                      {% if search_form.is_bound %}<button class="request-time" form="detail-filter-context" formaction="{{ detail }}" type="submit">{% else %}<a href="{{ detail }}">{% endif %}
-                      <time datetime="{{ row.occurred_at|date:'c' }}">{{ row.occurred_at|date:"Y-m-d H:i:s" }}</time>
-                      {% if search_form.is_bound %}</button>{% else %}</a>{% endif %}
-                    </td>
-                    <td>{{ row.method }}</td>
-                    <td>{{ row.details.path|default:row.route }}</td>
-                    <td>{% if row.details.outcome == "pending" %}Completion unrecorded{% else %}{{ row.status|default_if_none:"Unknown" }}{% endif %}</td>
-                    <td>{{ row.account_id|default_if_none:"—" }}</td>
-                    <td>{{ row.ip|default_if_none:"Unknown" }}</td>
-                    <td><code>{{ row.fingerprint|default_if_none:"Unknown" }}</code></td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        {# Keep table semantics when rows reflow to a grid on narrow screens. #}
+        <table class="request-results" role="table" aria-labelledby="request-results-heading">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th scope="col" role="columnheader">Time (UTC)</th>
+              <th scope="col" role="columnheader">Status</th>
+              <th scope="col" role="columnheader">Request</th>
+              <th scope="col" role="columnheader">Account</th>
+              <th scope="col" role="columnheader">Client IP</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            {% for row in page.rows %}
+              <tr role="row">
+                <th scope="row" role="rowheader">
+                  {% url 'request_activity_detail' row.event_id as detail %}
+                  {% if search_form.is_bound %}<button class="request-time" form="detail-filter-context" formaction="{{ detail }}" type="submit">{% else %}<a class="request-time" href="{{ detail }}">{% endif %}
+                  <time datetime="{{ row.occurred_at|date:'c' }}">{{ row.occurred_at|date:"Y-m-d H:i:s" }}</time>
+                  {% if search_form.is_bound %}</button>{% else %}</a>{% endif %}
+                  <span class="cell-label" aria-hidden="true">UTC</span>
+                </th>
+                <td role="cell">{% include "request_activity/status.html" with record=row only %}</td>
+                <td role="cell"><strong>{{ row.method }}</strong> {{ row.details.path|default:row.route }}</td>
+                <td role="cell"><span class="cell-label" aria-hidden="true">Account</span> <code>{{ row.account_id|default_if_none:"—" }}</code></td>
+                <td role="cell">
+                  <span class="cell-label" aria-hidden="true">Client IP</span> {{ row.ip|default_if_none:"Unknown" }}
+                  <details>
+                    <summary>Fingerprint</summary>
+                    <code>{{ row.fingerprint|default_if_none:"Unknown" }}</code>
+                  </details>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
         {% if next_cursor %}
           <form action="{% url 'request_activity' %}" method="post" class="paginator">
             {% csrf_token %}
@@ -108,8 +115,8 @@
   {% endif %}
 
   {% if page or store_unavailable %}
-    <section class="module" aria-labelledby="capture-heading">
-      <h2 id="capture-heading">Capture status</h2>
+    <section aria-labelledby="capture-heading">
+      <h2 id="capture-heading" tabindex="-1">Capture status</h2>
       {% if not capture_enabled %}<p>New request capture is disabled.</p>{% endif %}
       {% if gaps %}
         <h3>Known capture gaps (UTC)</h3>

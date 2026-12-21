@@ -1,0 +1,3 @@
+{% with title=row.target.link_label|default:row.target.title %}
+<a data-notes-for="{{ title }}" class="record-link" href="{{ row.notes_url }}" aria-label="Notes · {{ row.note_count }} for {{ title }}">Notes · {{ row.note_count }}</a>
+{% endwith %}

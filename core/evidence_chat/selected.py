@@ -10,7 +10,7 @@ from django.db.models import OuterRef, Subquery
 from django.utils import timezone
 
 from core.analysis.errors import AnalysisError
-from core.analysis.navigation import finding_url
+from core.analysis.navigation import retained_finding_url
 from core.analysis.published import latest_successful_run_id
 from core.evidence.queries import scoped_evidence
 from phone.saved_sessions import saved_row, valid_sessions
@@ -230,9 +230,17 @@ def _derived(case, kind, key, extra, through, saved, sources_by_run, *, legacy_t
             else f"Finding {item.item_index + 1}"
         ),
         "date": item.result.created_at,
-        "url": finding_url(case.pk, run.pk, item.item_index),
+        "url": retained_finding_url(case.pk, run, item.item_index),
         "gap": locators[0]["gap"],
     }
+    if surface == "finding":
+        cited = set(item.canonical_item.get("source_ids", []))
+        row["ai_suggestion"] = locators[0].get("origin") == "ai"
+        if cited:
+            row["source_title"] = next(
+                source.item.title for source in sources if str(source.id) in cited
+            )
+            row["more_sources"] = len(cited) - 1
     return row, locators
 
 

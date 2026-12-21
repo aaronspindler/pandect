@@ -4,7 +4,7 @@ The [approved arch identity](brand/pandect-arch/README.md) contains logos,
 symbols, previews, and provenance. The application serves optimized artwork
 from `ui/static/ui/brand/`.
 
-## Interface references
+## Historical interface references
 
 - [Quiet workspace](quiet-evidence-reference.png), selected 13 November 2026,
   emphasizes originals, source-linked findings, Info, and More.

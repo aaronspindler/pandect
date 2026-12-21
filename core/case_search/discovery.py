@@ -134,26 +134,37 @@ def _collect(case, result, passages, query, *, literal, snippets_only=False):
 
     for material, start, text in passages:
         locator = material.locator
-        excerpt = (
+        snippet = (
             exact.excerpt(material, start, text, size=240)
             if literal
-            else quote_text(locator, start, text, 240)
+            else {"excerpt": quote_text(locator, start, text, 240)}
         )
         surface = locator["surface"]
         if surface in ("record", "trip"):
             key = locator["kind"] if surface == "record" else "trip"
             result.records[key].add(locator.get("evidence_id") or locator["pk"])
+        origin = exact.origin_label(locator)
+        caption = locator["label"].removeprefix(f"{origin} · ")
         if surface == "finding":
-            result.findings.setdefault(locator["pk"], excerpt)
+            result.findings.setdefault(locator["pk"], snippet["excerpt"])
+            # Origin already supplies attribution and the current review decision.
+            if locator.get("origin") in ("ai", "derived"):
+                caption = locator["label"].partition(" · ")[2]
+                if snippet["excerpt"].startswith(
+                    (f"Finding: {caption}", f"Suggestion: {caption}")
+                ):
+                    caption = ""
         # A finding can cite several originals at the same search rank.
         for original in sorted(_picker_originals(locator)):
             kind, key = original.split(":", 1)
             if not snippets_only:
                 result.evidence[kind].add(key)
             match = {
-                "excerpt": excerpt,
+                **snippet,
+                "ai": locator.get("origin") == "ai",
+                "caption": caption,
                 "label": locator["label"],
-                "origin": exact.origin_label(locator),
+                "origin": origin,
                 "message": material.message,
                 "url": passage_url(case, material, start, text, query),
             }

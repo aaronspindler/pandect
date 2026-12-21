@@ -28,6 +28,11 @@ another case grants no additional scope here.
   the optional [request audit](request-activity.md). Keep query strings out of
   access logs and review audit retention before use.
 
+**Filter results** reveals the record type and dates. **Apply filters** also
+applies the exact matching options beside it. **Clear filters** keeps the
+query and runs a local search. **Clear search** drops the query. To repeat a
+related search after returning from an original, submit the query again.
+
 With JavaScript the two result groups can load independently. The full-page
 form works without it. Each related search has one 15-second budget for the
 privacy checks, retrieval and verification. Evidence Chat shares that budget

@@ -1,0 +1,10 @@
+<div class="day-entry-heading">
+  <a id="{{ row.anchor }}" data-workspace-anchor-focus data-workspace-link class="record-link" href="{{ row.url }}">
+    {% if row.kind == 'conversation' %}{% include 'ui/components/icon.html' with name='messages' %}
+    {% elif row.kind == 'trip' %}{% include 'ui/components/icon.html' with name='route' %}
+    {% elif row.kind == 'message' %}{% include 'ui/components/icon.html' with name='message' %}
+    {% else %}{% include 'core/evidence/type_icon.html' with kind=row.source_kind|default:row.kind only %}{% endif %}
+    <span>{{ row.title }}</span>
+  </a>
+  <span class="day-kind">{% if row.clock_label %}{{ row.clock_label }}<span class="day-type">{{ row.label }}</span>{% else %}{{ row.label }}{% if row.kind == 'collected' %} · {{ row.detail }}{% endif %}{% endif %}</span>
+</div>

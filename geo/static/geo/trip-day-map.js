@@ -18,6 +18,7 @@ window.addEventListener("load", () => {
     zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false,
   });
   map.attributionControl.setPrefix(false);
+  if (!section.dataset.tileUrl) L.control.scale({imperial: false, maxWidth: 80}).addTo(map);
   if (section.dataset.tileUrl) {
     window.PandectMapTiles(map, section.dataset, section.querySelector("[data-map-status]"),
       "Some background tiles could not load. Trip positions remain available.");

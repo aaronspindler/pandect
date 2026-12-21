@@ -53,6 +53,7 @@
   cursor: pointer;
 }
 .audio-seek.has-waveform {
+  color: var(--accent);
   border: 1px solid var(--boundary);
   border-radius: var(--radius);
   background: var(--background);
@@ -111,7 +112,8 @@
   border-top: 1px solid var(--divider);
 }
 .audio-review-columns > * { min-width: 0; }
-.audio-section-heading { justify-content: space-between; }
+/* Focusing a cue reveals Resume follow. Keep that cue under the pointer. */
+.audio-section-heading { justify-content: space-between; min-block-size:44px; }
 .audio-transcript-version { margin-block: .25rem .5rem; }
 .audio-transcript-version p { margin: 0; }
 .audio-transcript-version summary { cursor: pointer; min-block-size: 44px; align-content: center; }

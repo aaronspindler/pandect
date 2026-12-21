@@ -1,13 +1,13 @@
 <div id="map-preview" tabindex="-1" data-live-region data-live-watch-work data-live-saved="false" data-live-group="trip-results" data-live-poll="{{ address_pending|yesno:'true,false' }}"{% if selected_trip and not address_pending %} data-live-outcome="Trip map updated."{% endif %}>
   <div data-geometry-url="{{ geometry_request_url }}" data-geometry-state="{{ geometry_state }}" data-live-key="{{ geometry_request_url }}|{{ geometry_state }}"{% if watch_estimates %} data-live-watch-estimates{% endif %}>
-    {% if selected_trip and not detail %}
-    <div class="trip-brief">
-      <p class="trip-brief-date"><span>Selected trip</span> · <time datetime="{{ selected_trip.start.time|date:'Y-m-d' }}">{{ selected_trip.start.time|date:'j M Y' }}</time></p>
-      <h2>{{ selected_trip.vehicle }}</h2>
+    {% if selected_trip %}
+    <section class="trip-brief" aria-labelledby="trip-outcome-heading">
+      <p class="trip-brief-date">{% if not detail %}<span>Selected trip</span> · {% endif %}<time datetime="{{ selected_trip.start.time|date:'Y-m-d' }}">{{ selected_trip.start.time|date:'j M Y' }}</time></p>
+      <h2 id="trip-outcome-heading" tabindex="-1" data-workspace-anchor-focus>{% if detail %}<a href="{{ selected_trip.vehicle_url }}">{{ selected_trip.vehicle }}</a>{% else %}{{ selected_trip.vehicle }}{% endif %}</h2>
       {% include 'geo/trip_route.html' with trip=selected_trip only %}
       <p class="trip-brief-facts">{{ selected_trip.minutes|floatformat:'-1' }} min elapsed · {{ selected_trip.source_count }} observation{{ selected_trip.source_count|pluralize }}<br>{{ selected_trip.basis }}</p>
-      <a class="button button-primary" href="{{ selected_trip.detail_url }}">Open trip {% include 'ui/components/icon.html' with name='chevron-right' %}</a>
-    </div>
+      {% if not detail %}<a class="button button-primary" href="{{ selected_trip.detail_url }}">Open trip {% include 'ui/components/icon.html' with name='chevron-right' %}</a>{% endif %}
+    </section>
     {% elif not detail %}
     <div class="trip-brief">
       <h2>{% if preview_no_match %}No trip selected for this date{% else %}No trip selected{% endif %}</h2>

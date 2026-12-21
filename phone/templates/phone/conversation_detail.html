@@ -9,15 +9,15 @@
   <div><h1>{{ first_person }}{% if first_person.pk != second_person.pk %} and {{ second_person }}{% endif %}</h1></div>
   {% if can_edit %}
   <div class="actions" data-compare-single>
-    {% if first_person.pk != second_person.pk %}<a class="button button-primary" href="{% url 'phone:add_voice_note' case.pk first_person.pk second_person.pk %}{% if list_page > 1 %}?list_page={{ list_page }}{% endif %}">Add voice note</a>{% endif %}
+    {% if first_person.pk != second_person.pk %}<a class="button button-primary" href="{% url 'phone:add_voice_note' case.pk first_person.pk second_person.pk %}{% if list_page > 1 %}?list_page={{ list_page }}{% endif %}">{% include 'ui/components/icon.html' with name='music' %} Add voice note</a>{% endif %}
     <a class="record-link" href="{% url 'phone:conversation_writing_search' case.pk first_person.pk second_person.pk %}{% querystring %}">Find similar writers</a>
   </div>
   {% endif %}
 </header>
-<nav class="section-nav" data-compare-single aria-label="Conversation views">
+<nav class="section-nav conversation-views" data-compare-single aria-label="Conversation views">
   <a data-workspace-link href="{{ request.path }}{% if list_page > 1 %}?list_page={{ list_page }}{% endif %}"{% if not instances_tab and not daily_tab %} aria-current="page"{% endif %}>Messages</a>
-  <a data-workspace-link href="?tab=instances{% if list_page > 1 %}&amp;list_page={{ list_page }}{% endif %}"{% if instances_tab %} aria-current="page"{% endif %}>Sessions &amp; summaries</a>
-  {% if first_person.pk != second_person.pk %}<a data-workspace-link href="?tab=daily{% if list_page > 1 %}&amp;list_page={{ list_page }}{% endif %}"{% if daily_tab %} aria-current="page"{% endif %}>Daily breakdown</a>{% endif %}
+  <a data-workspace-link href="?tab=instances{% if list_page > 1 %}&amp;list_page={{ list_page }}{% endif %}"{% if instances_tab %} aria-current="page"{% endif %}><span>Sessions<span class="conversation-tab-extra"> &amp; summaries</span></span></a>
+  {% if first_person.pk != second_person.pk %}<a data-workspace-link href="?tab=daily{% if list_page > 1 %}&amp;list_page={{ list_page }}{% endif %}"{% if daily_tab %} aria-current="page"{% endif %}><span>Daily<span class="conversation-tab-extra"> breakdown</span></span></a>{% endif %}
 </nav>
 {% if daily_tab %}
   {% include 'phone/conversation_daily.html' %}
@@ -25,13 +25,13 @@
 {% if page_obj.object_list and not instances_tab or day_form.has_dates or day_form.is_bound %}
 <div class="conversation-reader-tools">
 {% if not instances_tab and page_obj.object_list %}
-  <button type="button" class="button button-secondary" data-conversation-tool aria-controls="conversation-search-form" hidden>Find in chat</button>
+  <button type="button" class="button button-secondary" data-conversation-tool aria-controls="conversation-search-form" hidden>{% include 'ui/components/icon.html' with name='search' %} Find in chat</button>
 {% endif %}
 {% if day_form.has_dates or day_form.is_bound %}
-  <button type="button" class="button button-secondary" data-conversation-tool aria-controls="{% if day_message %}conversation-day-form{% else %}conversation-day-result{% endif %}" hidden>Jump to date</button>
+  <button type="button" class="button button-secondary" data-conversation-tool aria-controls="{% if day_message %}conversation-day-form{% else %}conversation-day-result{% endif %}" hidden>{% include 'ui/components/icon.html' with name='calendar' %} Jump to date</button>
 {% endif %}
 {% if not instances_tab and page_obj.object_list %}
-<form data-workspace-form method="get" action="{{ request.path }}#conversation-search-result" class="conversation-search-form" id="conversation-search-form"{% if search_query or search_form.q.errors %} data-active-filter{% endif %}>
+<form data-workspace-form method="get" action="{{ request.path }}#conversation-search-result" class="conversation-search-form" role="search" aria-label="Find in chat" id="conversation-search-form"{% if search_query or search_form.q.errors %} data-active-filter{% endif %}>
   {% if list_page > 1 %}<input type="hidden" name="list_page" value="{{ list_page }}">{% endif %}
   {% if request.GET.weak == '1' %}<input type="hidden" name="weak" value="1">{% endif %}
   {% if transcript_query.source_return %}<input type="hidden" name="source_return" value="{{ transcript_query.source_return }}">{% endif %}
@@ -91,7 +91,11 @@
   <div class="section-header conversation-section-header conversation-compare-entry">
     <h2 id="conversation-messages-heading">Messages</h2>
     <p class="muted">All channels · {% if active_message_count > page_obj.paginator.count %}{{ active_message_count }} active message records grouped into {{ page_obj.paginator.count }} timeline row{{ page_obj.paginator.count|pluralize }}{% else %}{{ page_obj.paginator.count }} message{{ page_obj.paginator.count|pluralize }}{% endif %}</p>
-    <button type="button" class="button button-secondary" data-compare-open data-list-url="{% url 'phone:conversation_list' case.pk %}" data-pane-url="{% url 'phone:conversation_compare_pane' case.pk first_person.pk second_person.pk %}" aria-haspopup="dialog" hidden>Compare with…</button>
+    <button type="button" class="button button-secondary" data-compare-open
+            data-list-url="{% url 'phone:conversation_list' case.pk %}"
+            data-pane-url="{% url 'phone:conversation_compare_pane' case.pk first_person.pk second_person.pk %}"
+            {% if transcript_query.source_return %}data-source-return="{{ transcript_query.source_return }}"{% endif %}
+            aria-haspopup="dialog" hidden>{% include 'ui/components/icon.html' with name='messages' %} Compare with…</button>
   </div>
   {% partialdef transcript_rows inline %}
   {% include 'phone/conversation_paging.html' with direction='previous' %}
@@ -113,6 +117,7 @@
   <p class="muted" role="status" data-compare-picker-status></p>
   <div data-compare-options></div>
 </dialog>
+{% if compare_day_form %}
 <section class="conversation-comparison" data-compare-view hidden aria-labelledby="compare-title">
   <header class="section-header">
     <h1 id="compare-title">Compare conversations</h1>
@@ -128,16 +133,16 @@
       <button type="button" class="button button-secondary" data-compare-end>End comparison</button>
     </div>
   </header>
-  <p class="muted">Scroll either conversation to align the other by reported time. End comparison returns to your reading position.</p>
+  <p class="help-text">Scroll either transcript to follow the nearest reported time. Outlines mark the two messages being compared.</p>
   <p class="muted" data-compare-status role="status"></p>
   <div class="conversation-compare-columns">
     {% include 'phone/conversation_compare_column.html' with side='left' %}
     {% include 'phone/conversation_compare_column.html' with side='right' %}
   </div>
 </section>
-
+{% endif %}
 {% else %}
-<section class="empty-state"><h2>No active messages</h2></section>
+<section class="empty-state"><h2>No active messages</h2><a class="record-link" href="{{ conversation_list_url }}">Browse conversations</a></section>
 {% endif %}
 {% endif %}
 {% endblock %}

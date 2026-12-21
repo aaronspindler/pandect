@@ -22,6 +22,7 @@ from core.analysis.source_resolution import resolve_inputs
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.tests.test_gateway import CONFIG
 from core.analysis.tests.testing import external_grant_kwargs
+from core.evidence.citation_navigation import citation_link
 from core.evidence.retention import set_evidence_archive
 from core.models import AnalysisResult, AnalysisReview, AnalysisRun, CaseAnalysisBatch
 from document.models import DocumentEvidence
@@ -127,7 +128,7 @@ class ConversationBrowserTests(BrowserTestCase):
                     expect(row.locator("[data-message-select]")).to_have_attribute(
                         "aria-current", "true"
                     )
-                    page.get_by_role("link", name="Account", exact=True).press("Enter")
+                    page.get_by_role("link", name="Account ·").press("Enter")
                     page.get_by_role("link", name="Back to case", exact=True).press(
                         "Enter"
                     )
@@ -277,7 +278,17 @@ class ConversationBrowserTests(BrowserTestCase):
                 for case, state in ((self.case, "populated"), (empty_case, "empty")):
                     page.goto(self.url("phone:conversation_list", case_id=case.pk))
                     add = page.get_by_role("link", name="Add text message", exact=True)
-                    page.get_by_text("Import messages", exact=True).press("Enter")
+                    imports = page.get_by_role(
+                        "button", name="Import messages", exact=True
+                    )
+                    imports.press("Enter")
+                    formats = page.get_by_role(
+                        "navigation", name="Message import formats"
+                    )
+                    expect(formats).to_be_visible()
+                    page.keyboard.press("Escape")
+                    expect(formats).to_be_hidden()
+                    imports.press("Enter")
                     upload = page.get_by_role(
                         "link", name="Import message CSV", exact=True
                     )
@@ -413,6 +424,7 @@ class ConversationBrowserTests(BrowserTestCase):
             f"{self.live_server_url}{self.reader_path}?focus={anchor.pk}"
             f"{reader_query}#message-{anchor.pk}"
         )
+        expect(page.locator("h1")).to_have_count(1)
         row = page.locator(f"#message-{anchor.pk}")
         row.evaluate(
             """row => {
@@ -458,6 +470,13 @@ class ConversationBrowserTests(BrowserTestCase):
         )
 
     def test_desktop_comparison_follows_either_transcript_across_pages(self):
+        origin = reverse("core:evidence:chronology", args=[self.case.pk])
+        referred = citation_link(
+            f"{self.reader_path}?q=message&match=2&weak=1",
+            origin,
+            self.case.pk,
+            "Back to chronology",
+        )
         casey = Person.objects.create(case=self.case, first_name="Casey")
         devon = Person.objects.create(case=self.case, first_name="Devon")
         other = {}
@@ -484,10 +503,17 @@ class ConversationBrowserTests(BrowserTestCase):
                     page,
                     self.messages[25],
                     "Casey",
-                    reader_query="&q=message&match=2&weak=1",
+                    reader_query=f"&{urlsplit(referred).query}",
+                )
+                expect(page.get_by_role("heading", level=1)).to_have_text(
+                    "Compare conversations"
                 )
                 self.expect_comparison_anchor(page, 0, self.messages[25])
                 self.expect_comparison_anchor(page, 1, other[25])
+                for pane, message in ((left, self.messages[25]), (right, other[25])):
+                    expect(pane.locator('li[aria-current="true"]')).to_have_attribute(
+                        "data-message-key", str(message.pk)
+                    )
                 expect(left).to_contain_text("Synthetic message export")
                 for height, scheme in ((900, "light"), (1024, "dark")):
                     page.set_viewport_size({"width": 1440, "height": height})
@@ -536,6 +562,9 @@ class ConversationBrowserTests(BrowserTestCase):
                 )
                 self.assertIn("match=2", page.url)
                 self.assertIn("weak=1", page.url)
+                expect(
+                    page.get_by_role("link", name="Back to chronology")
+                ).to_have_attribute("href", origin)
                 expect(
                     page.locator(f"#message-{self.messages[12].pk}")
                 ).to_be_in_viewport()
@@ -667,6 +696,9 @@ class ConversationBrowserTests(BrowserTestCase):
                     )
                 ).to_be_visible()
                 self.expect_comparison_anchor(page, 0, self.messages[10])
+                expect(
+                    page.locator("[data-compare-pane] li[aria-current]")
+                ).to_have_count(0)
                 expect(left).to_contain_text(self.messages[10].body)
                 self.scroll_comparison_to(right, undated)
                 expect(page.locator("[data-compare-status]")).not_to_contain_text(
@@ -946,6 +978,19 @@ class ConversationBrowserTests(BrowserTestCase):
                 self.expect_comparison_anchor(page, 1, both)
                 expect(go).to_be_focused()
 
+                # Wrapped controls must leave enough space to read both transcripts.
+                page.set_viewport_size({"width": 1152, "height": 768})
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                self.assert_reflow(page, 1152)
+                for pane in view.locator("[data-compare-pane]").all():
+                    lines = pane.evaluate(
+                        "el => el.clientHeight / "
+                        "parseFloat(getComputedStyle(el).lineHeight)"
+                    )
+                    self.assertGreaterEqual(lines, 6)
+                right.scroll_into_view_if_needed()
+                self.capture(page, engine, "compare-large-text")
+
     def test_case_shell_stays_mounted_between_conversations_and_chronology(self):
         from core.case_search.tests.fixtures import indexed
 
@@ -963,7 +1008,7 @@ class ConversationBrowserTests(BrowserTestCase):
                 expect(panel).to_be_visible()
                 page.go_back()
                 expect(panel).to_be_hidden()
-                page.get_by_role("link", name="Case Tools", exact=True).click()
+                page.get_by_role("link", name="Case overview", exact=True).click()
                 page.get_by_role("link", name="Chronology", exact=True).click()
                 expect(
                     page.get_by_role("heading", name="Daily timeline")
@@ -1041,6 +1086,27 @@ class ConversationBrowserTests(BrowserTestCase):
                 page.go_back()
                 expect(page.locator('[data-timeline-day="2026-11-12"]')).to_be_visible()
 
+    def test_source_metadata_opens_at_the_retained_export_in_the_workspace(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.authenticate(page, self.viewer)
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.goto(
+                    f"{self.live_server_url}{self.reader_path}"
+                    f"?message={self.messages[0].pk}"
+                )
+                page.evaluate("window.rail = document.querySelector('.app-navigation')")
+                page.get_by_text("Message source", exact=True).press("Enter")
+                page.get_by_role("link", name="View source metadata").press("Enter")
+                page.wait_for_url("**#imported-source-context")
+                context = page.get_by_role("region", name="Imported source context")
+                expect(context).to_be_focused()
+                expect(
+                    context.get_by_role("link", name="Retained export:")
+                ).to_be_in_viewport(ratio=0.95)
+                self.assertTrue(page.evaluate("window.rail?.isConnected"))
+                self.capture(page, engine, "mobile-message-source")
+
     def test_no_javascript_unified_messages_and_exact_evidence_roundtrip(self):
         for engine in self.engines:
             with (
@@ -1048,8 +1114,12 @@ class ConversationBrowserTests(BrowserTestCase):
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
                 self.authenticate(page, self.viewer)
+                page.set_viewport_size({"width": 390, "height": 844})
                 page.goto(self.url("core:analysis:index", case_id=self.case.pk))
-                page.get_by_role("link", name="Conversations", exact=True).click()
+                page.locator(".rail-menu > summary").press("Enter")
+                page.get_by_role("link", name="Conversations", exact=True).press(
+                    "Enter"
+                )
                 expect(
                     page.get_by_role("heading", name="Conversations", exact=True)
                 ).to_be_visible()
@@ -1057,6 +1127,7 @@ class ConversationBrowserTests(BrowserTestCase):
                     expect(
                         page.get_by_role("link", name=label, exact=True)
                     ).to_have_count(0)
+                page.set_viewport_size({"width": 1440, "height": 900})
                 page.locator(f'a[href="{self.reader_path}"]').click()
                 panel = page.get_by_role("complementary", name="Message details")
                 expect(panel).to_be_hidden()
@@ -1077,8 +1148,12 @@ class ConversationBrowserTests(BrowserTestCase):
                 source.press("Enter")
                 expect(panel.get_by_text("Row 52", exact=False)).to_be_visible()
                 metadata.press("Enter")
+                page.wait_for_url("**#imported-source-context")
                 expect(page.locator(".evidence-info")).to_have_attribute("open", "")
                 expect(page.locator(".evidence-info")).to_contain_text("synthetic-52")
+                expect(
+                    page.get_by_role("link", name="Retained export:")
+                ).to_be_in_viewport(ratio=0.95)
                 # Let the metadata page finish focusing its fragment before
                 # moving keyboard focus to the return link.
                 page.wait_for_load_state("load")

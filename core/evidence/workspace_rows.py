@@ -7,7 +7,7 @@ from django.db.models.functions import Substr
 from core.evidence.queries import scoped_evidence
 from core.evidence.source_clocks import date_only_message_dates
 from core.evidence.types import COMMUNICATION_KINDS, FILE_KINDS, LOCATION_KINDS
-from phone.presentation import call_party_labels, message_excerpt
+from phone.presentation import call_party_labels, message_destination, message_excerpt
 
 PERSON_FIELDS = ("first_name", "last_name", "email", "phone_number")
 VEHICLE_FIELDS = ("make", "model", "year", "license_plate", "vin")
@@ -17,11 +17,14 @@ def _related_fields(relation, fields):
     return [f"{relation}__{field}" for field in fields]
 
 
-def _page_records(case, kind, ids):
-    records = scoped_evidence(case, kind).filter(pk__in=ids).order_by()
+def _page_records(case, kind, rows_by_id):
+    records = scoped_evidence(case, kind).filter(pk__in=rows_by_id).order_by()
     if kind in COMMUNICATION_KINDS:
         fields = ["occurred_at", *_related_fields("sender", PERSON_FIELDS)]
         if kind == "text-message":
+            if any(row["association"] == "Sender" for row in rows_by_id.values()):
+                records = records.select_related("recipient")
+                fields.extend(_related_fields("recipient", PERSON_FIELDS))
             return (
                 records.select_related("sender")
                 .only(*fields, "voice_note_id")
@@ -106,6 +109,8 @@ def attach_workspace_rows(case, rows):
                 time_date_only=kind == "text-message" and record.pk in message_dates,
             )
             if kind == "text-message":
+                if row["association"] == "Sender":
+                    row["destination"] = message_destination(record)
                 row["title"] = message_excerpt(
                     record.label_body, voice_note=record.voice_note_id is not None
                 )

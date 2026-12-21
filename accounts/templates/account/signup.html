@@ -1,0 +1,13 @@
+{% extends 'allauth/layouts/base.html' %}
+{% block head_title %}Create account{% endblock %}
+{% block content %}
+<h1>Create account</h1>
+<p>We’ll email you a link to verify your address.</p>
+<form method="post" action="{% url 'account_signup' %}" class="form-panel">
+  {% csrf_token %}
+  {% include 'ui/components/form_fields.html' %}
+  {{ redirect_field }}
+  <button class="button button-primary" type="submit">Create account {% include 'ui/components/icon.html' with name='arrow-right' %}</button>
+</form>
+<p class="account-alternative">Already have an account? <a href="{{ login_url }}">Sign in</a></p>
+{% endblock %}

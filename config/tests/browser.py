@@ -37,6 +37,14 @@ class WorkspaceLayoutBrowserTests(CaseBrowserTestCase):
                         expect(page.locator(".case-context")).to_have_text(
                             "Case " + self.case.name
                         )
+                    elif name == "cases":
+                        row = page.get_by_role("link", name=self.case.name, exact=True)
+                        expect(row).to_have_accessible_description(
+                            re.compile(
+                                re.escape(self.case.description)
+                                + r".*Owner.*Case updated"
+                            )
+                        )
                     for width, height in (
                         (1440, 900),
                         (1440, 1024),
@@ -47,15 +55,30 @@ class WorkspaceLayoutBrowserTests(CaseBrowserTestCase):
                         page.set_viewport_size({"width": width, "height": height})
                         page.evaluate("new Promise(requestAnimationFrame)")
                         control = page.get_by_role("link", name="All cases", exact=True)
-                        expect(page.locator(".app-rail-label")).to_have_count(
-                            5 if kwargs else 2
-                        )
-                        for label in page.locator(".app-rail-label").all():
-                            expect(label).to_be_visible()
-                            self.assertGreaterEqual(label.bounding_box()["width"], 30)
-                            self.assertGreaterEqual(label.bounding_box()["height"], 14)
-                            if kwargs and width <= 390:
-                                self.assertLessEqual(label.bounding_box()["height"], 20)
+                        for link in page.locator(".app-rail-links a").all():
+                            expect(link).to_be_visible()
+                            self.assertGreaterEqual(link.bounding_box()["width"], 44)
+                            self.assertGreaterEqual(link.bounding_box()["height"], 36)
+                        if kwargs:
+                            labels = page.locator(".app-rail-label:visible")
+                            expect(labels).to_have_count(4 if width >= 768 else 3)
+                            for label in labels.all():
+                                self.assertGreaterEqual(
+                                    label.bounding_box()["width"], 30
+                                )
+                                self.assertLessEqual(label.bounding_box()["height"], 22)
+                            menu = page.locator(".rail-menu > summary")
+                            destinations = page.get_by_role(
+                                "navigation", name="Case destinations"
+                            )
+                            if width < 1152:
+                                expect(destinations).to_be_hidden()
+                                menu.press("Enter")
+                            expect(destinations.get_by_role("link")).to_have_count(10)
+                            if width < 1152:
+                                menu.press("Escape")
+                                expect(menu).to_be_focused()
+                                expect(destinations).to_be_hidden()
                         control.evaluate("node => node.blur()")
                         control.focus()
                         tip = page.get_by_role("tooltip")
@@ -93,7 +116,7 @@ class WorkspaceLayoutBrowserTests(CaseBrowserTestCase):
                             "navigation", name="Investigation"
                         )
                         for label, target in (
-                            ("Case Tools", "core:analysis:index"),
+                            ("Case overview", "core:analysis:index"),
                             ("Evidence", "core:evidence:list"),
                             ("Processing", "core:analysis:processing"),
                         ):
@@ -133,8 +156,7 @@ class WorkspaceLayoutBrowserTests(CaseBrowserTestCase):
                         page.evaluate("document.documentElement.style.fontSize = ''")
                         page.set_viewport_size({"width": 2560, "height": 900})
                         control.blur()
-                        directory = page.get_by_role("navigation", name="Explore case")
-                        expect(directory).to_be_hidden()
+                        expect(page.locator(".rail-menu > summary")).to_be_hidden()
                         expect(
                             page.get_by_role("navigation", name="Case destinations")
                         ).to_be_visible()
@@ -154,6 +176,14 @@ class WorkspaceLayoutBrowserTests(CaseBrowserTestCase):
                         page, engine, f"shared-evidence-tooltip-{name.lower()}"
                     )
                     control.press("Escape")
+                    if name == "Info":
+                        control.press("Enter")
+                        expect(control).to_have_accessible_name("Close info")
+                        control.blur()
+                        control.focus()
+                        expect(page.get_by_role("tooltip")).to_have_text("Close info")
+                        control.press("Enter")
+                        expect(control).to_have_accessible_name("Info")
                 page.goto(self.url("core:evidence:list", case_id=self.case.pk))
                 page.locator(".evidence-filters > summary").focus()
                 expect(page.get_by_role("tooltip")).to_have_text("Filters")
@@ -319,7 +349,7 @@ class WorkspaceLayoutBrowserTests(CaseBrowserTestCase):
                     expect(
                         navigation.get_by_role("link", name="Evidence", exact=True)
                     ).to_be_visible()
-                    for label in ("Case Tools", "Processing"):
+                    for label in ("Case overview", "Processing"):
                         expect(
                             navigation.get_by_role("link", name=label, exact=True)
                         ).to_be_visible()
@@ -418,7 +448,7 @@ class WorkspaceLayoutBrowserTests(CaseBrowserTestCase):
                 back = page.get_by_role("link", name="Back to evidence")
                 page.set_viewport_size({"width": 1180, "height": 800})
                 expect(list_pane).to_be_visible()
-                expect(back).to_be_hidden()
+                expect(back).to_be_visible()
                 self.capture(page, engine, "evidence-split-1180x800")
                 page.set_viewport_size({"width": 1180, "height": 500})
                 expect(list_pane).to_be_hidden()

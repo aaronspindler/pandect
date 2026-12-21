@@ -5,13 +5,14 @@ from django import template
 register = template.Library()
 
 SHORTCUTS = (
-    ("phone:conversation_list", "Conversations", "phone"),
+    ("phone:conversation_list", "Conversations", "messages"),
     ("geo:case_map", "Trips", "map"),
     ("core:evidence:list", "Images", "photo"),
-    ("core:evidence:chronology", "Chronology", "stack"),
-    ("core:analysis:browse", "Findings", "file-text"),
+    ("core:evidence:chronology", "Chronology", "timeline"),
+    ("core:analysis:browse", "Findings", "file-search"),
     ("core:chat:list", "Evidence chat", "message"),
-    ("core:important:list", "Important items", "circle-check"),
+    ("core:important:list", "Important items", "bookmark"),
+    ("core:analysis:graph", "Investigation graph", "graph"),
     ("people:list", "People", "users"),
     ("vehicle:list", "Vehicles", "car"),
 )
@@ -53,8 +54,13 @@ def workspace_destination(route, section):
         "prepare_trips",
     }:
         return "geo:case_map"
-    if route.view_name == "core:analysis:browse":
+    if route.view_name == "core:analysis:graph":
         return route.view_name
+    if section == "connections" or route.view_name in {
+        "core:analysis:browse",
+        "core:analysis:detail",
+    }:
+        return "core:analysis:browse"
     if route.namespace == "core:evidence":
         return "evidence"
     if route.namespace in {"core:search", "cases"}:

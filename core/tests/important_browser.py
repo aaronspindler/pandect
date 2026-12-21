@@ -84,7 +84,7 @@ class ImportantBrowserTests(BrowserTestCase):
         with self.browser_page(engine) as (_, page):
             self.sign_in(page)
             page.goto(f"{detail}?type=text&state=all")
-            search = page.get_by_role("searchbox", name="Search evidence content")
+            search = page.get_by_role("searchbox", name="Filter evidence")
             search.fill("Harbour")
             expect(page).to_have_url(re.compile(r"[?&]q=Harbour(?:[&#]|$)"))
             page.get_by_role("navigation", name="Evidence actions").get_by_role(
@@ -156,7 +156,7 @@ class ImportantBrowserTests(BrowserTestCase):
                 expect(count).to_be_visible()
                 expect(
                     page.get_by_role(
-                        "link", name="Notes for first@example.test · From Gate log"
+                        "link", name="Notes · 0 for first@example.test · From Gate log"
                     )
                 ).to_be_visible()
                 trigger = page.get_by_role(
@@ -179,8 +179,8 @@ class ImportantBrowserTests(BrowserTestCase):
                     page.get_by_role(
                         "link",
                         name=re.compile(
-                            r"^Notes for first@example\.test · From "
-                            r"Harbour correspondence.*\(1\)$"
+                            r"^Notes · 1 for first@example\.test · From "
+                            r"Harbour correspondence"
                         ),
                     )
                 ).to_be_visible()
@@ -309,7 +309,7 @@ class ImportantBrowserTests(BrowserTestCase):
             page.evaluate("document.documentElement.style.removeProperty('font-size')")
             page.set_viewport_size({"width": 390, "height": 844})
             finding_notes = finding_row.get_by_role(
-                "link", name=re.compile("^Notes for ")
+                "link", name=re.compile(r"^Notes · \d+ for ")
             )
             finding_notes.press("Enter")
             note_field = page.get_by_role("textbox", name="Note", exact=True)

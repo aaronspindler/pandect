@@ -26,6 +26,7 @@ from marketing.tests.test_views import (
     PRACTICAL_PAGES,
     PUBLIC_PAGES,
 )
+from marketing.views import FIGURES
 
 VIEWPORTS = ((1440, 900), (1440, 1024), (768, 1024), (390, 844), (360, 900), (320, 844))
 HOME_EXAMPLES = (
@@ -54,7 +55,8 @@ class MarketingBrowserTests(BrowserLiveServerTestCase):
     def assert_control_sizes(self, page):
         undersized = page.locator(
             ".marketing-header a, footer a, main nav a, summary, "
-            ".textlink, .home-primary, .home-audiences a, .inspect-figure"
+            ".textlink, .home-primary, .home-audiences a, .inspect-figure, "
+            ".excerpt-document, .catalogue-search input"
         ).evaluate_all(
             """elements => elements.flatMap(el => {
                 const box = el.getBoundingClientRect();
@@ -179,7 +181,7 @@ class MarketingBrowserTests(BrowserLiveServerTestCase):
                 self.goto(page, path)
                 self.assert_reflow(page)
                 if appearance == "forced-colors":
-                    expect(page.locator("header .wordmark-fallback")).to_be_visible()
+                    expect(page.locator("header .brand-name")).to_be_visible()
                 capture_png(page, path=artifacts / f"{engine}-{name}-{appearance}.png")
         page.emulate_media(
             color_scheme="light", reduced_motion="no-preference", forced_colors="none"
@@ -321,8 +323,17 @@ class MarketingBrowserTests(BrowserLiveServerTestCase):
         self.goto(page, "/")
         hero = page.locator("#available")
         proof = hero.locator("#home-conversation-comparison")
-        expect(proof.locator(".source-meta")).to_contain_text("Messages.csv")
+        expect(proof).to_contain_text("Fictional case")
+        expect(proof.locator("li .source-meta")).to_have_text(
+            ["Messages.csv · Row 5 · 19:12", "Messages.csv · Row 9 · 19:18"]
+        )
+        expect(proof).to_contain_text("Can the crew use Bay 4 on Friday?")
         expect(proof).to_contain_text("Only after Safety signs the release.")
+        notice = proof.get_by_role("link", name="Safety hold notice.pdf")
+        expect(notice).to_contain_text("Page 2")
+        expect(notice).to_have_attribute(
+            "href", reverse("marketing:safety_notice") + "#page=2"
+        )
         audiences = page.locator(".home-audiences")
         for guide in ("guide_workplace_incidents", "guide_personal_timelines"):
             expect(
@@ -395,17 +406,24 @@ class MarketingBrowserTests(BrowserLiveServerTestCase):
         self.check_full_size(page, page.locator("#screenshot-overlap"))
 
     def check_full_size(self, page, figure):
-        image = figure.locator("img").first
-        expect(image).to_be_visible()
-        self.assertTrue(image.get_attribute("alt").strip())
-        image.scroll_into_view_if_needed()
-        self.assertTrue(
-            image.evaluate("img => img.decode().then(() => img.naturalWidth > 0)")
-        )
-        link = figure.get_by_role("link", name="View full size", exact=False).first
+        link = figure.locator("a[data-enlarge]").first
         expect(link).to_be_visible()
         href = link.get_attribute("href")
-        self.assertEqual(href, image.get_attribute("src"))
+        if figure.get_attribute("id") == "home-conversation-comparison":
+            expect(link).to_have_accessible_name("Compare both conversations")
+            example = FIGURES["conversations"]
+            expect(link).to_have_accessible_description(example["caption"])
+            expect(link).to_have_attribute("data-alt", example["alt"])
+            self.assertTrue(href.endswith("/conversation-comparison.webp"))
+        else:
+            image = figure.locator("img").first
+            expect(image).to_be_visible()
+            self.assertTrue(image.get_attribute("alt").strip())
+            image.scroll_into_view_if_needed()
+            self.assertTrue(
+                image.evaluate("img => img.decode().then(() => img.naturalWidth > 0)")
+            )
+            self.assertEqual(href, image.get_attribute("src"))
         response = page.context.request.get(self.live_server_url + href)
         self.assertEqual(response.status, 200)
         self.assertTrue(response.headers["content-type"].startswith("image/"))
@@ -413,6 +431,9 @@ class MarketingBrowserTests(BrowserLiveServerTestCase):
 
     def check_catalogue(self, page):
         self.goto(page, "/evidence/")
+        expect(page.get_by_role("searchbox")).to_have_count(0)
+        page.get_by_role("link", name="Tool catalogue", exact=True).press("Enter")
+        expect(page.locator("#evidence-types:target")).to_be_in_viewport()
         self.assertEqual(
             page.locator("#workspace, #evidence-types").evaluate_all(
                 "items => items.map(el => el.id)"
@@ -454,6 +475,7 @@ class MarketingBrowserTests(BrowserLiveServerTestCase):
             expect(profile).not_to_have_attribute("open", "")
 
         families.get_by_role("link", name="Messages & calls").press("Enter")
+        expect(page.locator("#evidence-types:target")).to_be_in_viewport()
         expect(families.locator("[aria-current]")).to_have_text("Messages & calls")
         expect(page.locator("#analysis-colocation")).to_have_count(0)
         expect(page.locator(".catalogue-profile")).to_have_count(3)
@@ -478,7 +500,7 @@ class MarketingBrowserTests(BrowserLiveServerTestCase):
         expect(page.locator("#text-message:target")).to_be_in_viewport()
         page.go_back()
         expect(page).to_have_url(
-            self.live_server_url + "/evidence/?type=communications"
+            self.live_server_url + "/evidence/?type=communications#evidence-types"
         )
         page.get_by_role("link", name="See a Case Chat answer and its sources").press(
             "Enter"
@@ -487,7 +509,7 @@ class MarketingBrowserTests(BrowserLiveServerTestCase):
         expect(families.locator("[aria-current]")).to_have_text("Messages & calls")
         page.go_back()
         expect(page).to_have_url(
-            self.live_server_url + "/evidence/?type=communications"
+            self.live_server_url + "/evidence/?type=communications#evidence-types"
         )
         families.get_by_role("link", name="Images", exact=True).press("Enter")
         expect(page.locator("#analysis-plate_ocr")).to_be_visible()
@@ -498,7 +520,30 @@ class MarketingBrowserTests(BrowserLiveServerTestCase):
         expect(families.locator("[aria-current]")).to_have_text("All tools")
         expect(page.locator(".catalogue-profile")).to_have_count(len(KINDS))
         families.get_by_role("link", name="All tools").press("Enter")
-        expect(page).to_have_url(self.live_server_url + "/evidence/")
+        expect(page).to_have_url(self.live_server_url + "/evidence/#evidence-types")
+
+    def check_catalogue_filter(self, page):
+        self.goto(page, "/evidence/#evidence-types")
+        search = page.get_by_role("searchbox", name="Filter tools")
+        status = page.get_by_role("status")
+        all_tools = status.inner_text()
+        expect(search).to_be_in_viewport()
+        search.fill("  COMPARE PDF TEXT ")
+        expect(status).to_have_text("1 tool")
+        expect(page.locator(".catalogue-method:visible h3")).to_have_text(
+            "Compare PDF text"
+        )
+        expect(page.locator("#reports")).not_to_be_visible()
+        expect(page.locator('.jump-links a[href="#reports"]')).not_to_be_visible()
+        search.fill("does not exist")
+        expect(status).to_contain_text("No matching tools")
+        expect(page).to_have_url(self.live_server_url + "/evidence/#evidence-types")
+        self.goto(page, "/evidence/#analysis-native_text")
+        expect(page.locator("#analysis-native_text:target")).to_be_in_viewport()
+        expect(search).to_have_value("")
+        expect(status).to_have_text(all_tools)
+        self.assert_reflow(page)
+        self.assert_control_sizes(page)
 
     def check_enhanced_viewer(self, page, path, *, nested=False):
         self.goto(page, path)
@@ -507,12 +552,18 @@ class MarketingBrowserTests(BrowserLiveServerTestCase):
         source = target.locator("details") if nested else target
         if nested:
             source.locator("summary").press("Enter")
-        opener = source.get_by_role("link", name="View full size", exact=False).first
+        opener = source.locator("a[data-enlarge]").first
         source_image = self.live_server_url + opener.get_attribute("href")
         expect(opener).to_have_attribute("aria-haspopup", "dialog")
         opener.press("Enter")
         dialog = page.get_by_role("dialog")
         expect(dialog).to_be_visible()
+        self.assertTrue(dialog.get_by_role("img").get_attribute("alt").strip())
+        self.assertTrue(
+            dialog.get_by_role("img").evaluate(
+                "img => img.decode().then(() => img.naturalWidth > 0)"
+            )
+        )
         expect(dialog.get_by_role("button", name="Close")).to_be_focused()
         self.assertEqual(page.reload().status, 200)
         expect(dialog.get_by_role("img")).to_have_attribute("src", source_image)
@@ -661,4 +712,5 @@ class MarketingBrowserTests(BrowserLiveServerTestCase):
                     nested=True,
                 )
                 self.check_fonts(page)
+                self.check_catalogue_filter(page)
                 self.check_signed_in_navigation(page, cookie)

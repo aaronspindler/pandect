@@ -36,7 +36,7 @@
           {% csrf_token %}
           {% include 'ui/components/form_fields.html' %}
           <div class="actions">
-            <button class="button" type="submit">{% if latest_details %}Save reviewed changes{% else %}Save case name{% endif %}</button>
+            <button class="button button-primary" type="submit">{% if latest_details %}Save reviewed changes{% else %}Save case name{% endif %}</button>
             {% if form.errors %}
               <a class="button" href="{% url 'cases:case_settings' case.pk %}#rename-case">Reload saved details</a>
             {% endif %}
@@ -49,9 +49,9 @@
         <section id="case-collaborators" aria-labelledby="collaborators-heading">
           <div class="section-header">
             <h3 id="collaborators-heading">Collaborators</h3>
-            <a class="button" href="{% url 'cases:invitation_create' case.pk %}">Invite collaborator</a>
+            <a class="button" href="{% url 'cases:invitation_create' case.pk %}">{% include 'ui/components/icon.html' with name='user-plus' %}Invite collaborator</a>
           </div>
-          <div class="record-list">
+          <div class="record-list collaborators">
             <div class="record-row">
               <div>
                 <strong>{{ case.owner.get_username }}</strong>
@@ -63,11 +63,12 @@
               <div class="record-row" id="collaborator-{{ membership.pk }}">
                 <div>
                   <strong>{{ membership.user.get_username }}</strong>
-                  <p class="muted">{{ membership.user.email }} · {{ membership.get_role_display }}</p>
+                  <p class="muted">{{ membership.user.email }}</p>
                 </div>
+                <span class="status">{{ membership.get_role_display }}</span>
                 <div class="row-actions">
                   <a class="button" aria-label="Edit role for {{ membership.user.get_username }}" href="{% url 'cases:membership_edit' case.pk membership.pk %}">Edit role</a>
-                  <a class="button" aria-label="Remove {{ membership.user.get_username }} from this case" href="{% url 'cases:membership_remove' case.pk membership.pk %}">Remove</a>
+                  <a class="button remove-member" aria-label="Remove {{ membership.user.get_username }} from this case" href="{% url 'cases:membership_remove' case.pk membership.pk %}">Remove</a>
                 </div>
               </div>
             {% empty %}

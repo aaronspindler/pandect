@@ -5,18 +5,18 @@
 {% block content %}
 <header class="page-header">
   <h1>Investigation graph</h1>
-  <a class="button button-secondary" href="{% url 'core:analysis:browse' case.pk %}">Browse findings</a>
+  <a class="button button-secondary" href="{% url 'core:analysis:browse' case.pk %}">{% include 'ui/components/icon.html' with name='file-search' %}Browse findings</a>
 </header>
 <div id="graph" data-workspace-region class="graph-workspace{% if reader %} graph-with-reader{% endif %}">
-  <section aria-labelledby="graph-heading">
+  <section class="graph-citations" aria-labelledby="graph-heading">
     <h2 id="graph-heading">Originals and findings</h2>
     {% if groups %}
-    <p class="muted">Select a finding to inspect its citation. Findings can cite the same original.</p>
+    <p class="muted">Choose a finding to inspect its citation. Each branch leads back to one original.</p>
     <ul class="graph-groups" role="list">
     {% for group in groups %}
       <li class="graph-group">
         <h3 id="original-{{ forloop.counter }}" class="graph-original{% if group.neighbor %} graph-selected{% endif %}">
-          <small>{{ group.kind }}{% if group.attachment %} · {{ group.attachment }}{% endif %}</small>
+          <small class="graph-kind">{% include 'core/evidence/type_icon.html' with kind=group.source_kind only %}{{ group.kind }}{% if group.attachment %} · {{ group.attachment }}{% endif %}</small>
           <span>{{ group.title }}</span>
           <small>{% if group.neighbor %}Cited by selected finding{% else %}{{ group.edges|length }} citation{{ group.edges|length|pluralize }} on this page{% endif %}</small>
         </h3>
@@ -24,13 +24,14 @@
         {% for edge in group.edges %}
           <li{% if edge.active %} class="graph-connected"{% endif %}>
             <a id="{{ edge.id }}" data-workspace-anchor-focus data-workspace-link href="{{ edge.url }}"{% if edge.active %} class="graph-selected"{% endif %}{% if edge.current %} aria-current="true"{% endif %}>
-              {% if edge.row.ai_suggestion %}<small>AI suggestion</small>{% endif %}
+              {% if edge.row.ai_suggestion %}<small class="analysis-assistance">{% include 'ui/components/icon.html' with name='sparkles' %} AI suggestion</small>{% endif %}
               <strong>{% firstof edge.row.summary_text edge.row.label %}</strong>
-              {% if edge.row.summary_text %}<small>{{ edge.row.label }}</small>{% endif %}
-              {% if edge.row.low_ocr_score %}<small>Low OCR score</small>{% endif %}
+              {% if edge.row.summary_text %}<small>{{ edge.row.label|capfirst }}</small>{% endif %}
+              {% if edge.row.low_ocr_score %}<small class="analysis-finding-limit">Low OCR score</small>{% endif %}
               <span class="sr-only">Cites {{ group.title }}</span>
               {% if edge.total > 1 %}<small>Source {{ edge.number }} of {{ edge.total }}</small>{% endif %}
               {% if edge.current %}<small>Selected</small>{% endif %}
+              {% include 'ui/components/icon.html' with name='chevron-right' only %}
             </a>
           </li>
         {% endfor %}
@@ -39,14 +40,21 @@
     {% endfor %}
     </ul>
     {% elif not unavailable %}
-    <p>No current findings with citations yet. <a href="{% url 'core:evidence:list' case.pk %}">Browse evidence</a></p>
+    <div class="empty-state compact-empty">
+      <h3>No current findings with citations yet.</h3>
+      <p>When a finding cites a source, you can trace the link here.</p>
+      <a class="button button-secondary" href="{% url 'core:evidence:list' case.pk %}">Browse evidence</a>
+    </div>
     {% endif %}
     {% if unavailable %}<p role="status">{{ unavailable }} finding{{ unavailable|pluralize }} unavailable on this page. A saved source or citation could not be verified.</p>{% endif %}
     {% include 'ui/components/pagination.html' with page=page label='Graph pages' query=pages_query only %}
   </section>
   {% if reader %}
   <section class="graph-reader" aria-labelledby="citation">
-    <h2 id="citation" data-workspace-anchor-focus tabindex="-1">{{ reader.source_title }}</h2>
+    <div class="section-header">
+      <h2 id="citation" data-workspace-anchor-focus tabindex="-1">{{ reader.source_title }}</h2>
+      <a class="icon-button" href="?page={{ page.number }}#{{ reader.close_id }}" data-workspace-link aria-label="Close citation" title="Close citation">{% include 'ui/components/icon.html' with name='x' only %}</a>
+    </div>
     {% if reader.attachment_label %}<p>{{ reader.attachment_label }}</p>{% endif %}
     <div class="actions">
       {% if not reader.unavailable %}

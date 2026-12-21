@@ -1,5 +1,6 @@
 """Sighting groups publish and review only exact, currently authorized inputs."""
 
+from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -17,9 +18,10 @@ from core.analysis.tests.testing import mock_worker_operation
 from core.analysis.worker import process_run
 from core.case_search.discovery import Discovery
 from core.evidence.deletion import plan_deletion
+from core.evidence_chat import selected
 from core.models import AnalysisResult, AnalysisReview, AnalysisRun, ImportantItem
 from core.tests.testing import EvidenceViewTestMixin
-from geo.models import LocationEvidence, PersonLocationEvidence
+from geo.models import LocationEvidence, PersonLocationEvidence, VehicleLocationEvidence
 
 
 class SightingWorkflowTests(EvidenceViewTestMixin, TestCase):
@@ -80,6 +82,49 @@ class SightingWorkflowTests(EvidenceViewTestMixin, TestCase):
             {"decision": decision, "revision": revision},
         )
 
+    def test_repeated_titles_keep_their_subject_and_reported_time_in_the_picker(self):
+        self.client.cookies["pandect_timezone"] = "America/Toronto"
+        title = "Fleet GPS"
+        first, second = [
+            VehicleLocationEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.users["owner"],
+                vehicle=self.vehicle,
+                address="Lake Shore Boulevard",
+                title=title,
+                observed_at=datetime(2026, 11, 16, 13, 5, second, 123000, UTC),
+            )
+            for second in (1, 2)
+        ]
+        untimed = self.observation(
+            title, associated=True, collected_at=datetime(2026, 11, 16, 14, tzinfo=UTC)
+        )
+        url = reverse("core:analysis:sighting_create", args=[self.case.pk])
+        page = self.client.get(url)
+        self.assertContains(page, "Vehicle location · Synthetic van", count=2)
+        self.assertContains(page, "Observed <time", count=2)
+        self.assertContains(page, "16 Nov 2026, 08:05:01.123000 EST")
+        self.assertContains(page, "16 Nov 2026, 08:05:02.123000 EST")
+        self.assertContains(page, "2026-11-16T08:05:01.123000-05:00")
+        self.assertContains(page, "Person location · Synthetic person")
+        self.assertContains(page, f"Time not recorded · {str(untimed.pk)[:8]}")
+        self.assertNotContains(page, "09:00:00")
+        selected = self.client.get(url, {"anchor": f"vehicle-location:{first.pk}"})
+        self.assertEqual(selected.context["anchor"]["timestamp"], first.observed_at)
+        (candidate,) = selected.context["links"]
+        self.assertEqual(candidate["endpoints"][1]["timestamp"], second.observed_at)
+        run, _ = self.create_group(
+            first,
+            kind="vehicle-location",
+            **{f"context_person-location:{untimed.pk}": "contrary"},
+        )
+        process_run(run.pk)
+        saved = self.client.get(self.inspect_url("sighting_detail", run))
+        self.assertContains(saved, "16 Nov 2026, 08:05:01.123000 EST")
+        self.assertContains(saved, "16 Nov 2026, 08:05:02.123000 EST")
+        self.assertContains(saved, f"Time not recorded · {str(untimed.pk)[:8]}")
+        self.assertNotContains(saved, "09:00:00")
+
     def test_incomplete_search_labels_unfiltered_observations_and_context(self):
         anchor = self.observation("Anchor observation", associated=True)
         self.observation("Other observation", associated=True)
@@ -106,6 +151,9 @@ class SightingWorkflowTests(EvidenceViewTestMixin, TestCase):
             )
             self.assertContains(context, notice)
             self.assertContains(context, "<legend>Other observation</legend>")
+            self.assertContains(
+                context, 'target="_blank" rel="noopener">Inspect record'
+            )
             self.assertNotContains(context, "Exact match")
 
     def test_sighting_validation_links_to_the_direct_connection_fieldset(self):
@@ -202,6 +250,110 @@ class SightingWorkflowTests(EvidenceViewTestMixin, TestCase):
         ).delete()
         self.assertEqual(process_run(run.pk), "access_removed")
         self.assertFalse(AnalysisResult.objects.filter(run=run).exists())
+
+    def test_sighting_finding_returns_to_the_person_and_rechecks_access(self):
+        first = self.observation("First observation", associated=True)
+        self.observation("Second observation", associated=True)
+        run, _ = self.create_group(first, kind="person-location")
+        process_run(run.pk)
+        profile = reverse("people:detail", args=[self.case.pk, self.person.pk])
+        person = self.client.get(profile, {"q": "Riley", "page": 3})
+        row = person.context["related_findings"]["rows"][0]
+        link = row["url"]
+        detail = self.inspect_url("sighting_detail", run)
+        self.assertTrue(link.startswith(detail + "?source_return="))
+        group = self.client.get(link)
+        back = f"{profile}?q=Riley&page=3#finding-{row['id']}"
+        self.assertContains(group, f'href="{escape(back)}">Back to person</a>')
+        marked = self.client.post(
+            group.context["important_action_url"],
+            {
+                "action": "mark",
+                "reader_return": group.context["important_reader_return"],
+            },
+        )
+        self.assertRedirects(marked, link)
+        review = group.context["review_url"]
+        self.assertRedirects(self.client.post(review, {"decision": "accepted"}), link)
+        conflict = self.client.post(review, {"decision": "rejected"})
+        self.assertContains(conflict, escape(back), status_code=409)
+        self.assertContains(conflict, "Your decision wasn’t saved.", status_code=409)
+        self.assertContains(
+            conflict, 'href="#sighting-review-history"', status_code=409
+        )
+        self.assertContains(
+            conflict, 'id="sighting-review-history" open', status_code=409
+        )
+        self.assertEqual(run.result.reviews.get().decision, "accepted")
+        self.assertEqual(conflict.context["review_url"], review)
+        self.assertNotIn(
+            "source_return", self.client.get(link + "x").context["review_url"]
+        )
+        self.assertNotContains(self.client.get(link + "x"), "Back to person")
+        self.assertContains(self.client.get(detail), "Back to sighting groups")
+        self.login("viewer")
+        self.assertContains(self.client.get(link), "Back to person")
+        CaseMembership.objects.filter(
+            case=self.case, user=self.users["viewer"]
+        ).delete()
+        self.assertEqual(self.client.get(link).status_code, 404)
+        self.login("outsider")
+        self.assertEqual(self.client.get(link).status_code, 404)
+        foreign = link.replace(str(self.case.pk), str(self.other_case.pk))
+        self.assertEqual(self.client.get(foreign).status_code, 404)
+
+    def test_search_and_chat_open_the_sighting_reader_with_local_returns(self):
+        first = self.observation("First observation", associated=True)
+        self.observation("Second observation", associated=True)
+        run, _ = self.create_group(first, kind="person-location")
+        process_run(run.pk)
+        detail = self.inspect_url("sighting_detail", run)
+        search = reverse("core:search:results", args=[self.case.pk])
+        params = {"q": "Sighting group", "type": "finding", "local_only": "1"}
+        results = self.client.get(search, params)
+        self.assertContains(results, "Sighting group · First observation")
+        link = results.context["exact_rows"][0]["url"]
+        self.assertTrue(link.startswith(detail + "?source_return="))
+        group = self.client.get(link)
+        self.assertContains(group, "Back to case search")
+        self.assertURLEqual(
+            group.context["citation_back_url"],
+            reverse("core:search:results", args=[self.case.pk], query=params),
+        )
+        original = self.client.get(
+            group.context["links"][0]["endpoints"][0]["original_url"]
+        )
+        self.assertContains(original, "Back to sighting group")
+        self.assertEqual(original.context["citation_back_url"], link)
+        finding = run.result.findings.get()
+        choice = selected.resolve(self.case, [f"finding:{finding.pk}"])
+        self.assertEqual(choice.rows[0]["url"], detail)
+
+    def test_review_conflict_opens_latest_history_and_paginates_on_the_reader(self):
+        first = self.observation("First observation", associated=True)
+        self.observation("Second observation", associated=True)
+        run, _ = self.create_group(first, kind="person-location")
+        process_run(run.pk)
+        AnalysisReview.objects.bulk_create(
+            AnalysisReview(
+                case=self.case,
+                result=run.result,
+                reviewed_by=self.users["owner"],
+                decision="accepted",
+            )
+            for _ in range(26)
+        )
+        conflict = self.client.post(
+            self.inspect_url("sighting_review", run) + "?reviews=2",
+            {"decision": "rejected"},
+        )
+        self.assertEqual(conflict.context["history"].number, 1)
+        page = (
+            self.inspect_url("sighting_detail", run)
+            + "?reviews=2#sighting-review-history"
+        )
+        self.assertContains(conflict, f'href="{page}"', status_code=409)
+        self.assertEqual(self.client.get(page).context["history"].number, 2)
 
     def test_important_reopens_the_completed_sighting_group_with_return_context(self):
         first = self.observation("First observation", associated=True)

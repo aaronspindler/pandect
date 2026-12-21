@@ -1,4 +1,4 @@
-<aside class="audio-moment-column" aria-label="Recording highlights">
+<div class="audio-moment-column">
   <section aria-labelledby="audio-moments">
     <h3 id="audio-moments">Key moments</h3>
     {% if review.moments_message %}<p class="muted">{{ review.moments_message }}</p>{% endif %}
@@ -32,4 +32,4 @@
     </ul>
     {% elif review.timeline %}<p class="muted">No audio markers detected.</p>{% else %}<p class="muted">Audio markers are unavailable.</p>{% endif %}
   </section>
-</aside>
+</div>

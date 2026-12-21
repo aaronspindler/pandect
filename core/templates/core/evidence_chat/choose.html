@@ -29,7 +29,7 @@
       <fieldset class="field-group"><legend>Other choices</legend>
         <p class="help-text">Clear any choices you want to remove.</p>
         {% for item in retained %}
-        <label class="chat-option"><input type="checkbox" name="choice" value="{{ item.token }}" checked><span>{{ item.label }}{% if item.detail %}<small>{{ item.detail }} · {{ item.version }}</small>{% endif %}</span></label>
+        <label class="chat-option"><input type="checkbox" name="choice" value="{{ item.token }}" checked>{% include "core/evidence_chat/choice_item.html" with item=item only %}</label>
         {% endfor %}
       </fieldset>
       {% endif %}
@@ -41,9 +41,9 @@
         <div class="chat-choice">
           <label class="chat-option">
             <input type="checkbox" name="choice" value="{{ item.token }}"{% if item.checked %} checked{% endif %}{% if item.disabled %} disabled{% endif %}>
-            <span>{{ item.label }}<small>{{ item.detail }}{% if item.date %} · <time datetime="{{ item.date|date:'c' }}">{{ item.date|date:'j M Y, H:i T' }}</time>{% endif %}</small></span>
+            {% include "core/evidence_chat/choice_item.html" with item=item only %}
           </label>
-          {% if not item.disabled %}<a href="{{ item.url }}" class="record-link">Open<span class="visually-hidden"> {{ item.label }}</span></a>{% endif %}
+          {% if not item.disabled %}<a href="{{ item.url }}" class="record-link">Open<span class="visually-hidden"> {{ item.label }}{% if item.version %}, version {{ item.version }}{% endif %}</span></a>{% endif %}
           {% if item.count %}
           <div class="chat-range">
             <label>First message <span class="visually-hidden">in {{ item.label }} ({{ forloop.counter }})</span><input type="number" name="first-{{ item.token }}" min="1" max="{{ item.count }}" value="{{ item.first }}"></label>

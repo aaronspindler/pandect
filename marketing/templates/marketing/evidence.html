@@ -1,10 +1,21 @@
 {% extends 'marketing/base.html' %}
 {% load static %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'marketing/catalogue.css' %}">{% endblock %}
+{% block extra_head %}
+  <link rel="stylesheet" href="{% static 'marketing/catalogue.css' %}">
+  <script src="{% static 'marketing/catalogue.js' %}" defer></script>
+{% endblock %}
 {% block content %}
 <header class="hero">
   <h1>{{ page_copy.title }}</h1>
   <p>{{ page_copy.intro }}</p>
+  <nav class="jump-links" aria-label="Feature reference">
+    <a href="#evidence-types">{{ page_copy.ui.catalogue_heading }}</a>
+    {% for section in capability_sections %}
+      {% if section.id != 'analysis' %}<a href="#{{ section.id }}">{{ section.id|capfirst }}</a>{% endif %}
+    {% endfor %}
+    <a href="#requirements">Service requirements</a>
+    <a href="#formats">{{ page_copy.ui.formats_link }}</a>
+  </nav>
 </header>
 <section class="catalogue-workflow" id="workspace" aria-labelledby="workspace-heading">
   <h2 id="workspace-heading">{{ page_copy.workflow.title }}</h2>
@@ -24,29 +35,34 @@
   <p class="catalogue-label" id="filter-label">{{ page_copy.ui.filter_label }}</p>
   <nav class="tabs catalogue-families" id="evidence-types" aria-labelledby="filter-label">
     {% for family in evidence_families %}
-      <a href="{% url 'marketing:evidence' %}{% if family.id %}?type={{ family.id }}{% endif %}"{% if family.id == selected_family.id %} aria-current="page"{% endif %}>{{ family.label }}</a>
+      <a href="{% url 'marketing:evidence' %}{% if family.id %}?type={{ family.id }}{% endif %}#evidence-types"{% if family.id == selected_family.id %} aria-current="page"{% endif %}>{{ family.label }}</a>
     {% endfor %}
   </nav>
   {% if unknown_family %}<p class="catalogue-notice">{{ page_copy.ui.unknown_filter }}</p>{% endif %}
   <div class="catalogue-count">
-    <strong>{{ tool_count }} tool{{ tool_count|pluralize }}</strong>
-    <a class="textlink" href="#formats">{{ page_copy.ui.formats_link }}</a>
+    <label class="catalogue-search" hidden>
+      {% include 'ui/components/icon.html' with name='search' only %}
+      <span class="visually-hidden">Filter tools by name or description</span>
+      <input type="search" placeholder="Filter tools" autocomplete="off">
+    </label>
+    <span role="status"><strong>{{ tool_count }} tool{{ tool_count|pluralize }}</strong></span>
   </div>
   <nav class="textlinks catalogue-examples" aria-label="Interface examples">
     {% if not selected_family.id or selected_family.id == 'communications' %}
-      <a class="textlink" href="{% url 'marketing:investigation_communications' %}#conversation-comparison">{{ figures.conversations.link_label }} <span aria-hidden="true">→</span></a>
+      <a class="textlink" href="{% url 'marketing:investigation_communications' %}#conversation-comparison">{{ figures.conversations.link_label }} {% include 'ui/components/icon.html' with name='arrow-right' only %}</a>
     {% endif %}
     {% if not selected_family.id or selected_family.id == 'locations' %}
-      <a class="textlink" href="{% url 'marketing:investigation_vehicle_location' %}#trip-map">{{ figures.vehicle_locations.link_label }} <span aria-hidden="true">→</span></a>
+      <a class="textlink" href="{% url 'marketing:investigation_vehicle_location' %}#trip-map">{{ figures.vehicle_locations.link_label }} {% include 'ui/components/icon.html' with name='arrow-right' only %}</a>
     {% endif %}
-    <a class="textlink" href="#case-chat-example">{{ figures.case_chat.link_label }} <span aria-hidden="true">→</span></a>
+    <a class="textlink" href="#case-chat-example">{{ figures.case_chat.link_label }} {% include 'ui/components/icon.html' with name='arrow-right' only %}</a>
   </nav>
 </section>
 {% for section in capability_sections %}
   <section class="readsection catalogue-section" id="{{ section.id }}" aria-labelledby="{{ section.id }}-heading">
-    <div>
+    <div class="catalogue-category">
       <h2 id="{{ section.id }}-heading">{% if section.id == 'analysis' %}{{ page_copy.ui.analysis_heading }}{% elif section.id == 'reports' %}{{ page_copy.ui.reports_heading }}{% else %}{{ page_copy.ui.imports_heading }}{% endif %}</h2>
       {% if section.id == 'analysis' and selected_family.id %}<p class="catalogue-description">{{ selected_family.description }}</p>{% endif %}
+      <a class="textlink" href="#evidence-types">{% include 'ui/components/icon.html' with name='chevron-up' only %} Back to filters</a>
     </div>
     <div class="catalogue-methods">
       {% for row in section.rows %}
@@ -64,7 +80,7 @@
                 <dt>{{ page_copy.ui.setup_label }}</dt><dd>{{ row.setup }}</dd>
                 <dt>{{ page_copy.ui.limit_label }}</dt><dd>{{ row.limit }}</dd>
               </dl>
-              {% if row.walkthrough %}<a class="textlink" href="{% url row.walkthrough.1 %}">{{ row.walkthrough.0 }} <span aria-hidden="true">→</span></a>{% endif %}
+              {% if row.walkthrough %}<a class="textlink" href="{% url row.walkthrough.1 %}">{{ row.walkthrough.0 }} {% include 'ui/components/icon.html' with name='arrow-right' only %}</a>{% endif %}
               {% if row.id == 'screenshot_messages' %}
                 <a class="textlink" href="{% url 'marketing:investigation_communications' %}#screenshot-overlap">{{ figures.screenshot_overlap.link_label }} <span aria-hidden="true">→</span></a>
               {% elif row.id == 'image_metadata' %}

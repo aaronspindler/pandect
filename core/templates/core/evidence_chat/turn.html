@@ -2,9 +2,12 @@
 {% load evidence_links %}
 <article class="chat-turn" id="turn-{{ row.turn.pk }}" aria-labelledby="question-{{ row.turn.pk }}">
   <div class="chat-question"{% if not single and forloop.last and not page_obj.has_next %} id="latest-turn"{% endif %}>
-    <p class="chat-meta"><strong>{{ row.turn.asked_by|history_name:case }}</strong> · <time datetime="{{ row.turn.created_at|date:'c' }}">{{ row.turn.created_at|date:'j M Y, H:i T' }}</time></p>
+    <div class="chat-meta">
+      <strong>{{ row.turn.asked_by|history_name:case }}</strong>
+      <time datetime="{{ row.turn.created_at|date:'c' }}">{{ row.turn.created_at|date:'j M Y, H:i T' }}</time>
+      <span>{% if row.turn.plan.selected_evidence %}Selected evidence · {{ row.turn.total }} source entr{{ row.turn.total|pluralize:"y,ies" }}{% else %}{% if row.turn.include_archived %}Active and archived evidence{% else %}Active evidence{% endif %}{% if row.turn.mode == 'full' %} · Full review{% endif %}{% endif %}</span>
+    </div>
     <h2 class="chat-bubble" id="question-{{ row.turn.pk }}">{{ row.turn.question }}</h2>
-    <p class="chat-meta">{% if row.turn.plan.selected_evidence %}Selected evidence · {{ row.turn.total }} source entr{{ row.turn.total|pluralize:"y,ies" }}{% else %}{% if row.turn.include_archived %}Active and archived evidence{% else %}Active evidence{% endif %}{% if row.turn.mode == 'full' %} · Full review{% endif %}{% endif %}</p>
   </div>
   {% if row.selected_rows %}
   <details class="chat-sources" data-live-keep-focus id="selection-{{ row.turn.pk }}"{% if single %} open{% endif %}>
@@ -14,11 +17,13 @@
   {% endif %}
 
   <div class="chat-reply{% if row.error or row.withheld %} chat-reply-interrupted{% elif row.turn.status == 'queued' or row.turn.status == 'running' %} chat-reply-pending{% endif %}">
-    <div class="chat-byline">{% include 'ui/components/icon.html' with name='message' %}<strong>Evidence reply</strong>
+    <div class="chat-byline">
+      <strong>Evidence reply</strong>
       {% if row.answer and not row.answer.clarification %}
-        {% if row.turn.plan.recorded_selection and not row.turn.plan.recorded_selection.context_only %}<span class="badge">Recorded field query</span>{% elif row.claims or row.turn.plan.review_kind == 'interpretive' %}<span class="badge">AI suggestion</span>{% endif %}
+        {% if row.turn.plan.recorded_selection and not row.turn.plan.recorded_selection.context_only %}<span class="chat-origin">{% include 'ui/components/icon.html' with name='file-text' %} Recorded field query</span>
+        {% elif row.claims or row.turn.plan.review_kind == 'interpretive' %}<span class="chat-origin chat-suggestion">{% include 'ui/components/icon.html' with name='sparkles' %} AI suggestion</span>{% endif %}
       {% endif %}
-      {% if not single and row.answer and row.turn.gaps %}<a href="{{ row.url }}#coverage-gaps">Incomplete coverage ({{ row.turn.gaps }})</a>{% endif %}
+      {% if not single and row.answer and row.turn.gaps %}<a class="chat-gap-link" href="{{ row.url }}#coverage-gaps">Incomplete coverage ({{ row.turn.gaps }})</a>{% endif %}
     </div>
     <div class="chat-reply-body">
       {% if row.deep_origin %}<p><a href="{{ row.deep_origin }}">Original reply before the deeper review</a></p>{% endif %}
@@ -52,7 +57,7 @@
           {% if row.answer.summary %}<p class="chat-answer chat-answer-summary">{{ row.answer.summary }}</p>{% endif %}
           {% if row.count %}{% include 'core/evidence_chat/count.html' %}{% endif %}
           {% for claim in row.claims %}
-          {% if claim.hypothesis %}<p class="chat-meta"><strong>Unreviewed AI hypothesis</strong> · {% if claim.quotes_original %}Check the original evidence before drawing a conclusion.{% else %}No original evidence was quoted for this claim.{% endif %}</p>{% endif %}
+          {% if claim.hypothesis %}<p class="chat-meta"><strong class="chat-suggestion">Unreviewed AI hypothesis</strong> · {% if claim.quotes_original %}Check the original evidence before drawing a conclusion.{% else %}No original evidence was quoted for this claim.{% endif %}</p>{% endif %}
           <p class="chat-answer">{{ claim.text }} {% for ref in claim.references %}<a href="{% citation_link ref.citation.url row.url case.pk 'Back to reply' %}" aria-label="Reference {{ ref.number }}: {{ ref.citation.label }}">[{{ ref.number }}]</a>{% if not forloop.last %} {% endif %}{% endfor %}</p>
           {% if claim.references|length > 1 or claim.support.forwards or claim.support.partial %}{% if claim.support %}
           <p class="chat-meta">{{ claim.support.originals }} original record{{ claim.support.originals|pluralize }}{% if claim.support.partial %} in citation sample{% endif %}{% if claim.support.forwards %} · {{ claim.support.forwards }} marked forwarded{% endif %}{% if claim.support.repeated_wording %} · {{ claim.support.repeated_wording }} additional with identical wording{% endif %}</p>
@@ -91,7 +96,7 @@
           {% partial source_quotes %}
           {% else %}
           <details class="chat-sources" id="sources-{{ row.turn.pk }}" data-live-keep-focus>
-            <summary>Sources ({{ row.references|length }})</summary>
+            <summary>Sources ({{ row.references|length }}) <span class="chat-source-preview">{{ row.references.0.label|truncatechars:55 }}</span></summary>
             {% partial source_quotes %}
           </details>
           {% endif %}

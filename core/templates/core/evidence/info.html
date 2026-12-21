@@ -1,8 +1,13 @@
 {% load history_actors %}
-<details class="evidence-info" data-disclosure{% if info_open %} open{% endif %}>
-  <summary id="evidence-info-toggle" class="button button-secondary" aria-label="Info" data-tooltip="Info" title="Info">{% include 'ui/components/icon.html' with name='info-circle' %}<span class="evidence-toolbar-label">Info</span></summary>
-  <aside class="evidence-info-panel" aria-labelledby="evidence-details-heading" tabindex="0">
-    <div class="evidence-info-header"><h2 id="evidence-details-heading" tabindex="-1">Evidence info</h2><button class="button button-secondary icon-button" type="button" aria-label="Close info" data-tooltip="Close info" title="Close info" data-close-disclosure hidden>{% include 'ui/components/icon.html' with name='x' %}</button></div>
+<details class="evidence-info" data-disclosure="overlay"{% if info_open %} open{% endif %}>
+  <summary id="evidence-info-toggle" class="button button-secondary" data-tooltip="Info" data-tooltip-open="Close info" title="Info">
+    <span class="info-show">{% include 'ui/components/icon.html' with name='info-circle' %}<span>Info</span></span>
+    <span class="info-close">{% include 'ui/components/icon.html' with name='x' %}<span class="visually-hidden">Close info</span></span>
+  </summary>
+  <section class="evidence-info-panel" aria-labelledby="evidence-details-heading" tabindex="0">
+    <div class="evidence-info-header"><h2 id="evidence-details-heading" tabindex="-1">Evidence info</h2>
+      {% if can_edit and not item.is_archived %}{% include 'core/evidence/workspace.html#edit_details' %}{% endif %}
+    </div>
     {% partialdef editable_metadata inline %}<div id="evidence-record-metadata" data-record-part>
     {% if display_title %}<section class="evidence-info-section"><h3>Saved title</h3><p>{{ item.title }}</p></section>{% endif %}
     {% if item.source or item.source_description or item.source_url or item.collected_at %}
@@ -31,5 +36,5 @@
     <section class="evidence-info-section" id="attachment-details-{{ attachment.pk }}"><h3>{% if attachment.file %}{{ attachment.original_filename }}{% else %}Supplied transcript{% endif %}</h3><dl class="metadata-grid"><div><dt>Added by</dt><dd>{{ attachment.uploaded_by|history_name:case }}</dd></div><div><dt>Added at</dt><dd>{{ attachment.created_at|date:"d M Y, H:i:s T" }}</dd></div><div><dt>Attachment SHA-256</dt><dd><code>{{ attachment.sha256 }}</code></dd></div>{% if attachment.file %}<div><dt>Audio SHA-256</dt><dd><code>{{ attachment.audio_sha256 }}</code></dd></div>{% endif %}</dl><a class="record-link" href="{% url 'phone:attachment_download' case_id=case.pk kind=kind evidence_id=item.pk attachment_id=attachment.pk component='manifest' %}">Download attachment record</a></section>
     {% endfor %}
     {% if analysis_page_obj %}<a data-collection-context class="record-link" href="{% querystring results_page=1 %}#evidence-history-heading">Analysis history</a>{% endif %}
-  </aside>
+  </section>
 </details>

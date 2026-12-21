@@ -1,5 +1,5 @@
 {% load document_reader %}
-<div class="file-original"><h3>{{ item.original_filename }}</h3><p class="muted">{{ item.byte_size|filesizeformat }}</p></div>
+{% include "core/evidence/filename.html" with item=item only %}
 {% if instagram_document_source %}<p><a class="record-link" href="{% url 'phone:instagram_thread' case.pk instagram_document_source.thread_id %}">View Instagram conversation</a></p>{% endif %}
 {% document_reader item %}
 {% include 'phone/message_attachment_sources.html' %}

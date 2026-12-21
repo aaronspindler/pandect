@@ -1,19 +1,19 @@
-.trip-day-color-0 { --trip-color: #7d3049; }
-.trip-day-color-1 { --trip-color: #176977; }
-.trip-day-color-2 { --trip-color: #515da2; }
-.trip-day-color-3 { --trip-color: #a14a16; }
-.trip-day-color-4 { --trip-color: #397242; }
-.trip-day-color-5 { --trip-color: #754798; }
-.trip-day-color-6 { --trip-color: #265996; }
-.trip-day-color-7 { --trip-color: #aa3260; }
-.trip-day-color-8 { --trip-color: #756018; }
-.trip-day-color-9 { --trip-color: #715143; }
-.trip-day-color-10 { --trip-color: #465c67; }
-.trip-day-color-11 { --trip-color: #993692; }
+.trip-day-color-0 { --trip-color: #3466c6; }
+.trip-day-color-1 { --trip-color: #bd436a; }
+.trip-day-color-2 { --trip-color: #087d72; }
+.trip-day-color-3 { --trip-color: #a95722; }
+.trip-day-color-4 { --trip-color: #8754ae; }
+.trip-day-color-5 { --trip-color: #337941; }
+.trip-day-color-6 { --trip-color: #cb3d42; }
+.trip-day-color-7 { --trip-color: #42709f; }
+.trip-day-color-8 { --trip-color: #856314; }
+.trip-day-color-9 { --trip-color: #ae3a93; }
+.trip-day-color-10 { --trip-color: #396e77; }
+.trip-day-color-11 { --trip-color: #5a677e; }
 
 .day-toolbar, .day-step, .day-panel-heading, .day-trip-heading,
 .day-trip-footer, .day-trip-heading h3 { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-.day-toolbar { justify-content: space-between; gap: .5rem 1.5rem; padding-block: 1rem; }
+.day-toolbar { justify-content: space-between; align-items: end; gap: .5rem 1.5rem; padding-block: 1rem; }
 .day-toolbar .error-summary { width: 100%; }
 .day-toolbar .trip-filters { margin: 0; padding: 0; flex: 1 1 28rem; }
 .day-step .icon { width: 1rem; height: 1rem; }
@@ -35,8 +35,8 @@
 .day-map-caption [data-day-status] { font-weight: 600; color: var(--text); }
 .day-map-caption p:empty, .day-trip [data-day-trip-status]:empty { display: none; }
 .day-map-panel noscript p { margin-inline: 1rem; }
-.day-list-heading { padding-inline: 0; border-bottom: 1px solid var(--boundary); }
-.day-list-heading h2 { font-size: 1.5rem; }
+.day-list-heading { padding-inline: 0; border-bottom: 1px solid var(--divider); }
+.day-list-heading h2 { font-size: 1.25rem; }
 .day-trips { list-style: none; margin: 0; padding: 0; }
 .day-trip { padding: .75rem 0; border-bottom: 1px solid var(--divider); }
 .day-trip-heading h3 { flex: 1 1 10rem; flex-wrap: nowrap; overflow-wrap: anywhere; }

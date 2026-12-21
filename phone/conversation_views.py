@@ -113,7 +113,7 @@ def _attach_transcript_sources(
                 "core:evidence:detail",
                 args=evidence_args,
                 query=evidence_params | {"info": "1"},
-                fragment="evidence-details-heading",
+                fragment="imported-source-context",
             )
             if message.copy_count > 1 and copies_id == str(message.timeline_id):
                 confirmed = groups.filter(

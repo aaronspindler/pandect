@@ -38,7 +38,7 @@
     {% if search_notice %}{% include "ui/components/search_notice.html" %}<p>Showing evidence without keyword filtering.</p>{% endif %}
     {% if can_add_from_page %}
       <div class="actions packet-add">
-        <button class="button button-secondary" type="submit" name="action" value="add">Add selected sources</button>
+        <button class="button button-primary" type="submit" name="action" value="add">{% include 'ui/components/icon.html' with name='plus' %}Add selected sources</button>
         <span role="status" aria-atomic="true"><span data-packet-checked hidden></span>{{ selected_sources|length }} in packet</span>
         <button class="button button-secondary" type="submit" name="action" value="discard">Clear checks</button>
       </div>
@@ -56,17 +56,17 @@
       {% partialdef source_rows inline %}
         <ul class="record-list">
           {% for row in rows %}
-          <li class="record-row">
-            {% if row.selected %}<span>{{ row.title }} · {{ row.label }} · Already in packet</span>
+          <li class="record-row"{% if row.selected %} data-in-packet{% endif %}>
+            {% if row.selected %}<span>{% include 'ui/components/icon.html' with name='circle-check' %} {{ row.title }} · {{ row.label }} · Already in packet</span>
             {% elif can_add_from_page %}<div class="field-checkbox"><label><input type="checkbox" name="source" value="{{ row.ref }}"{% if row.checked %} checked{% endif %}><span>{{ row.title }} · {{ row.label }}</span></label></div>
             {% else %}<span>{{ row.title }} · {{ row.label }}</span>{% endif %}
             {% include "core/case_search/source_match.html" with match=row.content_match only %}
-            <small class="muted">Added {{ row.created_at|date:"j M Y, H:i T" }} · {{ row.id|stringformat:"s"|slice:":8" }}</small>
+            <small class="muted">Added <time datetime="{{ row.created_at|date:'c' }}">{{ row.created_at|date:"j M Y, H:i T" }}</time> · <code>{{ row.id|stringformat:"s"|slice:":8" }}</code></small>
           </li>
           {% endfor %}
         </ul>
       {% endpartialdef %}
-      {% if can_add_from_page and rows|length > 5 %}<button class="button button-secondary" type="submit" name="action" value="add">Add selected sources</button>{% endif %}
+      {% if can_add_from_page and rows|length > 5 %}<button class="button button-primary" type="submit" name="action" value="add">{% include 'ui/components/icon.html' with name='plus' %}Add selected sources</button>{% endif %}
       {% if page_obj.has_other_pages %}
       <nav aria-label="Evidence pages" class="actions">
         {% if page_obj.has_previous %}<button class="button button-secondary" name="page" value="{{ page_obj.previous_page_number }}">Previous page</button>{% endif %}

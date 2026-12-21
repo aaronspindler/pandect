@@ -50,7 +50,7 @@ additional fictional cases.
 
 ## Editorial boundaries
 
-Use **Case Tools** for the case landing screen and **Findings** for its findings
+Use **Case overview** for the case landing screen and **Findings** for its findings
 view. Label fictional examples, keep setup requirements beside feature claims,
 and distinguish observations from what they support. Direct public visitors to
 the self-hosting page from the footer and link to the GitHub documentation there.

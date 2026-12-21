@@ -4,20 +4,19 @@
 {% block extra_head %}<link rel="stylesheet" href="{% static 'phone/conversations.css' %}">{% endblock %}
 {% block body_class %}conversation-page{% endblock %}
 {% block content %}
+<div class="page-content conversation-directory">
 <header class="page-header conversation-header">
   <div><h1>Conversations</h1></div>
   {% if can_edit %}
   <div class="actions">
-    <a class="button button-primary" href="{% url 'core:evidence:create' case.pk %}?kind=text-message">Add text message</a>
-    <details class="disclosure">
-      <summary>Import messages</summary>
-      <nav class="actions" aria-label="Message import formats">
+    <a class="button button-primary" href="{% url 'core:evidence:create' case.pk %}?kind=text-message">{% include 'ui/components/icon.html' with name='plus' %} Add text message</a>
+    <button class="button button-secondary" popovertarget="message-imports" type="button">Import messages {% include 'ui/components/icon.html' with name='chevron-down' %}</button>
+    <nav id="message-imports" class="conversation-imports" aria-label="Message import formats" popover>
         <a class="record-link" href="{% url 'phone:imessage_upload' case.pk %}?from=conversations{% if page_obj.number > 1 %}&amp;list_page={{ page_obj.number }}{% endif %}">Import message CSV</a>
         <a class="record-link" href="{% url 'phone:imessage_html_upload' case.pk %}?from=conversations{% if page_obj.number > 1 %}&amp;list_page={{ page_obj.number }}{% endif %}">Import message HTML</a>
         <a class="record-link" href="{% url 'phone:instagram_start' case.pk %}?from=conversations{% if page_obj.number > 1 %}&amp;list_page={{ page_obj.number }}{% endif %}">Import Instagram messages</a>
         <a class="record-link" href="{% url 'phone:screenshot_upload' case.pk %}?from=conversations{% if page_obj.number > 1 %}&amp;list_page={{ page_obj.number }}{% endif %}">Import message screenshots</a>
-      </nav>
-    </details>
+    </nav>
   </div>
   {% endif %}
 </header>
@@ -40,18 +39,21 @@
 </section>
 {% endif %}
 {% if page_obj.object_list %}
-<h2>Person pairs · All channels</h2>
-<p class="muted">Counts include each active message record. The transcript groups exact copies and confirmed matches.</p>
-<p class="result-count secondary">{{ page_obj.paginator.count }} conversation{{ page_obj.paginator.count|pluralize }}</p>
+<div class="section-header conversation-section-header">
+  <h2>Person pairs · All channels</h2>
+  <p class="result-count">{{ page_obj.paginator.count }} conversation{{ page_obj.paginator.count|pluralize }}</p>
+</div>
+<p class="help-text">Counts include every active message. Transcripts group exact copies and confirmed matches.</p>
 <section data-conversation-scroll data-scroll-label="conversations" aria-label="Conversations in {{ case }}">
   {% include 'phone/conversation_paging.html' with direction='previous' %}
-<div class="record-list" data-conversation-items data-page="{{ page_obj.number }}">
+<div class="record-list conversation-pairs" data-conversation-items data-page="{{ page_obj.number }}">
   {% for conversation in page_obj %}
   <a class="collection-row" id="conversation-{{ conversation.first_id }}-{{ conversation.second_id }}" href="{{ conversation.url }}">
     {% include 'ui/components/icon.html' with name='message' %}
     <span class="collection-row-content">
       <strong class="collection-row-title">{{ conversation.first_person }}{% if conversation.first_person.pk != conversation.second_person.pk %} and {{ conversation.second_person }}{% endif %}</strong>
-      <span class="collection-row-meta">{{ conversation.message_count }} message{{ conversation.message_count|pluralize }} · {% if conversation.last_recorded_at %}Latest recorded <time datetime="{{ conversation.last_recorded_at|date:'c' }}">{{ conversation.last_recorded_at|date:'j M Y, H:i:s T' }}</time>{% elif conversation.last_day %}Latest recorded <time datetime="{{ conversation.last_day|date:'Y-m-d' }}">{{ conversation.last_day|date:'j M Y' }}</time> · Date only{% else %}Time not recorded{% endif %}</span>
+      <span class="collection-row-meta">{{ conversation.message_count }} message{{ conversation.message_count|pluralize }}</span>
+      <span class="collection-row-meta">{% if conversation.last_recorded_at %}<span class="conversation-latest">Latest recorded </span><time datetime="{{ conversation.last_recorded_at|date:'c' }}">{{ conversation.last_recorded_at|date:'j M Y, H:i:s T' }}</time>{% elif conversation.last_day %}<span class="conversation-latest">Latest recorded </span><time datetime="{{ conversation.last_day|date:'Y-m-d' }}">{{ conversation.last_day|date:'j M Y' }}</time> · Date only{% else %}Time not recorded{% endif %}</span>
     </span>
     {% include 'ui/components/icon.html' with name='chevron-right' %}
   </a>
@@ -62,7 +64,9 @@
 {% elif not instagram_page.object_list %}
 <section class="empty-state">
   <h2>No conversations yet</h2>
-  {% if not can_edit %}<p class="secondary">An owner or editor can add messages.</p>{% endif %}
+  {% if can_edit %}<p>Add a text message or import messages to see them grouped by participant.</p>
+  {% else %}<p class="secondary">An owner or editor can add messages.</p>{% endif %}
 </section>
 {% endif %}
+</div>
 {% endblock %}

@@ -1,11 +1,13 @@
 """Private case pages for composing and reviewing sighting groups."""
 
+from functools import partial
+from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 from django import forms
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
-from django.db.models import CharField, Exists, OuterRef, Value
+from django.db.models import Exists, F, OuterRef, Value
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -43,9 +45,11 @@ from core.analysis.sightings import (
 )
 from core.analysis.source_resolution import SourceResolutionCache
 from core.case_search.discovery import discover, literal_query, related_sources
+from core.case_search.sources import name, vehicle_name
+from core.evidence.citation_navigation import citation_link, citation_navigation_context
 from core.evidence.collection import evidence_page
-from core.evidence.queries import get_evidence, scoped_evidence
-from core.evidence.types import KIND_LABELS
+from core.evidence.queries import scoped_evidence
+from core.evidence.types import KIND_LABELS, LOCATION_KINDS
 from core.important.navigation import return_params
 from core.important.reader import reader_context
 from core.models import AnalysisFindingSource, AnalysisRun
@@ -72,6 +76,28 @@ class ReviewForm(forms.Form):
     decision = forms.ChoiceField(choices=REVIEW_DECISIONS)
 
 
+def _picker_sources(case, kind):
+    """Keep list and selection labels on the same scoped, bounded query."""
+    subject = Value("")
+    if kind == "person-location":
+        subject = name("person__")
+    elif kind == "vehicle-location":
+        subject = vehicle_name("vehicle__")
+    return (
+        scoped_evidence(case, kind)
+        .filter(is_archived=False)
+        .order_by()
+        .values(
+            "id",
+            "title",
+            "created_at",
+            kind=Value(kind),
+            subject=subject,
+            timestamp=F("observed_at" if kind in LOCATION_KINDS else "collected_at"),
+        )
+    )
+
+
 def _source_choice(case, token, kinds):
     kind, _, raw_id = token.partition(":")
     if kind not in kinds:
@@ -80,21 +106,16 @@ def _source_choice(case, token, kinds):
         source_id = UUID(raw_id)
     except ValueError:
         raise Http404("Observation not found.") from None
-    source = get_evidence(case, kind, source_id)
-    if source.is_archived:
-        raise Http404("Active observation not found.")
-    return {"kind": kind, "id": source.pk, "title": source.title}
+    return _picker_row(get_object_or_404(_picker_sources(case, kind), pk=source_id))
 
 
 def _evidence_page(case, kinds, query, page, results):
     sources = {}
     for kind in kinds:
-        queryset = scoped_evidence(case, kind).filter(is_archived=False).order_by()
+        queryset = _picker_sources(case, kind)
         if query and not results.notice and results.index is None:
             queryset = queryset.filter(pk__in=results.evidence[kind])
-        sources[kind] = queryset.annotate(
-            kind=Value(kind, output_field=CharField())
-        ).values("kind", "id", "title", "created_at")
+        sources[kind] = queryset
     return evidence_page(sources, page, results)
 
 
@@ -121,7 +142,11 @@ def _search_sources(case, actor, kinds, query, page, *, submit=False):
 
 def _picker_row(source):
     kind = source["kind"]
-    return source | {"token": f"{kind}:{source['id']}", "label": KIND_LABELS[kind]}
+    return source | {
+        "token": f"{kind}:{source['id']}",
+        "label": KIND_LABELS[kind],
+        "time_label": "Observed" if kind in LOCATION_KINDS else "Collected",
+    }
 
 
 def _context_selection(data):
@@ -143,7 +168,7 @@ def _context_rows(case, page, selected):
     rows = {row["token"]: row for row in page_rows}
     for token in sorted(selected.keys() - rows.keys()):
         try:
-            rows[token] = _picker_row(_source_choice(case, token, KIND_LABELS))
+            rows[token] = _source_choice(case, token, KIND_LABELS)
         except Http404:
             # Keep the user's draft visible without exposing an unavailable source.
             rows[token] = {
@@ -158,27 +183,35 @@ def _original_url(case, kind, evidence_id):
     return reverse("core:evidence:detail", args=(case.pk, kind, evidence_id))
 
 
-def _endpoint(case, source, context_links=None):
+def _endpoint(case, source, *, context_links=None, origin="", observations=None):
+    back = partial(
+        citation_link, origin=origin, case_id=case.pk, label="Back to sighting group"
+    )
     finding = source.get("finding")
+    link = (context_links or {}).get(source["source_id"])
+    timestamp = (observations or {}).get(source["source_id"])
+    if source.get("observed_at"):
+        timestamp = parse_datetime(source["observed_at"])
     return source | {
-        "original_url": _original_url(case, source["kind"], source["evidence_id"]),
-        "context_link": (context_links or {}).get(source["source_id"]),
-        "finding_url": finding_url(case.pk, finding["run_id"], finding["item_index"])
+        "original_url": back(
+            _original_url(case, source["kind"], source["evidence_id"])
+        ),
+        "context_link": (back(link[0]), link[1]) if link else None,
+        "finding_url": back(
+            finding_url(case.pk, finding["run_id"], finding["item_index"])
+        )
         if finding
         else "",
-        "timestamp": parse_datetime(source["observed_at"])
-        if source.get("observed_at")
-        else None,
+        "location": source["kind"] in LOCATION_KINDS,
+        "timestamp": timestamp,
     }
 
 
-def _display_links(case, links, selected=(), *, context_links=None):
+def _display_links(links, endpoint, selected=()):
     return [
         link
         | {
-            "endpoints": [
-                _endpoint(case, source, context_links) for source in link["endpoints"]
-            ],
+            "endpoints": [endpoint(source) for source in link["endpoints"]],
             "selected": link.get("token") in selected,
         }
         for link in links
@@ -288,8 +321,19 @@ def create(request, case_id):
         | {
             "anchor": anchor,
             "anchor_url": _original_url(case, anchor["kind"], anchor["id"]),
+            "anchor_list_url": reverse(
+                "core:analysis:sighting_create",
+                args=[case.pk],
+                query={
+                    key: request.GET[key]
+                    for key in ("q", "page", "local_only")
+                    if key in request.GET
+                },
+            ),
             "form": form,
-            "links": _display_links(case, candidates, form["links"].value() or ()),
+            "links": _display_links(
+                candidates, partial(_endpoint, case), form["links"].value() or ()
+            ),
             "context_page": page,
             "context_records": _context_rows(case, [*page, *extra], selected),
             "context_open": bool(browse_context or selected),
@@ -356,13 +400,29 @@ def _alternative_page(case, run, values, number):
     return page
 
 
-def _detail(request, case, run, *, issue="", status=200):
-    context = case_context(case, request.user) | {"run": run, "issue": issue}
-    if (findings_back := findings_list_query(request.GET)) is not None:
+def _navigation(request, case, run):
+    reader_path = retained_finding_url(case.pk, run, 0)
+    context = citation_navigation_context(request, reader_path=reader_path)
+    params = return_params(request.GET)
+    if context:
+        params["source_return"] = request.GET["source_return"]
+    elif (findings_back := findings_list_query(request.GET)) is not None:
+        params["return_findings"] = urlencode(findings_back)
         context["findings_back_url"] = reverse(
             "core:analysis:browse", args=[case.pk], query=findings_back
         )
         context["nav_section"] = "analysis"
+    context["sighting_path"] = reader_path
+    context["sighting_url"] = retained_finding_url(case.pk, run, 0, history=params)
+    context["review_url"] = reverse(
+        "core:analysis:sighting_review", args=[case.pk, run.pk], query=params
+    )
+    return context
+
+
+def _detail(request, case, run, *, issue="", status=200):
+    context = case_context(case, request.user) | {"run": run, "issue": issue}
+    context.update(_navigation(request, case, run))
     if not hasattr(run, "result") and run.status != AnalysisRun.Status.COMPLETE:
         return redirect("core:analysis:detail", case.pk, run.pk)
     try:
@@ -374,7 +434,9 @@ def _detail(request, case, run, *, issue="", status=200):
     except AnalysisError:
         context["unavailable"] = True
     else:
-        context |= _saved_detail(request, case, run, result, values, sources)
+        context |= _saved_detail(
+            request, case, run, result, values, sources, context["sighting_url"]
+        )
         source_map = {str(source.id): source for source in sources}
         if has_available_citations(run.operation, result.data["items"][0], source_map):
             context.update(
@@ -383,13 +445,13 @@ def _detail(request, case, run, *, issue="", status=200):
                     case,
                     finding_result=result,
                     item_index=0,
-                    source_url=retained_finding_url(case.pk, run, 0),
+                    source_url=context["sighting_url"],
                 )
             )
     return render(request, "core/analysis/sighting_detail.html", context, status=status)
 
 
-def _saved_detail(request, case, run, result, values, sources):
+def _saved_detail(request, case, run, result, values, sources, origin):
     stale_code = ""
     try:
         validate_current_sighting(run, case, sources)
@@ -397,19 +459,29 @@ def _saved_detail(request, case, run, result, values, sources):
         stale_code = error.code
     reviews = sighting_reviews(case, result).select_related("reviewed_by")
     latest = reviews.first()
-    history = Paginator(reviews, 25).get_page(request.GET.get("reviews"))
-    context_links = citation_context_links(case, sources)
+    history = Paginator(reviews, 25).get_page(
+        1 if request.method == "POST" else request.GET.get("reviews")
+    )
+    # Direct associations retain source IDs. Read their observation times
+    # from the verified originals without changing the saved proposal.
+    endpoint = partial(
+        _endpoint,
+        case,
+        origin=origin,
+        context_links=citation_context_links(case, sources),
+        observations={
+            str(source.id): source.item.observed_at
+            for source in sources
+            if source.kind in LOCATION_KINDS
+        },
+    )
     return {
         "result": result,
         "stale_code": stale_code,
-        "anchor": _endpoint(case, values["anchor"]),
-        "links": _display_links(case, values["links"], context_links=context_links),
-        "supporting": [
-            _endpoint(case, source, context_links) for source in values["supporting"]
-        ],
-        "contrary": [
-            _endpoint(case, source, context_links) for source in values["contrary"]
-        ],
+        "anchor": endpoint(values["anchor"]),
+        "links": _display_links(values["links"], endpoint),
+        "supporting": [endpoint(source) for source in values["supporting"]],
+        "contrary": [endpoint(source) for source in values["contrary"]],
         "alternatives": _alternative_page(
             case, run, values, request.GET.get("alternatives")
         ),
@@ -418,11 +490,6 @@ def _saved_detail(request, case, run, result, values, sources):
         "history": history,
         "history_rows": [(entry, review_outcome(entry)) for entry in history],
         "retry_id": uuid4(),
-        "review_url": reverse(
-            "core:analysis:sighting_review",
-            args=[case.pk, run.pk],
-            query=return_params(request.GET),
-        ),
     }
 
 
@@ -441,13 +508,11 @@ def review(request, case_id, run_id):
         request.user, case_id, run_id, **(form.cleaned_data if form.is_valid() else {})
     )
     if not issue_code:
-        return redirect(
-            retained_finding_url(case.pk, run, 0, history=return_params(request.GET))
-        )
+        return redirect(_navigation(request, case, run)["sighting_url"])
     issue, status = {
         "invalid_decision": ("Choose a valid review decision.", 400),
         "review_changed": (
-            "Someone reviewed this proposal. Check the latest decision.",
+            "The review changed. Your decision wasn’t saved.",
             409,
         ),
         "source_changed": (

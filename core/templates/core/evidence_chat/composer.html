@@ -1,5 +1,11 @@
 {% if unavailable %}
-<p class="chat-unavailable" role="status">{{ unavailable }} <a href="{% url 'core:search:results' case.pk %}?local_only=1">Search this case locally</a>.{% if replace_selection %} <a href="{% url 'core:chat:choose' case.pk %}">Choose evidence for a new chat</a>{% elif is_owner %} <a href="{% url 'cases:case_settings' case.pk %}">Open Case settings</a>.{% endif %}</p>
+<div class="chat-unavailable" role="status">
+  <p>{% include 'ui/components/icon.html' with name='info-circle' %} {{ unavailable }}</p>
+  <div class="actions">
+    <a class="record-link" href="{% url 'core:search:results' case.pk %}?local_only=1">Search this case locally</a>
+    {% if replace_selection %}<a class="record-link" href="{% url 'core:chat:choose' case.pk %}">Choose evidence for a new chat</a>{% elif is_owner %}<a class="record-link" href="{% url 'cases:case_settings' case.pk %}">Open Case settings</a>{% endif %}
+  </div>
+</div>
 {% endif %}
 {% if route_token or form.is_bound %}
 <form class="chat-composer" method="post" data-unsaved-form{% if form.is_bound %} data-live-dirty{% endif %} aria-label="{% if thread %}Ask a follow-up{% else %}Ask the evidence{% endif %}">
@@ -19,7 +25,7 @@
   <div class="chat-compose-box">
     <label class="visually-hidden" for="{{ form.question.id_for_label }}">{% if thread %}Follow-up question{% else %}Question{% endif %}</label>
     {{ form.question }}
-    <button class="button button-primary" type="submit"{% if not route_token %} disabled{% endif %}>Send</button>
+    <button class="button button-primary" type="submit"{% if not route_token %} disabled{% endif %}>Send {% include 'ui/components/icon.html' with name='arrow-right' %}</button>
   </div>
   {{ form.question.errors }}
   <div class="chat-composer-meta">

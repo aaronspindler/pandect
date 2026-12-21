@@ -1,7 +1,7 @@
 {% extends "ui/base.html" %}
 {% block title %}{% if creating %}Add vehicle{% else %}Edit vehicle{% endif %} · {{ case }}{% endblock %}
 {% block content %}
-<p class="breadcrumb">{% if resume_url %}<a href="{{ resume_url }}">Back to location</a>{% elif review_url %}<a href="{{ review_url }}">Back to import review</a>{% elif creating %}<a href="{% url 'vehicle:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to vehicles</a>{% else %}<a href="{% url 'vehicle:detail' case_id=case.pk vehicle_id=vehicle.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to vehicle</a>{% endif %}</p>
+{% if resume_url %}<a class="back-link" href="{{ resume_url }}">Back to location</a>{% elif review_url %}<a class="back-link" href="{{ review_url }}">Back to import review</a>{% elif creating %}<a class="back-link" href="{% url 'vehicle:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to vehicles</a>{% else %}<a class="back-link" href="{% url 'vehicle:detail' case_id=case.pk vehicle_id=vehicle.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to vehicle</a>{% endif %}
 <div class="page-header"><div><h1>{% if creating %}Add vehicle{% else %}Edit vehicle{% endif %}</h1></div></div>
 {% partialdef dialog inline %}
 
@@ -12,9 +12,9 @@
   {% csrf_token %}
   {% include "ui/components/form_errors.html" %}
   {% for field in form.hidden_fields %}{{ field }}{% endfor %}
-  <fieldset class="field-group">
+  <fieldset class="field-group" aria-describedby="vehicle-identifiers-help">
     <legend>Vehicle identifiers</legend>
-    <p class="help-text">Enter at least a make, model, license plate, or VIN. Partial details are enough to start.</p>
+    <p class="help-text" id="vehicle-identifiers-help">Enter a make, model, license plate or VIN. One is enough.</p>
     <div class="field-grid">
       {% for field in form.visible_fields %}{% if field.name != 'year' and field.name != 'color' %}{% include 'ui/components/form_field.html' with field=field required_group=True only %}{% endif %}{% endfor %}
     </div>

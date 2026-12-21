@@ -34,6 +34,7 @@ def _documents(case, number):
             "result__created_at",
             "result__run_id",
             "result__run__operation",
+            "result__run__status",
         )
         .order_by("-result__created_at", "result_id", "evidence_id")
         .distinct()
@@ -47,6 +48,7 @@ def _documents(case, number):
             if row["result__run__operation"] == "ocr"
             else "Extracted text",
             "date": row["result__created_at"],
+            "partial": row["result__run__status"] == "partial",
             "url": run_url(case.pk, row["result__run_id"]),
         }
         for row in page
@@ -84,17 +86,31 @@ def _findings(case, number):
         .order_by("-result__created_at", "result_id", "item_index")
     )
     page = Paginator(rows, PAGE_SIZE).get_page(number)
-    page.object_list = [
-        {
-            "token": f"finding:{row['id']}",
-            "label": row["label"],
-            "detail": row["preview"] or row["method"],
-            "date": row["created_at"],
-            "url": row["url"],
-            "disabled": row["unavailable"],
-        }
-        for row in finding_rows(case, page)
-    ]
+    findings = {item.pk: item for item in page}
+    choices = []
+    for row in finding_rows(case, page):
+        item = findings[row["id"]]
+        choice = {"token": f"finding:{item.pk}", "label": row["label"]}
+        choices.append(choice)
+        if row["unavailable"]:
+            choice["disabled"] = True
+            continue
+        suggestion = corpus.suggested_finding(item)
+        origin = "AI suggestion" if suggestion else "Derived finding"
+        if item.result.run.operation == "geocode_locations":
+            origin = "Address estimate"
+        choice.update(
+            label=f"{origin} · {row['label']}",
+            ai_suggestion=suggestion,
+            detail=row["preview"] or row["method"],
+            date=item.result.created_at,
+            partial=row["partial"],
+            source_title=row["sources"][0]["title"],
+            more_sources=row["more_source_count"],
+            version=str(item.pk)[:8],
+            url=row["url"],
+        )
+    page.object_list = choices
     return page
 
 

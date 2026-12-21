@@ -20,7 +20,7 @@ from core.analysis.catalogue import finding_queryset, raw_finding_item
 from core.analysis.errors import AnalysisError
 from core.analysis.important import has_available_citations
 from core.analysis.measurement_values import MAX_DEPTH, measurement_key
-from core.analysis.navigation import finding_url
+from core.analysis.navigation import retained_finding_url
 from core.analysis.passages import needs_passage_content
 from core.analysis.projection import is_ai_suggestion
 from core.analysis.published import PASSAGE_OPERATIONS, successful_results
@@ -495,6 +495,7 @@ class Material:
     geocode_candidate: int | None = None
     # Resolve display names and local clocks afresh, outside saved locators.
     message: dict | None = None
+    sighting_anchor: str = ""
 
 
 def quote_text(locator, start, text, size, *, body_only=False):
@@ -992,6 +993,15 @@ def _estimate_text(stored, value_ranges):
     )
 
 
+def suggested_finding(item):
+    """Attribute an individual finding, including within mixed-method reports."""
+    return (
+        isinstance(item.canonical_item, dict)
+        and isinstance(item.canonical_item.get("values", {}), dict)
+        and is_ai_suggestion(item.result.run.operation, item.canonical_item)
+    )
+
+
 def material(
     case,
     surface,
@@ -1054,12 +1064,7 @@ def material(
             return None
     # An unsupported suggestion is a searchable assertion. A failed verification
     # of declared inputs must never turn it into a source-free suggestion.
-    suggestion = (
-        surface == "finding"
-        and isinstance(item.canonical_item, dict)
-        and isinstance(item.canonical_item.get("values", {}), dict)
-        and is_ai_suggestion(run.operation, item.canonical_item)
-    )
+    suggestion = surface == "finding" and suggested_finding(item)
     if not sources and not (suggestion and not run.inputs):
         return None
     deps = [
@@ -1122,7 +1127,7 @@ def material(
         item,
         deps,
         label,
-        finding_url(case.pk, run.pk, item.item_index),
+        retained_finding_url(case.pk, run, item.item_index),
         version=[str(item.result_id), item.item_index],
         gap="The retained analysis reports partial coverage."
         if run.status == "partial"
@@ -1134,6 +1139,14 @@ def material(
     )
     if surface == "passage" and item.attachment_id:
         found.attachment_id = str(item.attachment_id)
+    if surface == "finding" and run.operation == "sighting_group":
+        values = stored.get("values")
+        anchor = values.get("anchor") if isinstance(values, dict) else None
+        if isinstance(anchor, dict):
+            for source in cited:
+                if str(source.id) == anchor.get("source_id"):
+                    found.sighting_anchor = source.item.title
+                    break
     if not legacy_text and (
         surface == "finding" or run.operation in ("transcription", "plate_ocr")
     ):

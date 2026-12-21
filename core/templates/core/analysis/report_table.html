@@ -4,7 +4,8 @@
   <tbody role="rowgroup">
     {% for item in table.items %}
     <tr id="{{ item.anchor }}" tabindex="-1" role="row">
-      <th scope="row" role="rowheader"><a class="record-link" href="{{ item.url }}">{{ item.label }}</a>
+      {% if table.columns %}<th scope="row" role="rowheader">{% else %}<td role="cell">{% endif %}
+        <a class="record-link" href="{{ item.url }}">{{ item.label }}</a>
         {% if item.text and not table.checksum %}<p>{{ item.text }}</p>{% endif %}
         {% if item.related or item.measurements %}
         <details>
@@ -13,7 +14,7 @@
           {% if item.measurements %}{% include 'core/analysis/measurements.html' with measurements=item.measurements only %}{% endif %}
         </details>
         {% endif %}
-      </th>
+      {% if table.columns %}</th>{% else %}</td>{% endif %}
       {% for cell in item.cells %}
       <td role="cell">
         <dl>

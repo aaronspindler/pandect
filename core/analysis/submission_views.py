@@ -418,6 +418,8 @@ def _source_context(form, operation, assignments, *, posted):
         else:
             choice.data["group"] = "Selected on other pages"
         if assignments or token in current_sources or token in form.related_choices:
+            if operation == "image_similarity" and token in current_sources:
+                choice.data["image_id"] = token.removeprefix("image:")
             if choice.data["selected"]:
                 choice.data["assignment"] = assignments_by_source.get(token, "auto")
             source_options.append(

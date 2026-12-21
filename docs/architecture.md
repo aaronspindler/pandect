@@ -178,7 +178,7 @@ saved version. People and vehicles share lists and signed edit handling in
 
 The Processing view assembles the page and applies its history filters.
 `core.analysis.processing_status` shares the current failure and review
-criteria with Case Tools. Case activity uses the same workload selectors.
+criteria with Case overview. Case activity uses the same workload selectors.
 The `processing` modules in `geo`, `phone`, `socialmedia`, and
 `core.evidence_chat` select each workload and its previews. They share the
 counting and preview helpers in `core.analysis.processing_sections`.

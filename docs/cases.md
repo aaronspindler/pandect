@@ -8,7 +8,7 @@ collaboration, invitations, and settings.
 With a verified account, choose **All cases → Create case** and enter a name.
 You become the owner. Before adding material, review the
 [external services setting](#external-ai-and-hosted-search).
-Opening, creating or joining a case leads to **Case Tools**,
+Opening, creating or joining a case leads to **Case overview**,
 with links to pending reviews, failed work, **Review top findings**,
 case workspaces, reports and **Latest records**. The case list
 shows your role and any saved description alongside each name. **Cancel** on
@@ -16,7 +16,7 @@ shows your role and any saved description alongside each name. **Cancel** on
 editors can **Add evidence** and set up methods directly. Owners can open
 **Case settings** from the header. **Case details** shows the owner, your role,
 case dates and any saved description. Search results that cite the description
-open its copy in **Case Tools** so viewers can inspect it too.
+open its copy in **Case overview** so viewers can inspect it too.
 
 **Search this case** finds literal text anywhere in eligible material. Choose
 **Whole words** or **Match case** to narrow the results. Pandect also requests
@@ -64,7 +64,7 @@ before verifying an external package. Keep the upload page open until Pandect
 asks for the code. If a large upload is interrupted, retry from the same page
 with the same file to continue from the last saved part. Review the verified
 counts and omissions. You can change the destination case name before confirming.
-**Open case** leads to **Case Tools**, where the new owner can open the receipt.
+**Open case** leads to **Case overview**, where the new owner can open the receipt.
 You can return to the transfer from the same status page during background work.
 If automatic updates pause, select **Refresh status** to check the transfer and
 resume automatic updates while it is still pending.
@@ -119,12 +119,13 @@ download remain usable until you dispose of them.
 ### Important items
 
 Owners and editors can **Mark important** beside Findings on active evidence,
-on a finding, or on a whole Evidence chat reply. **Case Tools → Important items**
-lists the marks, newest first. For a finding, **From** names the first
+on a finding, or on a whole Evidence chat reply. Open **Important items** in
+the case navigation to see the marks, newest first. For a finding, **From** names the first
 verified cited source and shows its type, short record ID, attachment ID when
 present, and the number of additional sources. The short result ID and item
 number distinguish repeated matches in one original and in later runs.
 Recent marks, Notes and the note dialog use that same source label.
+The number beside **Notes** shows how many notes are saved on that item.
 Choose **Open original** for the first
 cited original or the finding title for all its citations. From a source or
 **Notes**, use **Back to Important items** to return to its page. Sighting
@@ -182,7 +183,9 @@ limits.
 **External services** starts **on** for new cases and **off** for
 [imported cases](#transfer-a-case). Upgrades preserve an existing switch
 setting. The operator's [air-gap setting](operations.md#air-gap-mode) overrides
-every case without changing that preference.
+every case without changing that preference. During air-gap mode the owner can
+choose **Keep blocked after air-gap mode ends** or **Allow after air-gap mode
+ends**. Saving this choice cannot lift the installation block.
 
 Owners can open **Case settings → External services → Configured destinations**
 to review recipients and what they may receive. The case switch applies to
@@ -245,6 +248,11 @@ preserves automatic message leads for enabled cases with a matching grant
 from the current owner. See [automatic message leads](analysis-communications.md#automatic-message-leads).
 
 ## Account settings
+
+Use **Theme** in the sidebar, the compact case **Menu** or the account header
+to follow the system appearance or choose **Light** or **Dark**. This preference
+is saved in the browser and shared by its tabs. Without browser storage the
+choice lasts until the next page load. Without JavaScript the system decides.
 
 The Account link opens email, password, and timezone settings. When you open it
 from a case, **Back to case** restores its filters and page, including the current
