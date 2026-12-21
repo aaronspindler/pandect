@@ -366,6 +366,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 self.capture(page, engine, "highest-value-findings-forced-colors")
                 page.emulate_media(forced_colors="none")
                 first.get_by_role("link", name="View cited evidence").press("Enter")
+                expect(page.locator("#finding-evidence-1")).to_be_focused()
                 sources = page.get_by_role("region", name="Cited evidence")
                 expect(sources).to_contain_text("Group export · Weekend Crew")
                 expect(sources.get_by_text(group.body, exact=True)).to_be_visible()
@@ -375,13 +376,17 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 sources.get_by_role("link", name=re.compile(r"Imported message")).press(
                     "Enter"
                 )
-                expect(page).to_have_url(re.compile(str(group.pk)))
+                # The reader can expose Back before native fragment focus lands.
+                page.wait_for_url(re.compile(rf"/{group.pk}/.*#cited-passage$"))
+                expect(page.locator("#cited-passage")).to_be_focused()
                 page.get_by_role("link", name="Back to finding", exact=True).press(
                     "Enter"
                 )
+                expect(page.locator("#finding-1")).to_be_focused()
                 page.get_by_role("link", name="Back to findings", exact=True).press(
                     "Enter"
                 )
+                expect(first).to_be_focused()
                 expect(page.get_by_label("Sort by")).to_have_value("value")
                 page.set_viewport_size({"width": 390, "height": 844})
                 summary = page.locator(".catalogue-menu > summary")

@@ -180,20 +180,21 @@ def result_navigation(query, case_id):
     return params
 
 
-def run_url(case_id, run_id):
+def run_url(case_id, run_id, *, query=None, fragment=None):
     return reverse(
-        "core:analysis:detail", kwargs={"case_id": case_id, "run_id": run_id}
+        "core:analysis:detail", args=[case_id, run_id], query=query, fragment=fragment
     )
 
 
 def finding_url(case_id, run_id, finding_index, *, show_weak=False, history=None):
-    url = run_url(case_id, run_id)
     params = {"weak": 1} if show_weak else {}
     params.update(
         page=finding_index // FINDINGS_PER_PAGE + 1, finding=finding_index + 1
     )
     params.update(history or {})
-    return f"{url}{query_suffix(params)}#finding-{finding_index + 1}"
+    return run_url(
+        case_id, run_id, query=params, fragment=f"finding-{finding_index + 1}"
+    )
 
 
 def retained_finding_url(case_id, run, item_index, *, history=None, show_weak=False):

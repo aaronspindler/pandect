@@ -139,6 +139,17 @@ class ReviewedTripGeometryTests(SavedTripFixtures, TestCase):
         self.assertContains(self.client.get(link), "Back to trips")
         self.assertRedirects(self.client.post(url + "x", {"action": "stop"}), reader)
 
+        other = self.lookup(source=self.addresses[1])
+        other_action = reverse(
+            "core:analysis:select_estimate",
+            args=[self.case.pk, other.pk, 0],
+            query=page.context["review_query"],
+        )
+        self.assertRedirects(
+            self.client.post(other_action, {"action": "use"}),
+            finding_url(self.case.pk, other.pk, 0),
+        )
+
     def test_estimate_action_requires_current_case_edit_access(self):
         run = self.lookup()
         url = reverse("core:analysis:select_estimate", args=[self.case.pk, run.pk, 0])

@@ -1,6 +1,7 @@
 """Contrary source reviews stay with one exact, authorized pair."""
 
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
@@ -252,6 +253,28 @@ class SourceDependenceTests(ReportTestMixin, TestCase):
         self.assertContains(conflict, f'action="{escape(action)}"', status_code=409)
         self.assertContains(
             conflict, f'href="{escape(link)}">Cancel</a>', status_code=409
+        )
+
+    def test_review_keeps_url_text_in_filters_and_ignores_unsigned_returns(self):
+        run = self.complete(
+            f"text:{self.note('Notice').pk}", f"text:{self.note('Copy').pk}"
+        )
+        outside = "https://example.test/report?version=2#details"
+        filters = urlencode({"q": outside})
+        action = reverse(
+            "core:analysis:source_review",
+            args=[self.case.pk, run.pk],
+            query={"finding": 1, "source_return": outside, "return_findings": filters},
+        )
+        response = self.client.post(action, {"decision": "accepted", "comment": "Copy"})
+        self.assertRedirects(
+            response,
+            reverse(
+                "core:analysis:detail",
+                args=[self.case.pk, run.pk],
+                query={"page": 1, "finding": 1, "return_findings": filters},
+                fragment="finding-1",
+            ),
         )
 
     def test_chains_and_cycles_never_propagate_review_or_imply_independence(self):

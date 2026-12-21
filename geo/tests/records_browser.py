@@ -193,11 +193,23 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                         expect(page.get_by_text(message, exact=False)).to_be_visible()
 
     def test_vehicle_workflow_responsive_keyboard_and_read_only_access(self):
+        activity_url = self.url("cases:activity", case_id=self.case.pk)
+
+        # Leaving a page mid-request can make WebKit report a cancelled case
+        # access check as a script error. Let each check finish before moving on.
+        def case_activity(request):
+            return request.url == activity_url
+
+        def follow(page, name):
+            with page.expect_request_finished(case_activity):
+                page.get_by_role("link", name=name, exact=True).press("Enter")
+
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.sign_in(page)
                 page.set_viewport_size({"width": 390, "height": 844})
-                page.goto(self.url("cases:case_detail", case_id=self.case.pk))
+                with page.expect_request_finished(case_activity):
+                    page.goto(self.url("cases:case_detail", case_id=self.case.pk))
                 expect(page).to_have_url(
                     self.url("core:analysis:index", case_id=self.case.pk)
                 )
@@ -261,7 +273,8 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                     )
                     self.capture(page, engine, f"vehicle-form-{width}-{height}")
                 page.get_by_role("button", name="Add vehicle", exact=True).click()
-                page.get_by_role("link", name="Open vehicle").click()
+                with page.expect_request_finished(case_activity):
+                    page.get_by_role("link", name="Open vehicle").click()
                 title = f"2020 Synthetic Motors Hatchback {engine}"
                 expect(
                     page.get_by_role("heading", name=title, exact=True)
@@ -272,7 +285,7 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                     license_plate=f"SYN-{engine}",
                 )
                 detail_url = page.url
-                page.get_by_role("link", name="Jump to date", exact=True).press("Enter")
+                follow(page, "Jump to date")
                 expect(page).to_have_url(
                     self.live_server_url
                     + reverse(
@@ -291,18 +304,15 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                 expect(
                     page.get_by_label(re.compile(r"^Jump to date \("))
                 ).to_be_visible()
-                page.goto(detail_url)
-                page.get_by_role(
-                    "link", name="Import vehicle locations", exact=True
-                ).press("Enter")
+                with page.expect_request_finished(case_activity):
+                    page.goto(detail_url)
+                follow(page, "Import vehicle locations")
                 expect(page.get_by_label("Vehicle", exact=True)).to_have_value(
                     str(vehicle.pk)
                 )
-                page.get_by_role("link", name="Cancel", exact=True).press("Enter")
+                follow(page, "Cancel")
                 expect(page).to_have_url(detail_url)
-                page.get_by_role("link", name="Add a location", exact=True).press(
-                    "Enter"
-                )
+                follow(page, "Add a location")
                 expect(page.get_by_label("Vehicle", exact=True)).to_have_value(
                     str(vehicle.pk)
                 )
@@ -320,6 +330,10 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                 expect(
                     page.get_by_text("Latest dated observation", exact=False)
                 ).to_be_visible()
+                # The new observation starts trip preparation and a second check.
+                expect(page.locator("#vehicle-trips")).to_have_attribute(
+                    "data-live-poll", "true"
+                )
                 observation_url = reverse(
                     "core:evidence:detail",
                     args=[self.case.pk, "vehicle-location", observation.pk],
@@ -329,10 +343,9 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                     "href",
                     re.compile(rf"^{re.escape(observation_url)}\?source_return="),
                 )
-                latest.press("Enter")
-                page.get_by_role("link", name="Back to vehicle", exact=True).press(
-                    "Enter"
-                )
+                with page.expect_request_finished(case_activity):
+                    latest.press("Enter")
+                follow(page, "Back to vehicle")
                 expect(page).to_have_url(detail_url + "#locations-heading")
                 expect(page.locator("#locations-heading")).to_be_focused()
                 for width, height in (
@@ -365,15 +378,18 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                     self.enterContext,
                     indexed(self.case, [("record", "vehicle", vehicle.pk)]),
                 )
-                page.get_by_role("link", name="Back to vehicles").click()
+                with page.expect_request_finished(case_activity):
+                    page.get_by_role("link", name="Back to vehicles").click()
                 page.get_by_role("searchbox", name="Search vehicles").fill(
                     "no matching vehicle"
                 )
-                page.get_by_role("button", name="Search", exact=True).click()
+                with page.expect_request_finished(case_activity):
+                    page.get_by_role("button", name="Search", exact=True).click()
                 expect(
                     page.get_by_role("heading", name="No matching vehicles")
                 ).to_be_visible()
-                page.get_by_role("link", name="Clear filters").first.click()
+                with page.expect_request_finished(case_activity):
+                    page.get_by_role("link", name="Clear filters").first.click()
                 for width, height in ((1440, 900), (390, 844), (320, 844)):
                     page.set_viewport_size({"width": width, "height": height})
                     self.assertLessEqual(
