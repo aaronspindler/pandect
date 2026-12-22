@@ -28,13 +28,16 @@ from core.task_delivery import task
 from document.models import DocumentEvidence
 from people.models import Person
 from phone.call_history import (
+    HANDSET_VERSION,
     MAX_ROWS,
     PARSER_VERSION,
+    check_carrier_rows,
     export_zone,
     import_file_limit,
     parse_call_history,
     phone_match_key,
     phone_matches,
+    source_is_caller,
 )
 from phone.models import (
     CallHistoryImport,
@@ -171,7 +174,7 @@ def _authorized_batch(batch, *, lock=False):
         raise ImportFailure("source_invalid")
     if document.is_archived:
         raise ImportFailure("source_archived")
-    if batch.parser_version != PARSER_VERSION:
+    if batch.parser_version not in (HANDSET_VERSION, PARSER_VERSION):
         raise ImportFailure("source_invalid")
     return case
 
@@ -590,8 +593,17 @@ def _review_overlaps(batch, rows, started):
             if links > MAX_OVERLAP_LINKS:
                 raise ImportFailure("limit_exceeded")
     changed = []
+    first_rows = {}
     for row in rows:
         candidates = found.get(row.fingerprint, [])
+        if row.fingerprint and "carrier_number" in batch.selection:
+            # Link later copies to the first row, bounding even an all-identical file.
+            first = first_rows.setdefault(row.fingerprint, str(row.pk))
+            if first != str(row.pk):
+                links += 1
+                if links > MAX_OVERLAP_LINKS:
+                    raise ImportFailure("limit_exceeded")
+                candidates = [first, *candidates]
         if row.overlap_candidates != candidates:
             row.overlap_candidates = candidates
             changed.append(row)
@@ -632,7 +644,9 @@ def _finish(batch, status, *, error=""):
 
 def _prepare(batch, started):
     rows = []
-    for parsed in parse_call_history(_read_original(batch), batch.timezone):
+    for parsed in parse_call_history(
+        _read_original(batch), batch.timezone, parser_version=batch.parser_version
+    ):
         _check_time(started)
         rows.append(
             CallHistoryRow(
@@ -645,6 +659,8 @@ def _prepare(batch, started):
         _database_limits()
         _authorized_batch(batch, lock=True)
         current = _current(batch)
+        if any("Source number" in row.raw for row in rows):
+            current.selection["carrier_number"] = check_carrier_rows(rows)
         _review_overlaps(current, rows, started)
         current.rows.all().delete()
         CallHistoryRow.objects.bulk_create(rows, batch_size=CHUNK_SIZE)
@@ -681,10 +697,12 @@ def _publication_records(batch, rows, started):
         if not keep:
             row.disposition = "skipped"
             continue
+        outgoing = source_is_caller(row)
         sender, recipient = (
-            (source_person, counterparty)
-            if row.direction == "outgoing"
-            else (counterparty, source_person)
+            (source_person, counterparty) if outgoing else (counterparty, source_person)
+        )
+        other = row.identifier or (
+            "Unknown recipient" if outgoing else "Unknown caller"
         )
         resolved = resolved or bool(sender and recipient)
         kind_label = "Phone call" if row.kind == "phone-call" else "FaceTime"
@@ -692,7 +710,7 @@ def _publication_records(batch, rows, started):
             case_id=batch.case_id,
             uploaded_by_id=batch.requested_by_id,
             import_row=row,
-            title=f"{kind_label} · {row.identifier or 'Unknown caller'}"[:255],
+            title=f"{kind_label} · {other}"[:255],
             source=batch.document.source,
             occurred_at=row.occurred_at,
             duration=row.duration,

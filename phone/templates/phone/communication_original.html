@@ -39,6 +39,10 @@
     <div><dt>Source line or account</dt><dd>{{ call_import_row.batch.source_label }}</dd></div>
     <div><dt>Export timezone</dt><dd>{{ call_import_row.batch.timezone }}</dd></div>
     <div><dt>Import parser</dt><dd>{{ call_import_row.batch.parser_version }}</dd></div>
+    {% if call_import_row.batch.selection.carrier_number %}
+    <div><dt>Source for comparison</dt><dd>{{ call_import_row.batch.selection.carrier_number }}</dd></div>
+    <div><dt>Other party for comparison</dt><dd>{{ call_import_row.identifier|default:"Unknown" }}</dd></div>
+    {% endif %}
     {% for name, value in call_import_row.raw.items %}
     <div><dt>{{ name }} as supplied</dt><dd>{{ value|default:"Not recorded" }}</dd></div>
     {% endfor %}

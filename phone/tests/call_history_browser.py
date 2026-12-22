@@ -10,7 +10,7 @@ from config.tests.browser_base import BrowserTestCase
 from people.models import Person
 from phone.call_history_jobs import process_call_history
 from phone.models import CallHistoryImport
-from phone.tests.test_call_import_views import NUMBER, call_history_csv
+from phone.tests.test_call_import_views import NUMBER, call_history_csv, carrier_csv
 
 
 def _run_import(batch_id):
@@ -20,6 +20,59 @@ def _run_import(batch_id):
 
 class CallHistoryBrowserTests(BrowserTestCase):
     artifact_subdirectory = "call-history-browser"
+
+    def test_review_carrier_line_and_open_the_exact_cedar_call(self):
+        self.owner = self.make_user("carrier-owner")
+        case = Case.objects.create(owner=self.owner, name="Cedar")
+        caller = Person.objects.create(
+            case=case, first_name="Cedar caller", phone_number=NUMBER
+        )
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.authenticate(page)
+                page.goto(self.url("phone:call_history_upload", case_id=case.pk))
+                page.get_by_label("Call history CSV", exact=True).set_input_files(
+                    {
+                        "name": f"cedar-{engine}.csv",
+                        "mimeType": "text/csv",
+                        "buffer": carrier_csv({"Tower": f"Cedar {engine}"}),
+                    }
+                )
+                page.get_by_role("button", name="Continue to source review").press(
+                    "Enter"
+                )
+                if page.get_by_label("New source label").is_hidden():
+                    page.get_by_text("Use a new source instead").click()
+                page.get_by_label("New source label").fill(f"Cedar line {engine}")
+                page.get_by_role("button", name="Prepare call history").press("Enter")
+                batch_id = UUID(urlsplit(page.url).path.rstrip("/").split("/")[-1])
+                self.assertEqual(self.db(_run_import, batch_id), "review")
+                page.get_by_role("link", name="Refresh status").click()
+                expect(
+                    page.get_by_label(f"Person for {NUMBER}", exact=True)
+                ).to_have_value(str(caller.pk))
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+                    self.assert_viewport_reflow(page, engine, f"carrier-{theme}")
+                page.get_by_role("button", name="Publish calls").press("Enter")
+                expect(
+                    page.get_by_text("1 with the other party linked", exact=False)
+                ).to_be_visible()
+                page.get_by_role("button", name="Confirm publication").press("Enter")
+                self.assertEqual(self.db(_run_import, batch_id), "completed")
+                page.get_by_role("link", name="Refresh status").click()
+                page.locator("summary").filter(has_text="Row 2").press("Enter")
+                expect(page.get_by_text("705-555-0100", exact=True)).to_be_visible()
+                page.get_by_role("link", name="Open phone call").click()
+                expect(
+                    page.get_by_role("heading", name="Investigator links")
+                ).to_be_visible()
+                expect(page.get_by_text("Other party for comparison")).to_be_visible()
+                page.get_by_role("link", name="Inspect source row 2").press("Enter")
+                expect(page.get_by_text(f"Cedar {engine}", exact=True)).to_be_visible()
 
     def test_publish_ready_calls_and_inspect_held_rows_without_javascript(self):
         self.owner = self.make_user("call-history-owner")

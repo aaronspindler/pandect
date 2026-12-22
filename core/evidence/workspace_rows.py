@@ -35,6 +35,7 @@ def _page_records(case, kind, rows_by_id):
             *_related_fields("recipient", PERSON_FIELDS),
             "import_row__identifier",
             "import_row__direction",
+            "import_row__raw",
             "import_row__batch__source_label",
         )
     if kind == "location":

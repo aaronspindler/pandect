@@ -293,6 +293,46 @@ suffixes. The import accepts up to 20,000 rows and 16 MiB, subject to the
 configured upload limit. Zero duration is retained as zero. The export supplies
 no separate call outcome, and contact labels and numbers are reported information.
 
+#### Carrier call detail
+
+Check the provider's record key and clock conventions before mapping columns,
+as in [SWGDE's historical cell site guidance](https://www.swgde.org/documents/published-complete-listing/17-f-001-5-0/).
+Retain the provider original and key as Documents if preparing a separate CSV.
+Pandect recognizes one normalized voice-call handoff by its header. It makes no
+assumption about a particular provider's native layout or the phone's location.
+
+Use a UTF-8 comma-separated file with these exact headers once each, in any order.
+
+```csv
+Source number,Calling number,Called number,Date,Duration seconds,Direction,Tower,Cell,IMEI,IMSI
++12025550100,202-555-0111,+12025550100,2026-10-07 10:20:30,90,Incoming,T12,,,
+```
+
+- Use one source line per file. The source number must match exactly one of the
+  two parties. Use digits with an optional leading plus and common phone
+  separators. Leave a withheld opposite number empty. Only normalized comparison
+  values group rows. Source wording stays in the CSV and row details.
+- Give a local `YYYY-MM-DD HH:MM:SS` in the reviewed export timezone and
+  0–359999 whole seconds. Use `Incoming` when the source is called, `Outgoing`
+  when calling, or `Unknown` when direction was not reported. The calling and
+  called columns determine party roles even when direction is unknown.
+- Leave missing fields empty. Tower and Cell are reported text. Optional source
+  IMEI and IMSI are digit strings of 1–16 and 1–15 digits respectively, including
+  leading zeroes. They establish neither device ownership nor a location.
+- Both profiles allow an optional UTF-8 BOM, 20,000 data rows, 16 MiB (or the
+  smaller upload limit), 4,096 characters per field and 65,536 per CSV record.
+  Mixed source lines, conflicting nonempty device values for the same instant,
+  inconsistent directions, clock gaps and repeated local times stay in review.
+  A usable clock and device value can flag a conflict even when another field
+  on the row fails validation. Check the line against the selected source.
+  Review duplicate candidates within
+  this file and earlier exports before confirming the totals. The first matching
+  row in this file anchors any later copies. Saved person links remain separate.
+- IP data records require separate qualification of session clocks, addresses,
+  mapping and provenance. This profile covers voice calls only.
+
+#### Review and publication
+
 Pandect retains the exact original at upload. Background preparation builds a
 paginated review. Under **Person matches**, the first section lists numbers with
 a unique match to a case person's phone number. The remaining reported

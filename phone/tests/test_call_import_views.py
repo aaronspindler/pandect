@@ -11,7 +11,7 @@ from django.urls import reverse
 from cases.models import CaseMembership
 from core.tests.testing import EvidenceViewTestMixin
 from people.models import Person
-from phone.call_history import HEADERS
+from phone.call_history import CARRIER_HEADERS, HEADERS
 from phone.call_history_jobs import process_call_history
 from phone.models import CallHistoryImport, CallPersonLink, PhoneCallEvidence
 
@@ -32,6 +32,29 @@ def call_history_csv(*rows):
                 "Contact": "Synthetic caller",
                 "Location": "",
                 "Service": "Phone",
+            }
+            | values
+        )
+    return stream.getvalue().encode("utf-8")
+
+
+def carrier_csv(*rows):
+    stream = io.StringIO(newline="")
+    writer = csv.DictWriter(stream, fieldnames=CARRIER_HEADERS)
+    writer.writeheader()
+    for values in rows or ({},):
+        writer.writerow(
+            {
+                "Source number": "+12025550100",
+                "Calling number": "705-555-0100",
+                "Called number": "(202) 555-0100",
+                "Date": "2026-10-07 10:20:30",
+                "Duration seconds": "90",
+                "Direction": "Incoming",
+                "Tower": "Cedar, West",
+                "Cell": "",
+                "IMEI": "000000000000001",
+                "IMSI": "",
             }
             | values
         )
@@ -128,6 +151,233 @@ class CallHistoryViewTests(EvidenceViewTestMixin, TestCase):
             process_call_history.call(str(batch.pk), str(batch.attempt_id)), "completed"
         )
         batch.refresh_from_db()
+
+    def test_cedar_carrier_roles_raw_values_and_reviewed_links(self):
+        self.login("editor")
+        self.case.name = "Cedar"
+        self.case.save(update_fields=["name"])
+        person = Person.objects.create(
+            case=self.case, first_name="Cedar caller", phone_number=NUMBER
+        )
+        batch = self.prepare(
+            carrier_csv(
+                {},
+                {
+                    "Date": "2026-10-07 11:20:30",
+                    "Calling number": "+12025550100",
+                    "Called number": NUMBER,
+                    "Direction": "Outgoing",
+                },
+                {"Date": "2026-10-07 12:20:30", "Direction": "Unknown"},
+                {
+                    "Date": "2026-10-07 13:20:30",
+                    "Calling number": "",
+                    "Duration seconds": "0",
+                    "IMEI": "",
+                },
+            )
+        )
+        review = self.client.get(self.review_url(batch))
+        self.assertContains(review, f"View 3 rows for {NUMBER}")
+        self.assertEqual(review.context["form"]["group_2"].value(), str(person.pk))
+        self.assertFalse(CallPersonLink.objects.exists())
+        self.choose(batch, action="publish", group_2=person.pk)
+        confirmation = self.client.get(self.review_url(batch, "?view=confirm"))
+        self.assertContains(confirmation, "3 with the other party linked")
+        self.assertContains(confirmation, "1 with the other party unlinked")
+        self.assertContains(confirmation, "The source line is unlinked")
+        self.choose(batch, "?view=confirm", action="confirm")
+        for _ in range(2):
+            self.assertEqual(
+                process_call_history.call(str(batch.pk), str(batch.attempt_id)),
+                "completed",
+            )
+        calls = list(PhoneCallEvidence.objects.order_by("import_row__number"))
+        self.assertEqual(
+            [(c.sender_id, c.recipient_id) for c in calls],
+            [(person.pk, None), (None, person.pk), (person.pk, None), (None, None)],
+        )
+        self.assertEqual(
+            [c.import_row.direction for c in calls],
+            ["incoming", "outgoing", "unknown", "incoming"],
+        )
+        self.assertEqual(calls[3].duration.total_seconds(), 0)
+        self.assertEqual(calls[3].import_row.raw["IMEI"], "")
+        row = calls[0].import_row
+        self.assertEqual(row.person_links.get().linked_by, self.users["editor"])
+        self.assertEqual(row.raw["Cell"], "")
+        self.assertEqual(row.raw["IMSI"], "")
+        self.assertEqual(row.identifier, NUMBER)
+        self.assertEqual(row.duration.total_seconds(), 90)
+        detail = self.client.get(self.url("detail", calls[0], "phone-call"))
+        for value in (
+            "705-555-0100",
+            NUMBER,
+            "Duration seconds as supplied",
+            "000000000000001",
+            "Cedar, West",
+            "Investigator links",
+            "Cell as supplied",
+            "Not recorded",
+        ):
+            self.assertContains(detail, value)
+        self.login("outsider")
+        self.assertEqual(self.client.get(self.review_url(batch)).status_code, 404)
+        self.assertEqual(
+            self.client.get(self.url("detail", calls[0], "phone-call")).status_code, 404
+        )
+
+    def test_carrier_unknown_direction_never_reverses_the_reported_parties(self):
+        self.login("owner")
+        source = Person.objects.create(
+            case=self.case, first_name="Line holder", phone_number="+12025550100"
+        )
+        for name in ("Alex", "Sam"):
+            Person.objects.create(case=self.case, first_name=name, phone_number=NUMBER)
+        batch = self.prepare(
+            carrier_csv(
+                {
+                    "Calling number": "2025550100",
+                    "Called number": NUMBER,
+                    "Direction": "Unknown",
+                }
+            )
+        )
+        review = self.client.get(self.review_url(batch))
+        self.assertContains(review, "Check the unique phone match")
+        self.assertContains(review, "Multiple people have this number.")
+        self.assertEqual(review.context["form"]["source_person"].value(), "")
+        self.publish(batch, source_person=source.pk)
+        call = PhoneCallEvidence.objects.get()
+        self.assertEqual(call.sender, source)
+        self.assertIsNone(call.recipient)
+        link = reverse(
+            "phone:link_imported_person", args=[self.case.pk, "phone-call", call.pk]
+        )
+        self.assertContains(self.client.get(link), f"Recipient · {NUMBER}")
+
+    def test_carrier_repeats_require_review_and_keep_the_source_row(self):
+        self.login("owner")
+        batch = self.prepare(carrier_csv({}, {"Calling number": NUMBER}))
+        overlaps = self.client.get(self.review_url(batch, "?view=overlaps"))
+        self.assertContains(overlaps, "2 matching rows in this export")
+        self.assertContains(overlaps, "synthetic-calls.csv · Row 2")
+        blocked = self.client.post(
+            self.review_url(batch, "?view=confirm"),
+            {
+                "action": "confirm",
+                "reviewed_attempt": batch.attempt_id,
+            },
+        )
+        self.assertEqual(blocked.status_code, 400)
+        self.publish(batch, "?view=overlaps", overlap_keep="skip")
+        self.assertEqual(
+            list(batch.rows.values_list("disposition", flat=True)),
+            ["published", "skipped"],
+        )
+        later = self.prepare(
+            carrier_csv({"Tower": "Another wording"}),
+            source_label="",
+            source=batch.source_id,
+        )
+        self.assertEqual(
+            later.rows.get().overlap_candidates, [str(batch.rows.first().pk)]
+        )
+        self.publish(later, "?view=overlaps", overlap_keep="skip")
+        self.assertEqual(PhoneCallEvidence.objects.count(), 1)
+
+    def test_carrier_hold_preserves_other_errors_and_checks_each_valid_device(self):
+        self.login("owner")
+        batch = self.prepare(
+            carrier_csv(
+                {},
+                {"Duration seconds": "-1", "IMEI": "002"},
+                {"Date": "2026-10-07 10:25:00", "IMSI": "111"},
+                {"Date": "2026-10-07 10:25:00", "IMSI": "222", "Direction": "Outgoing"},
+                {"Date": "2026-10-07 10:30:00"},
+                {"Date": "2026-10-07 10:30:00", "IMEI": "invalid"},
+            )
+        )
+        rows = list(batch.rows.all())
+        for row, reason in zip(
+            rows[:4],
+            ("Conflicting", "seconds", "Conflicting", "direction"),
+            strict=True,
+        ):
+            self.assertEqual(row.disposition, "held")
+            self.assertIn(reason, row.issue)
+        self.assertFalse(rows[4].issue)
+        self.assertIn("digit", rows[5].issue)
+        self.publish(batch)
+        self.assertEqual(PhoneCallEvidence.objects.get().import_row_id, rows[4].pk)
+
+    def test_withheld_number_uses_the_reported_carrier_role(self):
+        self.login("owner")
+        outgoing = {"Calling number": "2025550100", "Called number": ""}
+        batch = self.prepare(
+            carrier_csv(
+                {"Calling number": ""},
+                outgoing | {"Direction": "Outgoing"},
+                outgoing | {"Date": "2026-10-07 10:30:00", "Direction": "Unknown"},
+            )
+        )
+        self.publish(batch)
+        calls = PhoneCallEvidence.objects.order_by("import_row__number")
+        self.assertEqual(
+            list(calls.values_list("title", flat=True)),
+            [
+                "Phone call · Unknown caller",
+                "Phone call · Unknown recipient",
+                "Phone call · Unknown recipient",
+            ],
+        )
+
+    def test_carrier_conflicts_and_ambiguous_times_hold_both_sides(self):
+        self.login("owner")
+        batch = self.prepare(
+            carrier_csv(
+                {},
+                {"IMEI": "000000000000002"},
+                {"Date": "2026-10-07 10:25:00", "IMSI": "111"},
+                {"Date": "2026-10-07 10:25:00", "IMSI": "222"},
+                {"Date": "2026-11-01 01:30:00"},
+                {"Date": "2026-03-08 02:30:00"},
+                {"Direction": "Outgoing"},
+                {"Called number": "2025550199"},
+                {"IMEI": "unreported"},
+                {"Duration seconds": "-1"},
+                {"Date": "2026-10-07 10:45:00", "Cell": "Unknown"},
+            )
+        )
+        reasons = list(batch.rows.values_list("issue", flat=True))
+        for reason in reasons[:4]:
+            self.assertIn("Conflicting", reason)
+        for reason, expected in zip(
+            reasons[4:],
+            (
+                "twice",
+                "does not exist",
+                "direction",
+                "exactly one",
+                "digit",
+                "seconds",
+                "",
+            ),
+            strict=True,
+        ):
+            self.assertIn(expected, reason)
+        self.publish(batch)
+        self.assertEqual(
+            PhoneCallEvidence.objects.get().import_row.raw["Cell"], "Unknown"
+        )
+        self.assertEqual(batch.rows.filter(disposition="held").count(), 10)
+        mixed = self.prepare(
+            carrier_csv({}, {"Source number": NUMBER, "Direction": "Outgoing"}),
+            source_label="Mixed lines",
+        )
+        self.assertEqual(
+            mixed.rows.filter(issue__contains="more than one source").count(), 2
+        )
 
     def test_unmatched_calls_publish_and_owner_can_add_an_attributed_link(self):
         self.login("owner")
@@ -280,8 +530,8 @@ class CallHistoryViewTests(EvidenceViewTestMixin, TestCase):
         }
         self.choose(batch, action="publish", **fields)
         preview = self.client.get(url + "?view=confirm")
-        self.assertContains(preview, "25 calls with a linked participant")
-        self.assertContains(preview, "1 with an unlinked participant")
+        self.assertContains(preview, "25 with the other party linked")
+        self.assertContains(preview, "1 with the other party unlinked")
         self.assertFalse(PhoneCallEvidence.objects.exists())
         self.choose(batch, group_2=self.person.pk, group_3="")
         self.choose(batch, "?view=rows", person_4="")
@@ -290,8 +540,8 @@ class CallHistoryViewTests(EvidenceViewTestMixin, TestCase):
         revision = second.context["match_summary"]["revision"]
         self.choose(batch, "?page=2", action="apply", matches_revision=revision)
         preview = self.client.get(url + "?view=confirm")
-        self.assertContains(preview, "24 calls with a linked participant")
-        self.assertContains(preview, "2 with an unlinked participant")
+        self.assertContains(preview, "24 with the other party linked")
+        self.assertContains(preview, "2 with the other party unlinked")
         self.publish(batch)
         calls = PhoneCallEvidence.objects.filter(import_row__batch=batch)
         self.assertEqual(calls.filter(sender__isnull=False).count(), 24)

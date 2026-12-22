@@ -8,7 +8,9 @@ from django import forms
 from core.evidence.forms import validate_file
 from people.choices import record_labels, set_record_choices
 from people.models import Person
+from phone.call_history import phone_matches
 from phone.models import CallImportSource
+from phone.presentation import call_party_labels
 
 
 class CallHistoryUploadForm(forms.Form):
@@ -97,11 +99,18 @@ class CallHistorySelectionForm(forms.Form):
         group_people = selection.get("group_people", {})
         row_people = selection.get("row_people", {})
         if view == "people":
+            source_match = None
+            if number := selection.get("carrier_number"):
+                match = phone_matches(people).get(number)
+                source_match = person_labels.get(match)
             self.fields["source_person"] = forms.ChoiceField(
                 label=f"Person for {batch.source_label}",
                 choices=[("", "Leave source unlinked"), *person_choices],
                 required=False,
                 initial=selection.get("source_person") or "",
+                help_text=f"Check the unique phone match · {source_match}"
+                if source_match
+                else "",
             )
             for group in groups:
                 identifier = group["identifier"]
@@ -211,19 +220,13 @@ class LinkCallPersonForm(forms.Form):
 
     def __init__(self, *args, case, item, **kwargs):
         super().__init__(*args, **kwargs)
-        row = item.import_row
-        source_role = "recipient" if row.direction == "incoming" else "sender"
+        sender, recipient = call_party_labels(item, reported_only=True)
         roles = [
-            (
-                role,
-                f"{label} · "
-                + (
-                    row.batch.source_label
-                    if role == source_role
-                    else row.raw.get("Number") or "Unknown party"
-                ),
+            (role, f"{label} · {party}")
+            for role, label, party in (
+                ("sender", "Caller", sender),
+                ("recipient", "Recipient", recipient),
             )
-            for role, label in (("sender", "Caller"), ("recipient", "Recipient"))
             if getattr(item, f"{role}_id") is None
         ]
         self.fields["role"].choices = roles
