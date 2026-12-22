@@ -121,7 +121,8 @@ def index(
             else {"result_id": str(result_id), "item_index": item_index}
         )
         target = _target(case, member)
-    form = NameForm(sets, request.POST if writing else None)
+    form = NameForm(sets, request.POST if "create" in request.POST else None)
+    status = 200
     if writing:
         if "add" in request.POST and adding:
             try:
@@ -132,16 +133,16 @@ def index(
             if member in group.members:
                 messages.info(request, "Already in this working set.")
                 return redirect(_url(group, group.members.index(member) + 1))
-            if len(group.members) >= SavedSelection.MAX_MEMBERS:
-                messages.error(request, "This working set is full. Choose another set.")
-                return redirect(request.get_full_path())
-            group.members.append(member)
-            _save(group, request.user)
-            messages.success(request, "Added to working set.")
-            return redirect(_url(group, len(group.members)))
-        if "create" not in request.POST:
+            if len(group.members) < SavedSelection.MAX_MEMBERS:
+                group.members.append(member)
+                _save(group, request.user)
+                messages.success(request, "Added to working set.")
+                return redirect(_url(group, len(group.members)))
+            status = 409
+            messages.error(request, "This working set is full. Choose another set.")
+        elif "create" not in request.POST:
             return HttpResponseBadRequest("Choose a working set action.")
-        if form.is_valid():
+        elif form.is_valid():
             group = sets.create(
                 case=case,
                 working_set=True,
@@ -152,6 +153,8 @@ def index(
             )
             messages.success(request, "Working set created.")
             return redirect(_url(group))
+        else:
+            status = 400
 
     page = Paginator(
         sets.select_related("updated_by__historical_attribution"), PER_PAGE
@@ -161,7 +164,7 @@ def index(
         "core/working_sets/list.html",
         case_context(case, request.user)
         | {"form": form, "page": page, "member": member, "target": target},
-        status=400 if writing else 200,
+        status=status,
     )
 
 
@@ -215,7 +218,7 @@ def detail(request, case_id, set_id):
                 group.name = form.cleaned_data["name"]
                 _save(group, request.user)
                 messages.success(request, "Working set renamed.")
-                return redirect(request.path)
+                return redirect("core:working_sets:detail", case.pk, group.pk)
             status = 400
         elif action in {"up", "down", "remove"}:
             position = page_number(data.get("position", ""))

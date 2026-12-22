@@ -21,6 +21,7 @@
       </div>
       {% if target %}
         {% if member in group.members %}<span class="badge">Already added</span>
+        {% elif group.members|length >= group.MAX_MEMBERS %}<span class="badge">Full</span>
         {% else %}
           <form method="post">{% csrf_token %}<button class="button button-secondary" name="add" value="{{ group.pk }}" aria-label="Add to {{ group.name }}">Add</button></form>
         {% endif %}

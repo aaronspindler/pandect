@@ -126,9 +126,11 @@ Names are unique within the case, ignoring capitalization.
 Choose **More → Add to working set** on an active original or **Add to working
 set** on a finding with available citations. Choose a set or create one with
 that item. One item can belong to several sets. Each set holds up to 500
-distinct items. **Move up** and **Move down** work across pages. Concurrent
-additions keep the latest order and skip duplicates. If another edit changes
-the list before a rename, move or removal, review the refreshed list first.
+distinct items. A **Full** set stays visible. If the last place fills while
+you choose, the picker keeps the source open so you can choose another set.
+**Move up** and **Move down** work across pages. Concurrent additions keep the
+latest order and skip duplicates. If another edit changes the list before a
+rename, move or removal, review the refreshed list first.
 
 Open a title for the original or the exact saved finding. **Open original**
 follows the finding’s first citation. **Back to working set** restores the

@@ -129,6 +129,36 @@ class WorkingSetTests(EvidenceViewTestMixin, TestCase):
         ):
             self.assertEqual(self.client.get(url).status_code, 404)
 
+    def test_full_set_keeps_the_original_and_other_choices_in_the_picker(self):
+        other = self.create_set("Available")
+        before = self.client.get(self.pick)
+        self.assertContains(before, 'aria-label="Add to Gate timeline"')
+        members = [
+            {"source": {"kind": "text", "evidence_id": str(uuid4())}}
+            for _ in range(SavedSelection.MAX_MEMBERS)
+        ]
+        self.first.members = members
+        self.first.save()
+        response = self.client.post(self.pick + "?page=1", {"add": self.first.pk})
+        self.assertContains(response, "This working set is full", status_code=409)
+        self.assertContains(response, self.source.title, status_code=409)
+        self.assertContains(response, "Full", status_code=409)
+        self.assertNotContains(
+            response, 'aria-label="Add to Gate timeline"', status_code=409
+        )
+        self.assertContains(response, 'aria-label="Add to Available"', status_code=409)
+        self.assertFalse(response.has_header("Location"))
+        self.first.refresh_from_db()
+        self.assertEqual(self.first.members, members)
+        self.assertEqual(
+            self.client.post(self.pick, {"add": other.pk}).status_code, 302
+        )
+        renamed = self.client.post(
+            self.detail + "?page=2",
+            {"action": "rename", "revision": 1, "name": "Filled set"},
+        )
+        self.assertRedirects(renamed, self.detail, fetch_redirect_response=False)
+
     def test_pagination_and_moving_the_last_member_across_a_page(self):
         owner = self.users["owner"]
         SavedSelection.objects.bulk_create(
