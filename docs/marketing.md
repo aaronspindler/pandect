@@ -2,7 +2,9 @@
 
 Django serves the public pages to guests and signed-in visitors. The header
 links to **Features**, **Examples**, **Your first case**, and either **Sign in** or **Open
-workspace**. The footer links to the task-based example library, both
+workspace**. On narrow screens, the navigation moves below the logo. Keep
+the arch and the full Pandect name on one line in the header and footer.
+The footer links to the task-based example library, both
 practical guides, Data and access, Roadmap, the self-hosting page, and the open-source
 repository. Public examples use fictional records and reviewed product images.
 

@@ -51,6 +51,18 @@ class MarketingBrowserTests(BrowserLiveServerTestCase):
             ),
             f"Horizontal overflow at {page.viewport_size}: {page.url}",
         )
+        self.assertTrue(
+            page.locator(".brand-name").evaluate_all(
+                """names => names.length && names.every(name => {
+                    const text = document.createRange();
+                    text.selectNodeContents(name);
+                    const link = name.parentElement;
+                    return text.getClientRects().length === 1 &&
+                        link.scrollWidth <= link.clientWidth + 1;
+                })"""
+            ),
+            f"Wrapped or overflowing wordmark at {page.viewport_size}: {page.url}",
+        )
 
     def assert_control_sizes(self, page):
         undersized = page.locator(

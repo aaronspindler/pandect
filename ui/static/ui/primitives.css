@@ -97,12 +97,12 @@ time { font-variant-numeric:tabular-nums; }
 }
 .wordmark::before {
   content:"";
-  flex:0 0 1em;
+  width:1em;
   height:1.5em;
   background:var(--accent);
   mask:url("brand/symbol-oxblood.png") center / contain no-repeat;
 }
-.brand-name { overflow-wrap:anywhere; }
+.brand-name { white-space:nowrap; }
 
 @media(forced-colors:active) {
   .wordmark::before { display:none; }
