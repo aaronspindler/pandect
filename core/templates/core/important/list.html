@@ -4,7 +4,7 @@
 {% block extra_js %}{% include 'ui/components/collection_script.html' %}{% endblock %}
 {% block content %}
 <a class="back-link" href="{% url 'core:analysis:index' case.pk %}">Back to Case overview</a>
-<header class="page-header"><h1>Important items</h1></header>
+<header class="page-header"><h1>Important items</h1><a class="button button-secondary" href="{% url 'core:working_sets:list' case.pk %}">Working sets</a></header>
 {% partialdef collection inline %}
 <div data-collection-kind="important" data-collection-count="{{ page_obj.paginator.count }}">
 {% if rows %}

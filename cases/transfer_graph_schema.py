@@ -174,8 +174,8 @@ FIELDS = {
         "object qualification locator start quote available_at"
     ),
     "core.savedselection": (
-        "id case_id name members revision created_by_id updated_by_id created_at "
-        "updated_at"
+        "id case_id name members working_set revision created_by_id updated_by_id "
+        "created_at updated_at"
     ),
     "phone.communicationcontext": (
         "id case_id message_id primary_message_id linked_existing "

@@ -1,0 +1,49 @@
+{% extends 'core/analysis/base.html' %}
+{% load history_actors %}
+{% block title %}Working sets · {{ case.name }}{% endblock %}
+{% block content %}
+{% if target %}
+<a class="back-link" href="{{ target.url }}">Back to source</a>
+<header class="page-header"><h1>Add to working set</h1></header>
+<p><strong>{{ target.title }}</strong> · {{ target.label }}{% for qualifier in target.qualifiers %} · {{ qualifier }}{% endfor %}</p>
+{% else %}
+<a class="back-link" href="{% url 'core:analysis:index' case.pk %}">Back to Case overview</a>
+<header class="page-header"><h1>Working sets</h1></header>
+<p>Keep a reading list for each line of inquiry. Everyone in this case can read it.</p>
+{% endif %}
+{% if page %}
+<ul class="record-list important-list">
+  {% for group in page %}
+    <li class="record-row">
+      <div>
+        <a class="record-link" href="{% url 'core:working_sets:detail' case.pk group.pk %}"><strong>{{ group.name }}</strong></a>
+        <small class="muted">{{ group.members|length }} item{{ group.members|length|pluralize }} · Updated by {{ group.updated_by|history_name:case }} · {{ group.updated_at|date:'j M Y, H:i T' }}</small>
+      </div>
+      {% if target %}
+        {% if member in group.members %}<span class="badge">Already added</span>
+        {% else %}
+          <form method="post">{% csrf_token %}<button class="button button-secondary" name="add" value="{{ group.pk }}" aria-label="Add to {{ group.name }}">Add</button></form>
+        {% endif %}
+      {% endif %}
+    </li>
+  {% endfor %}
+</ul>
+{% include 'ui/components/pagination.html' with page=page query=request.GET label="Working sets pages" only %}
+{% else %}
+<p class="muted">No working sets yet.</p>
+{% endif %}
+{% if can_edit %}
+<section class="analysis-section" aria-labelledby="new-set">
+  <h2 id="new-set">New working set</h2>
+  <form method="post" class="form-layout" data-unsaved-form>
+    {% csrf_token %}
+    {% include 'ui/components/form_errors.html' %}
+    {% include 'ui/components/form_field.html' with field=form.name %}
+    <div class="actions">
+      <button class="button button-primary" name="create" value="1">{% if target %}Create and add{% else %}Create working set{% endif %}</button>
+      {% if target %}<a class="button button-secondary" href="{{ target.url }}">Cancel</a>{% endif %}
+    </div>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

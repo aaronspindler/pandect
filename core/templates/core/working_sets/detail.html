@@ -1,0 +1,69 @@
+{% extends 'core/analysis/base.html' %}
+{% load history_actors %}
+{% block title %}{{ group.name }} · Working sets · {{ case.name }}{% endblock %}
+{% block content %}
+<a class="back-link" href="{% url 'core:working_sets:list' case.pk %}">Back to working sets</a>
+<header class="page-header">
+  <div><h1>{{ group.name }}</h1>
+    <p>{{ page.paginator.count }} item{{ page.paginator.count|pluralize }} · Updated by {{ group.updated_by|history_name:case }} · {{ group.updated_at|date:'j M Y, H:i T' }}</p>
+  </div>
+  <div class="actions">
+    <a class="button button-secondary" href="{% url 'core:evidence:list' case.pk %}">Browse evidence</a>
+    <a class="button button-secondary" href="{% url 'core:analysis:browse' case.pk %}">Browse findings</a>
+  </div>
+</header>
+{% if can_edit %}
+<p class="muted">Choose <strong>Add to working set</strong> on a finding or under <strong>More</strong> on an original. Removing an item here keeps the source and its notes.</p>
+{% endif %}
+{% if page %}
+<ol class="record-list important-list" start="{{ page.start_index }}" aria-label="Working set members">
+  {% for row in rows %}
+  <li class="record-row" id="member-{{ row.position }}" tabindex="-1" data-workspace-anchor-focus>
+    <div class="important-source">
+      <span>{{ row.position }}.</span>
+      {% if row.target %}
+        <a class="record-link" href="{{ row.target.url }}"><strong>{{ row.target.title }}</strong></a>
+        <small>{{ row.target.label }}{% for qualifier in row.target.qualifiers %} · {{ qualifier }}{% endfor %}</small>
+      {% else %}<strong>Archived or unavailable</strong>{% endif %}
+    </div>
+    <div class="actions">
+      {% if row.target.original_url %}<a class="record-link" href="{{ row.target.original_url }}" aria-label="Open original for item {{ row.position }}">Open original</a>{% endif %}
+      {% if can_edit %}
+      <form class="actions" method="post" aria-label="Edit item {{ row.position }}">
+        {% csrf_token %}
+        <input type="hidden" name="revision" value="{{ group.revision }}">
+        <input type="hidden" name="position" value="{{ row.position }}">
+        {% if row.position > 1 %}<button class="button button-secondary" name="action" value="up" aria-label="Move item {{ row.position }} up">Move up</button>{% endif %}
+        {% if row.position < page.paginator.count %}<button class="button button-secondary" name="action" value="down" aria-label="Move item {{ row.position }} down">Move down</button>{% endif %}
+        <button class="button button-secondary" name="action" value="remove" aria-label="Remove item {{ row.position }} from set">Remove</button>
+      </form>
+      {% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ol>
+{% include 'ui/components/pagination.html' with page=page query=request.GET label="Working set pages" only %}
+{% else %}<p>No items in this working set.</p>{% endif %}
+{% if can_edit %}
+<details class="disclosure"{% if form.is_bound %} open{% endif %}>
+  <summary>Rename working set</summary>
+  <form class="form-layout" method="post" data-unsaved-form>
+    {% csrf_token %}
+    <input type="hidden" name="revision" value="{{ group.revision }}">
+    {% include 'ui/components/form_errors.html' %}
+    {% include 'ui/components/form_field.html' with field=form.name %}
+    <div class="actions"><button class="button button-primary" name="action" value="rename">Save name</button></div>
+  </form>
+</details>
+<details class="disclosure">
+  <summary>Remove working set</summary>
+  <form class="form-layout" method="post">
+    {% csrf_token %}
+    <input type="hidden" name="revision" value="{{ group.revision }}">
+    <p>Originals, findings, reviews, Important marks and notes stay in the case.</p>
+    <label><input type="checkbox" name="confirm" required> Remove “{{ group.name }}” for everyone in this case</label>
+    <div class="actions"><button class="button button-danger" name="action" value="delete">Remove working set</button></div>
+  </form>
+</details>
+{% endif %}
+{% endblock %}

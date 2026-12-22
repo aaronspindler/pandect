@@ -53,6 +53,12 @@ def reader_context(
             notes_params["important_page"] = params["important_page"]
         notes_url = with_return(notes_path, notes_params)
     return {
+        "working_set_url": reverse(
+            "core:working_sets:finding",
+            args=[case.pk, finding_result.pk, item_index],
+        )
+        if finding_result
+        else "",
         "important_marked": marked,
         "important_action_url": action_url,
         "important_reader_return": reader_return_token(action_url, source_url),

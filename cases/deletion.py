@@ -119,7 +119,13 @@ def deletion_inventory(salt, target, groups):
 
 def case_deletion_review(case):
     from core.evidence.types import KINDS
-    from core.models import ChatTurn, EvidenceChat, ImportantItem, ImportantNote
+    from core.models import (
+        ChatTurn,
+        EvidenceChat,
+        ImportantItem,
+        ImportantNote,
+        SavedSelection,
+    )
     from geo.models import PointOfInterest
     from phone.instagram_models import InstagramReview, InstagramStagedFile
     from socialmedia.models import SocialAccount
@@ -161,6 +167,11 @@ def case_deletion_review(case):
                 ("updated_at",),
             ),
             ("chat_count", EvidenceChat.objects.filter(case=case), ()),
+            (
+                "working_set_count",
+                SavedSelection.objects.filter(case=case, working_set=True),
+                ("revision",),
+            ),
             ("turn_count", ChatTurn.objects.filter(case=case), ("status",)),
             (
                 "import_review_count",

@@ -69,9 +69,11 @@ See [background workers](background-tasks.md) for queue routing and recovery.
 - `core/` owns abstract evidence/file models, the evidence workspace, durable
   analysis runs and results, artifacts, shared source resolution, inference
   adapters, and job orchestration. The same Django app owns the `core.evidence`,
-  `core.important`, `core.analysis`, `core.case_search` and `core.evidence_chat`
-  packages. The `SavedSelection` table preserves references from retired
-  selection records.
+  `core.important`, `core.analysis`, `core.case_search`, `core.evidence_chat`
+  and `core.working_sets` packages. `SavedSelection` keeps ordered references
+  for [working sets](cases.md#working-sets). Only rows explicitly marked
+  `working_set` are accessible through that workflow. Retired selections
+  remain separate.
   Operational task records lack case authorization, so Core disables global
   queue administration.
 - `text/`, `image/`, `audio/`, and `document/` own their concrete evidence models,
