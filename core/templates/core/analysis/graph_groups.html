@@ -12,6 +12,17 @@
   <a href="{% querystring view='groups' %}"{% if view == 'groups' %} aria-current="page"{% endif %}>Case groups</a>
   <a href="{% querystring view='list' %}"{% if view == 'list' %} aria-current="page"{% endif %}>Group list</a>
 </nav>
+{% if unavailable %}
+  <section class="empty-state">
+    {% if limited %}
+      <h2>Case groups are busy</h2>
+      <p>Try again in a minute or use Finding citations to inspect individual sources.</p>
+    {% else %}
+      <h2>Case totals unavailable</h2>
+      <p>Grouping this case exceeded the processing limit. Use Finding citations to inspect individual sources.</p>
+    {% endif %}
+  </section>
+{% else %}
 <div class="graph-workspace">
   <div>
     <p><strong>{{ original_count }} active original{{ original_count|pluralize }} · {{ cited_count }} cited</strong></p>
@@ -65,10 +76,11 @@
       <ul class="graph-branch-list" role="list">
       {% for bundle in bundles %}
         <li>
-          {% if bundle.list|length > 1 %}<strong>Grouped message · {{ bundle.list|length }} originals on this page</strong>{% endif %}
+          {% if bundle.list.0.bundle_size > 1 %}<strong>Grouped message · {{ bundle.list|length }} of {{ bundle.list.0.bundle_size }} originals on this page</strong>{% endif %}
           {% for row in bundle.list %}
             <div class="graph-record" id="record-{{ row.id }}" tabindex="-1" data-workspace-anchor-focus>
-              <small>{{ row.label }} · {{ row.id|stringformat:"s"|slice:":8" }}{% if row.estimated %} · Estimated{% elif row.day_only %} · Reported date only{% elif row.when %} · Reported{% endif %}{% if row.when %} · {% if row.estimated or row.clock_precision == "Minute" %}{{ row.when|date:"j M Y, H:i T" }}{% else %}{{ row.when|date:"j M Y, H:i:s T" }}{% endif %}{% endif %}</small>
+              <small>{{ row.label }} · {{ row.id|stringformat:"s"|slice:":8" }}{% if row.estimated %} · Estimated{% elif row.day_only %} · Reported date only{% elif row.clock_precision == "Hour" %} · Reported hour{% elif row.when %} · Reported{% endif %}{% if row.when %} · {% if row.estimated or row.clock_precision == "Minute" %}{{ row.when|date:"j M Y, H:i T" }}{% elif row.clock_precision == "Hour" %}{{ row.when|date:"j M Y, H T" }}{% else %}{{ row.when|date:"j M Y, H:i:s T" }}{% endif %}{% endif %}</small>
+              {% if row.clock_note %}<span>{{ row.clock_note }}</span>{% endif %}
               <a class="record-link" href="{% citation_link row.url row.origin case.pk 'Back to graph' %}">{{ row.title }}</a>
               {% if row.address %}<span>Reported address · {{ row.address }}</span>{% endif %}
               {% if row.coordinates %}<span>Reported coordinates · {{ row.coordinates.0 }}, {{ row.coordinates.1 }}</span>{% endif %}
@@ -103,4 +115,5 @@
     {% endif %}
   </section>
 </div>
+{% endif %}
 {% endblock %}

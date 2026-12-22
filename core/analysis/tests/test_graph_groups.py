@@ -16,6 +16,7 @@ from core.analysis.catalogue import project_result
 from core.analysis.source_selection import snapshot_source_references
 from core.models import AnalysisResult, AnalysisRun
 from core.tests.testing import EvidenceViewTestMixin
+from core.usage_budget import reserve
 from document.models import DocumentEvidence
 from geo.models import (
     LocationEvidence,
@@ -150,7 +151,14 @@ class GraphGroupTests(EvidenceViewTestMixin, TestCase):
         self.assertLess(len(queries), 65)
         [group] = index.context["groups"]
         self.assertEqual((group.total, group.cited), (1240, 8))
-        first = self.graph(group=group.key)
+        with CaptureQueriesContext(connection) as calendar_queries:
+            first = self.graph(group=group.key)
+        self.assertTrue(
+            any(
+                "GROUP BY" in query["sql"] and "LIMIT 25" in query["sql"]
+                for query in calendar_queries
+            )
+        )
         self.assertEqual(len(first.context["days"]), 25)
         self.assertEqual(first.context["days"].paginator.count, 178)
         self.assertEqual(first.context["days"][0]["cited"], 7)
@@ -262,6 +270,52 @@ class GraphGroupTests(EvidenceViewTestMixin, TestCase):
         )
         day = self.graph(group=pair.key, day="2026-01-01")
         self.assertContains(day, "00:00:00 EST", count=1)
+
+    def test_compact_clock_preserves_precision_and_conflicting_export_zone(self):
+        for stamp in ("20260101T0500Z", "20260101T050000Z", "2026-01-01T05Z"):
+            self.context(
+                self.message(),
+                self.export(),
+                raw_timestamp=stamp,
+                timezone="America/Winnipeg",
+            )
+        [group] = self.graph().context["groups"]
+        day = self.graph(group=group.key, day="2026-01-01")
+        self.assertContains(day, ", 00:00 EST", count=1)
+        self.assertContains(day, "00:00:00 EST", count=1)
+        self.assertContains(day, "Reported hour · 1 Jan 2026, 00 EST", count=1)
+        self.assertContains(
+            day, "Supplied offset differs from the export timezone.", count=3
+        )
+        self.assertEqual(
+            {row["clock_precision"] for row in day.context["records"]},
+            {"Minute", "Second", "Hour"},
+        )
+
+    def test_large_session_labels_keep_distinct_export_identities(self):
+        doc = self.export()
+        prefix = "x" * 131_071
+        expected = set()
+        for i in (1, 2):
+            item = self.message(group_source=doc, recipient=None)
+            expected.add(item.pk)
+            self.context(
+                item,
+                doc,
+                source_row=i,
+                source_context={"raw_fields": {"Chat Session": f"{prefix}{i}"}},
+            )
+        result = self.graph()
+        groups = result.context["groups"]
+        self.assertEqual(len({group.key for group in groups}), 2)
+        self.assertTrue(all(len(group.title) <= 255 for group in groups))
+        self.assertNotContains(result, "x" * 256)
+        actual = set()
+        for group in groups:
+            page = self.graph(group=group.key, day="2026-01-01")
+            [record] = page.context["records"]
+            actual.add(record["id"])
+        self.assertEqual(actual, expected)
 
     def test_explicit_attributions_count_a_single_original_across_spans(self):
         item = self.text()
@@ -519,6 +573,120 @@ class GraphGroupTests(EvidenceViewTestMixin, TestCase):
         data["items"][0]["source_ids"] = [str(uuid4())]
         AnalysisResult.objects.filter(pk=result.pk).update(data=data)
         self.assertEqual(self.graph("unlinked").context["groups"][0].total, 77)
+
+    def test_group_work_is_gated_before_citation_resolution(self):
+        params = {"view": "groups"}
+        with patch("core.analysis.graph._case_citations") as resolve:
+            self.assertEqual(self.client.head(self.url_graph, params).status_code, 200)
+            bad = self.client.get(self.url_graph, params | {"section": "other"})
+            self.assertEqual(bad.status_code, 404)
+            self.assertTrue(
+                reserve(
+                    "graph-groups-account",
+                    self.users["viewer"].pk,
+                    amount=36,
+                    limit=36,
+                    window=timedelta(minutes=1),
+                )
+            )
+            for view in ("groups", "list"):
+                limited = self.client.get(self.url_graph, {"view": view})
+                self.assertContains(limited, "Try again", status_code=429)
+                self.assertEqual(limited["Retry-After"], "60")
+                self.assertNotContains(limited, "active original", status_code=429)
+            self.assertEqual(self.client.get(self.url_graph).status_code, 200)
+            resolve.assert_not_called()
+
+    def test_timeout_shows_no_partial_totals_and_pauses_expensive_retries(self):
+        params = {"view": "groups"}
+        with patch("core.evidence_chat.search_budget.monotonic", side_effect=[0, 6]):
+            stalled = self.client.get(self.url_graph, params)
+        self.assertContains(stalled, "Finding citations", status_code=503)
+        self.assertNotContains(stalled, "active original", status_code=503)
+        with patch("core.analysis.graph._case_citations") as resolve:
+            retry = self.client.get(self.url_graph, {"view": "list"})
+            self.assertEqual(retry.status_code, 429)
+            resolve.assert_not_called()
+        self.assertEqual(self.client.get(self.url_graph).status_code, 200)
+        self.login("owner")
+        self.graph()
+
+    def test_oversized_finding_set_skips_resolution_and_withholds_counts(self):
+        self.cite("text-message", self.message(), repeat=3)
+        with (
+            patch("core.analysis.graph.MAX_GRAPH_ITEMS", 2),
+            patch("core.analysis.graph.resolved_findings") as resolve,
+        ):
+            response = self.client.get(self.url_graph, {"view": "list"})
+        self.assertContains(response, "Finding citations", status_code=503)
+        self.assertNotContains(response, "active original", status_code=503)
+        resolve.assert_not_called()
+
+    def test_large_roster_never_displays_a_partial_group_list(self):
+        with patch("core.analysis.graph_groups.MAX_GRAPH_ITEMS", 1):
+            response = self.client.get(
+                self.url_graph, {"view": "groups", "section": "people"}
+            )
+        self.assertContains(response, "Case totals unavailable", status_code=503)
+        self.assertNotContains(response, "active original", status_code=503)
+
+    def test_copies_spanning_pages_preserve_group_size_and_citation(self):
+        first = self.message(id=UUID(int=1))
+        last = self.message(id=UUID(int=26))
+        self.context(first, self.export("First export"))
+        self.context(last, self.export("Second export"))
+        for index in range(2, 26):
+            self.message(id=UUID(int=index), title=f"Different record {index}")
+        self.cite("text-message", last)
+        [pair] = self.graph().context["groups"]
+        with patch("core.analysis.graph_groups.MAX_GRAPH_ITEMS", 2):
+            page = self.graph(group=pair.key, day="2026-01-01", page=2)
+        self.assertEqual(page.context["message_count"], 25)
+        self.assertEqual(page.context["day"]["messages"], 25)
+        [row] = page.context["records"]
+        self.assertEqual((row["id"], row["display"]), (last.pk, first.pk))
+        self.assertIn("citation", row)
+        self.assertContains(page, "Grouped message · 1 of 2 originals on this page")
+        self.context(self.message(), self.export("Third export"))
+        with patch("core.analysis.graph_groups.MAX_GRAPH_ITEMS", 2):
+            too_many = self.client.get(
+                self.url_graph, {"view": "groups", "group": pair.key}
+            )
+        self.assertContains(too_many, "Case totals unavailable", status_code=503)
+        self.assertNotContains(too_many, "active original", status_code=503)
+
+    def test_people_count_both_directions_and_self_once_per_original(self):
+        self.cite(
+            "text-message",
+            self.message(),
+            self.message(sender=self.other, recipient=self.person),
+            self.message(recipient=self.person),
+        )
+        people = {
+            row.key: (row.total, row.cited)
+            for row in self.graph("people").context["groups"]
+        }
+        self.assertEqual(people[str(self.person.pk)], (3, 3))
+        self.assertEqual(people[str(self.other.pk)], (2, 2))
+
+    def test_cross_day_matches_retain_each_original_on_its_own_day(self):
+        a = self.message()
+        b = self.message(occurred_at=self.base + timedelta(days=1))
+        group = ConversationMessageGroup.objects.create(
+            case=self.case, sender=self.person, recipient=self.other, anchor=a
+        )
+        for message in (a, b):
+            ConversationMessageMembership.objects.create(
+                group=group, message=message, matched_by=self.case.owner
+            )
+        [pair] = self.graph().context["groups"]
+        calendar = self.graph(group=pair.key)
+        self.assertEqual(calendar.context["message_count"], 1)
+        self.assertEqual([day["messages"] for day in calendar.context["days"]], [1, 1])
+        details = self.graph(group=pair.key, day="2026-01-02")
+        [original] = details.context["records"]
+        self.assertEqual((original["id"], original["display"]), (b.pk, a.pk))
+        self.assertContains(details, "Grouped message · 1 of 2 originals on this page")
 
     def test_access_and_manipulated_paths(self):
         self.message()

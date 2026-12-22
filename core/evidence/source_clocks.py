@@ -317,14 +317,17 @@ def _clock_note(raw, zone):
 def _message_precision(raw):
     """Read only precision actually written in the source wall clock."""
     clock = re.match(
-        r"^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::(\d\d)([.,]\d+)?)?(?:Z|[+-]|$)",
+        r"^\d{4}(?:-\d{1,2}-\d{1,2}|\d{4}|-?W\d{2}(?:-?\d)?)[Tt ]"
+        r"\d{1,2}(?::?(\d{1,2})(?::?(\d{1,2}))?)?([.,]\d+)?\s*(?:Z|[+-]|$)",
         raw,
     )
     if not clock:
         return ""
-    if not clock[1]:
-        return "Minute"
-    return "Fractional second" if clock[2] else "Second"
+    if clock[3]:
+        return "Fractional second"
+    if clock[2]:
+        return "Second"
+    return "Minute" if clock[1] else "Hour"
 
 
 def attach_daily_message_clocks(case, rows):

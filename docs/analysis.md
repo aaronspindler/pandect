@@ -165,7 +165,8 @@ Use **Back to group** to return to the original in its group.
 - **Conversations** includes direct person pairs across channels and separate
   imported conversations. Instagram threads use their saved identity across
   JSON pages. Other imports keep named sessions and native threads separate
-  within their source export. The same label in two exports never merges them.
+  within their source export. Long session names are shortened for display.
+  Grouping uses the entire name. The same label in two exports never merges them.
 - **Vehicles** includes active reported observations outside trips. Open the
   observation or follow **Source row** to the retained import review.
   A linked [miTrail GPS position](vehicle-location-imports.md#link-a-mitrail-detailed-history-export)
@@ -182,8 +183,10 @@ Use **Back to group** to return to the original in its group.
   take originals out of this list. Messages stay with their conversation.
 
 Open a conversation or vehicle to see dates first. Recorded instants use
-your display timezone. Date-only messages keep their source day. A message
-supplied to the minute displays no seconds. Estimated times are labelled. **Unknown date** keeps unplaced originals accessible.
+your display timezone. Date-only messages keep their source day. An hour or
+minute stays at the supplied precision, including compact timestamps. The
+graph flags offsets that disagree with the export timezone. Estimated times
+are labelled. **Unknown date** keeps unplaced originals accessible.
 Original and cited counts are distinct from the grouped message count.
 [Transcript copy and match rules](evidence.md#reading-conversations) govern
 person pairs. Each original keeps its own date, so a match across days can
@@ -193,9 +196,19 @@ For a message with more than three exports, **More export references** opens
 its full paged source history.
 
 Each view shows up to 25 groups, dates or originals per page. Back links
-restore the relevant page. These counts reflect the current case and can
-change with review, archival or new evidence. Large cases can take longer to
-open because each request rechecks the saved citations locally.
+restore the relevant page. A grouped message can span pages or dates. Its
+label shows how many of its originals appear on this page. Counts reflect
+the current case and can change with review, archival or new evidence.
+
+Pandect checks citation eligibility locally in batches and counts dates and
+participant roles in PostgreSQL. Both group views share a three-second query
+budget and limits of 36 requests per account, 72 per case and 144 per
+installation each minute. Each request supports up to 10,000 current findings,
+distinct cited originals, entries in a roster or group list, and grouped
+message members per conversation. Ordinary originals can exceed that number.
+If grouping exceeds a limit, Pandect withholds the totals and offers
+**Finding citations**. After a processing limit, the same account can try
+grouping that case again in one minute.
 
 ### Repeated identifiers
 

@@ -2,6 +2,7 @@
 
 from base64 import b64encode
 from collections import defaultdict
+from contextlib import closing
 from functools import partial
 from itertools import batched
 
@@ -21,7 +22,7 @@ from core.analysis.catalogue import (
 )
 from core.analysis.errors import AnalysisError
 from core.analysis.findings import finding_row, source_reading
-from core.analysis.graph_groups import grouped_graph
+from core.analysis.graph_groups import MAX_GRAPH_ITEMS, grouped_graph
 from core.analysis.important import has_available_citations
 from core.analysis.passages import needs_passage_content
 from core.analysis.result_reader import citation_targets, source_excerpt
@@ -244,20 +245,32 @@ def _checked_citations(case, findings, cache):
         yield finding, run, sources, warning, by_id
 
 
-def _case_citations(case, findings):
-    """Share reader checks and keep one route per distinct cited original."""
+def _case_citations(case):
+    """Check the size before resolving sources. Keep one route per original."""
+    findings = _graph_findings(case)
+    if findings[MAX_GRAPH_ITEMS:].exists():
+        raise AnalysisError("graph_budget_exhausted")
     citations = defaultdict(dict)
+    count = 0
     position = 0
-    for batch in batched(findings.iterator(chunk_size=48), 48, strict=False):
-        cache = SourceResolutionCache(case, active_only=True, check_files=False)
-        for finding, _, _, _, by_id in _checked_citations(case, batch, cache):
-            for source in by_id.values():
-                originals = citations[source.kind]
-                key = source.item.pk
-                estimate = source.derived_coordinates is not None
-                if key not in originals or (
-                    estimate and not originals[key]["estimate"]
-                ):
+    candidates = findings[: MAX_GRAPH_ITEMS + 1].iterator(chunk_size=48)
+    with closing(candidates):
+        for batch in batched(candidates, 48, strict=False):
+            if position + len(batch) > MAX_GRAPH_ITEMS:
+                raise AnalysisError("graph_budget_exhausted")
+            cache = SourceResolutionCache(case, active_only=True, check_files=False)
+            for finding, _, _, _, by_id in _checked_citations(case, batch, cache):
+                for source in by_id.values():
+                    originals = citations[source.kind]
+                    key = source.item.pk
+                    estimate = source.derived_coordinates is not None
+                    if key in originals:
+                        if not estimate or originals[key]["estimate"]:
+                            continue
+                    else:
+                        count += 1
+                        if count > MAX_GRAPH_ITEMS:
+                            raise AnalysisError("graph_budget_exhausted")
                     originals[key] = {
                         "estimate": estimate,
                         "route": {
@@ -266,7 +279,7 @@ def _case_citations(case, findings):
                             "source": source.id,
                         },
                     }
-            position += 1
+                position += 1
     return citations
 
 
@@ -274,9 +287,9 @@ def _case_citations(case, findings):
 @require_safe
 def investigation_graph(request, case_id):
     case = get_case(request.user, case_id)
-    findings = _graph_findings(case)
     if request.GET.get("view") in ("groups", "list"):
-        return grouped_graph(request, case, _case_citations(case, findings))
+        return grouped_graph(request, case, _case_citations)
+    findings = _graph_findings(case)
     page = Paginator(findings, FINDINGS_PER_PAGE).get_page(request.GET.get("page"))
     selected = request.GET.get("finding")
     citation = request.GET.get("source")

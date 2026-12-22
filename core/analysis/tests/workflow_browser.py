@@ -121,6 +121,35 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
         page.evaluate("document.documentElement.style.fontSize = ''")
         page.set_viewport_size({"width": 1440, "height": 900})
 
+    def test_group_limits_leave_finding_citations_reachable(self):
+        url = self.url("core:analysis:graph", case_id=self.case.pk)
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+                patch("core.analysis.graph.MAX_GRAPH_ITEMS", 1),
+            ):
+                # An exhausted query pauses that account's group requests for a minute.
+                self.authenticate(
+                    page, self.viewer if engine == "chromium" else self.owner
+                )
+                page.set_viewport_size({"width": 320, "height": 844})
+                for view, status, title in (
+                    ("groups", 503, "Case totals unavailable"),
+                    ("list", 429, "Case groups are busy"),
+                ):
+                    self.assertEqual(page.goto(f"{url}?view={view}").status, status)
+                    expect(page.get_by_role("heading", name=title)).to_be_visible()
+                    expect(page.get_by_text("active original")).to_have_count(0)
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), 321
+                    )
+                    self.capture(page, engine, f"graph-limit-{status}")
+                page.get_by_role("link", name="Finding citations", exact=True).press(
+                    "Enter"
+                )
+                expect(page.locator(".graph-groups")).to_be_visible()
+
     def test_grouped_graph_keyboard_opens_exact_cited_message_and_returns(self):
         for engine in self.engines:
             for scripts in (True, False):

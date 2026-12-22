@@ -91,8 +91,8 @@ class GroupedTranscript:
             )
         )
 
-    def grouped_originals(self):
-        """Resolve every grouped original to its transcript row in bounded queries."""
+    def grouped_originals(self, *, limit):
+        """Return the original-to-display map or None when it exceeds the limit."""
         targets = {}
         if self.has_matches:
             first = {}
@@ -102,16 +102,24 @@ class GroupedTranscript:
                 .iterator()
             ):
                 targets[message_id] = first.setdefault(group_id, message_id)
-        copies = dict(self.copies.values_list("native_message_id", "representative"))
+                if len(targets) > limit:
+                    return None
+        copies = dict(
+            self.copies.values_list("native_message_id", "representative")[: limit + 1]
+        )
+        if len(copies) > limit:
+            return None
         if copies:
             rows = self.copy_contexts.filter(
                 native_id_unique__isnull=True,
-                native_message_id__in=self.copies.values("native_message_id"),
+                native_message_id__in=copies,
             )
             for pk, native_id in rows.values_list(
                 "message_id", "native_message_id"
             ).iterator():
                 targets[pk] = copies[native_id]
+                if len(targets) > limit:
+                    return None
         return targets
 
     def display_target(self, message_id, *, allow_group=False):

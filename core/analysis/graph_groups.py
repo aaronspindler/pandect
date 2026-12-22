@@ -1,22 +1,29 @@
 """Browse distinct case originals by saved identities, dates and explicit links."""
 
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
+from contextlib import closing
 from dataclasses import dataclass
+from datetime import date, timedelta
+from itertools import islice
 from uuid import uuid5
 
+from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.db.models import Count, F, Q, Window
-from django.db.models.functions import Greatest, Least, RowNumber, TruncDate
-from django.http import Http404
+from django.db.models.functions import Coalesce, Greatest, Least, RowNumber, TruncDate
+from django.http import Http404, HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
 
 from cases.permissions import case_context
+from core.analysis.errors import AnalysisError
 from core.evidence.queries import active_at_cutoff, scoped_evidence, text_sha256
 from core.evidence.source_clocks import attach_daily_message_clocks
 from core.evidence.types import CALL_KINDS, KIND_LABELS, KINDS, LOCATION_KINDS
+from core.evidence_chat.search_budget import timed_query
+from core.usage_budget import reserve_request
 from geo.models import PointOfInterest, active_mitrail_gps_links
 from people.choices import record_labels
 from people.models import Person
@@ -39,6 +46,7 @@ from text.analysis.written_communication import eligible_writing_attributions
 from vehicle.models import Vehicle
 
 PAGE_SIZE = 25
+MAX_GRAPH_ITEMS = 10_000
 SECTIONS = {
     "conversations": "Conversations",
     "vehicles": "Vehicles",
@@ -60,6 +68,23 @@ class Group:
     url: str = ""
     pair: tuple = ()
     export: tuple = ()
+
+
+def _bounded(items):
+    """Keep only bounded summaries in the web process. Never publish a prefix."""
+    # Close server-side cursors before rolling back the timed transaction.
+    with closing(items):
+        rows = list(islice(items, MAX_GRAPH_ITEMS + 1))
+    if len(rows) > MAX_GRAPH_ITEMS:
+        raise AnalysisError("graph_budget_exhausted")
+    return rows
+
+
+def _person_labels(case):
+    people = Person.objects.filter(case=case).only(
+        "first_name", "last_name", "email", "phone_number"
+    )
+    return record_labels(_bounded(people.iterator()))
 
 
 def _counts(rows, cited):
@@ -94,8 +119,8 @@ def _export_threads(case, messages):
     )
 
 
-def _conversations(case, messages, cited):
-    people = record_labels(Person.objects.filter(case=case).defer("notes"))
+def _conversations(case, messages, cited, selected):
+    people = _person_labels(case)
     direct = (
         messages.filter(recipient_id__isnull=False)
         .order_by()
@@ -152,25 +177,31 @@ def _conversations(case, messages, cited):
             cited=Count("message_id", filter=Q(message_id__in=cited)),
         )
     )
-    for row in groups.iterator():
+    # Imported session names can be large. Read a small batch, use the
+    # full name for identity, and retain it only for the selected thread.
+    for row in groups.iterator(chunk_size=16):
         pk = row["source_document_id"]
         session, thread = row["session"], row["native_thread_id"]
         # Keep source-supplied names out of URLs and logs.
-        key = uuid5(pk, json.dumps([session, thread]))
+        identifier = uuid5(pk, json.dumps([session, thread]))
+        key = f"group:{identifier}"
         label = "Native thread" if thread else "Group export"
+        title = session or row["source_document__title"]
         yield Group(
-            f"group:{key}",
-            session or row["source_document__title"],
-            f"{label} · {str(key)[:8]}",
+            key,
+            title[:254] + "…" if len(title) > 255 else title,
+            f"{label} · {str(identifier)[:8]}",
             row["total"],
             row["cited"],
             reverse("core:evidence:detail", args=[case.pk, "document", pk]),
-            export=(pk, session, thread),
+            export=(pk, session, thread) if key == selected else (),
         )
 
 
 def _vehicles(case, rows, cited):
-    vehicles = record_labels(Vehicle.objects.filter(case=case).defer("notes"))
+    vehicles = record_labels(
+        _bounded(Vehicle.objects.filter(case=case).defer("notes").iterator())
+    )
     counts = {
         str(row["vehicle_id"]): (row["total"], row["cited"])
         for row in _counts(rows.order_by().values("vehicle_id"), cited).iterator()
@@ -195,7 +226,8 @@ def _writing_links(case):
 
 
 def _people(case, active, cited):
-    # Roles on saved records are links. Names and matching phone numbers are not.
+    # Count saved roles in SQL. A self-addressed record counts only once.
+    people = _person_labels(case)
     counts = defaultdict(lambda: [0, 0])
     for kind in (MESSAGE, *CALL_KINDS, "person-location"):
         fields = (
@@ -203,25 +235,33 @@ def _people(case, active, cited):
             if kind == "person-location"
             else ("sender_id", "recipient_id")
         )
-        for pk, *roles in active[kind].order_by().values_list("pk", *fields).iterator():
-            for person in set(roles) - {None}:
-                counts[str(person)][0] += 1
-                counts[str(person)][1] += pk in cited[kind]
+        for field in fields:
+            rows = active[kind].exclude(**{field: None})
+            if field == "recipient_id":
+                rows = rows.exclude(recipient_id=F("sender_id"))
+            for row in _counts(rows.order_by().values(field), cited[kind]).iterator():
+                key = str(row[field])
+                counts[key][0] += row["total"]
+                counts[key][1] += row["cited"]
     attributed = set()
+    original = Coalesce("text_evidence_id", "passage__evidence_id")
+    linked = Q(text_evidence_id__in=cited["text"])
+    for kind in ("document", "image"):
+        linked |= Q(passage__kind=kind, passage__evidence_id__in=cited[kind])
     writing = (
         _writing_links(case)
         .order_by()
-        .values_list(
-            "person_id", "text_evidence_id", "passage__kind", "passage__evidence_id"
+        .values("person_id", "passage__kind")
+        .annotate(
+            total=Count(original, distinct=True),
+            cited=Count(original, filter=linked, distinct=True),
         )
-        .distinct()
     )
-    for person, text_id, kind, source_id in writing.iterator():
-        key = str(person)
+    for row in writing.iterator():
+        key = str(row["person_id"])
         attributed.add(key)
-        counts[key][0] += 1
-        counts[key][1] += (text_id or source_id) in cited[kind or "text"]
-    people = record_labels(Person.objects.filter(case=case).defer("notes"))
+        counts[key][0] += row["total"]
+        counts[key][1] += row["cited"]
     for pk, title in people.items():
         total, linked = counts[pk]
         label = " · Investigator attribution" if pk in attributed else ""
@@ -286,8 +326,10 @@ def _unlinked(case, active, cited):
 
 def _timeline(case, group, active):
     if group.pair:
-        rows = active[MESSAGE].filter(pk__in=pair_messages(case, *group.pair))
-        targets = GroupedTranscript(case, rows).grouped_originals()
+        rows = active_at_cutoff(pair_messages(case, *group.pair), MESSAGE, None)
+        targets = GroupedTranscript(case, rows).grouped_originals(limit=MAX_GRAPH_ITEMS)
+        if targets is None:
+            raise AnalysisError("graph_budget_exhausted")
     elif group.key.startswith("instagram:"):
         contexts = instagram_contexts(case).filter(
             source_document__instagram_source__thread_id=group.key.split(":")[1],
@@ -315,32 +357,51 @@ def _timeline(case, group, active):
     return MESSAGE, transcript_messages(rows, case), targets
 
 
-def _calendar(rows, targets, cited, selected):
-    """Keep each source clock and count shared transcript rows once per day."""
-    days = {}
-    seen = set()
-    singles = 0
-    grouped = defaultdict(list)
-    for pk, day in rows.values_list("pk", "transcript_day").iterator():
-        key = day.isoformat() if day else "unknown"
-        bucket = days.setdefault(
-            key, {"key": key, "day": day, "total": 0, "cited": 0, "messages": 0}
+def _calendar(rows, targets, cited, selected, page_no):
+    """Aggregate dates in PostgreSQL. Inspect only grouped members locally."""
+    days = _counts(rows.order_by().values("transcript_day"), cited).order_by(
+        F("transcript_day").asc(nulls_last=True)
+    )
+    result = {}
+    if selected:
+        try:
+            day = None if selected == "unknown" else date.fromisoformat(selected)
+        except ValueError:
+            raise Http404 from None
+        entry = days.filter(transcript_day=day).first()
+        if not entry or day and day.isoformat() != selected:
+            raise Http404
+        earlier = (
+            days.filter(transcript_day__lt=day)
+            if day
+            else days.exclude(transcript_day=None)
         )
-        bucket["total"] += 1
-        bucket["cited"] += pk in cited
-        display = targets.get(pk, pk)
-        if pk not in targets:
-            singles += 1
-            bucket["messages"] += 1
-        elif (day, display) not in seen:
-            seen.add((day, display))
-            bucket["messages"] += 1
-        if key == selected:
-            grouped[display].append(pk)
-    if selected and selected not in days:
-        raise Http404
-    ordered = [pk for originals in grouped.values() for pk in originals]
-    return days, ordered, singles + len({display for _, display in seen})
+        result["date_page"] = earlier.count() // PAGE_SIZE + 1
+        result["day"] = entry
+        visible = [entry]
+    else:
+        page = Paginator(days, PAGE_SIZE).get_page(page_no)
+        visible = page
+        result["days"] = page
+
+    # A confirmed match may span two dates. It contributes one display row
+    # to each date, while the whole conversation counts it just once.
+    by_day = {}
+    for entry in visible:
+        day = entry["day"] = entry.pop("transcript_day")
+        entry["key"] = day.isoformat() if day else "unknown"
+        entry["messages"] = entry["total"]
+        by_day[day] = entry
+    if targets:
+        seen = set()
+        members = rows.filter(pk__in=targets).order_by()
+        for pk, day in members.values_list("pk", "transcript_day").iterator():
+            if day in by_day:
+                key = (day, targets[pk])
+                if key in seen:
+                    by_day[day]["messages"] -= 1
+                seen.add(key)
+    return result
 
 
 def _exports(case, records):
@@ -439,12 +500,53 @@ def _originals(case, kind, rows, citations, targets):
     return records
 
 
-def grouped_graph(request, case, cited):
+def grouped_graph(request, case, get_citations):
     section = request.GET.get("section", "conversations")
-    key = request.GET.get("group", "")
-    selected = request.GET.get("day", "")
     if section not in SECTIONS:
         raise Http404
+    if request.method == "HEAD":
+        return HttpResponse()
+
+    # Both views do the same work. Charge them together, even when the query
+    # times out and its transaction rolls back. Never cache evidence or counts.
+    cooldown = f"graph-groups:{case.pk}:{request.user.pk}"
+    limited = cache.get(cooldown) or not reserve_request(
+        "graph-groups",
+        request.user.pk,
+        case.pk,
+        installation_limit=144,
+        account_limit=36,
+        case_limit=72,
+        window=timedelta(minutes=1),
+    )
+    if not limited:
+        try:
+            with timed_query(error_code="graph_budget_exhausted"):
+                return _group_page(request, case, section, get_citations(case))
+        except AnalysisError as error:
+            if error.code != "graph_budget_exhausted":
+                raise
+            cache.set(cooldown, True, timeout=60)
+
+    response = render(
+        request,
+        "core/analysis/graph_groups.html",
+        case_context(case, request.user)
+        | {
+            "nav_section": "connections",
+            "view": request.GET["view"],
+            "unavailable": True,
+            "limited": limited,
+        },
+        status=429 if limited else 503,
+    )
+    response["Retry-After"] = "60"
+    return response
+
+
+def _group_page(request, case, section, cited):
+    key = request.GET.get("group", "")
+    selected = request.GET.get("day", "")
     active = {
         kind: active_at_cutoff(scoped_evidence(case, kind), kind, None)
         for kind in KINDS
@@ -460,11 +562,11 @@ def grouped_graph(request, case, cited):
         "zone": timezone.get_current_timezone_name(),
     }
     if section == "conversations":
-        groups = list(_conversations(case, active[MESSAGE], cited[MESSAGE]))
+        groups = _bounded(_conversations(case, active[MESSAGE], cited[MESSAGE], key))
     elif section == "vehicles":
-        groups = list(_vehicles(case, active[VEHICLE], cited[VEHICLE]))
+        groups = _bounded(_vehicles(case, active[VEHICLE], cited[VEHICLE]))
     elif section == "people":
-        groups = list(_people(case, active, cited))
+        groups = _bounded(_people(case, active, cited))
     else:
         if section == "places":
             queries = {kind: active[kind] for kind in LOCATION_KINDS}
@@ -475,7 +577,7 @@ def grouped_graph(request, case, cited):
             queries = dict(_unlinked(case, active, cited))
         groups = []
         for kind, rows in queries.items():
-            total = rows.count()
+            total = counts[kind] if kind in LOCATION_KINDS else rows.count()
             if total:
                 label = KIND_LABELS.get(kind, "Person points of interest")
                 basis = (
@@ -506,28 +608,22 @@ def grouped_graph(request, case, cited):
         context["group_page"] = groups.index(group) // PAGE_SIZE + 1
         if section in ("conversations", "vehicles"):
             kind, rows, targets = _timeline(case, group, active)
-            days, ids, message_count = _calendar(rows, targets, cited[kind], selected)
             context["message_group"] = kind == MESSAGE
-            context["message_count"] = message_count
-            if not selected:
-                context["days"] = Paginator(list(days.values()), PAGE_SIZE).get_page(
-                    page_no
-                )
-            else:
-                context["day"] = days[selected]
-                context["date_page"] = list(days).index(selected) // PAGE_SIZE + 1
-                page = Paginator(ids, PAGE_SIZE).get_page(page_no)
-                records = _originals(
-                    case,
-                    kind,
-                    rows.filter(pk__in=page.object_list).defer("body")
-                    if kind == MESSAGE
-                    else rows.filter(pk__in=page.object_list),
-                    cited[kind],
-                    targets,
-                )
+            sizes = Counter(targets.values())
+            context["message_count"] = group.total - len(targets) + len(sizes)
+            context.update(_calendar(rows, targets, cited[kind], selected, page_no))
+            if selected:
+                rows = rows.filter(transcript_day=context["day"]["day"])
+                if kind == MESSAGE:
+                    rows = rows.defer("body")
+                page = Paginator(rows, PAGE_SIZE).get_page(page_no)
+                records = _originals(case, kind, page, cited[kind], targets)
+                bundles = defaultdict(list)
+                for row in records.values():
+                    row["bundle_size"] = sizes[row["display"]]
+                    bundles[row["display"]].append(row)
                 page.object_list = [
-                    records[pk] for pk in page.object_list if pk in records
+                    row for bundle in bundles.values() for row in bundle
                 ]
                 context["records"] = page
         else:
