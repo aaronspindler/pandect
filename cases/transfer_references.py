@@ -60,7 +60,8 @@ def _brief_references(revision):
     for row in exhibits:
         if (
             type(row) is not dict
-            or set(row) != set(BriefExhibitForm.base_fields) | {"ref", "version"}
+            or set(row)
+            != set(BriefExhibitForm.base_fields) | {"ref", "version", "context_hash"}
             or type(row["include_checksum"]) is not bool
             or any(
                 type(v) is not str for k, v in row.items() if k != "include_checksum"
@@ -69,8 +70,14 @@ def _brief_references(revision):
             or row["ref"] in seen
         ):
             raise GraphError("Invalid case brief exhibit.")
-        form = BriefExhibitForm(row, source={"checksum": True})
-        if not form.is_valid() or form.snapshot(row["ref"], row["version"]) != row:
+        form = BriefExhibitForm(row, source={"ref": row["ref"], "checksum": True})
+        digest = row["context_hash"]
+        if (
+            not form.is_valid()
+            or (bool(digest) != (row["wording"] != "paraphrase"))
+            or (digest and not re.fullmatch("[0-9a-f]{64}", digest))
+            or form.snapshot(row["ref"], row["version"], digest) != row
+        ):
             raise GraphError("Invalid case brief disclosure.")
         seen.add(row["ref"])
         kind, _, identifier = row["ref"].partition(":")

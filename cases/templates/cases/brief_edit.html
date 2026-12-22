@@ -12,7 +12,7 @@
   {% if conflict %}
     <p role="alert" class="error-summary">This draft or its review changed. Your entries are still here. {% if latest %}<a href="{% url 'cases:brief_revision' case.pk latest.pk %}" target="_blank" rel="noopener">Open the latest revision in a new tab</a> and compare your changes before saving again.{% else %}Reopen your selected originals before saving.{% endif %}</p>
   {% endif %}
-  <form class="form-layout" method="post" data-unsaved-form{% if form.is_bound %} data-dirty{% endif %}>
+  <form class="form-layout" method="post"{% if packet_target %} action="{{ packet_target }}"{% endif %} data-unsaved-form{% if form.is_bound or packet_target %} data-dirty{% endif %}>
     {% csrf_token %}<input type="hidden" name="state" value="{{ state }}">
     {% include 'ui/components/form_errors.html' with form=form %}
     {% for field in form %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}
@@ -27,7 +27,7 @@
       {% endif %}
       {% if row.form %}
         {% include 'ui/components/form_errors.html' with form=row.form %}
-        {% for field in row.form %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}
+        {% for field in row.form %}{% if field.is_hidden %}{{ field }}{% else %}{% include 'ui/components/form_field.html' with field=field only %}{% endif %}{% endfor %}
       {% endif %}
       <label class="field-checkbox"><input type="checkbox" name="{{ row.prefix }}-remove" value="1"{% if row.removed %} checked{% endif %}> Remove exhibit {{ forloop.counter }} in this revision</label>
     </fieldset>

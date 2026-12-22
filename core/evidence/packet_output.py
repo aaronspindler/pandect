@@ -14,6 +14,7 @@ class PacketExhibit:
     kind: str
     citation: str = ""
     source_sha256: str = ""
+    wording: str = ""
 
 
 def packet_context(

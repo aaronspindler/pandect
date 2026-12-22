@@ -2,15 +2,135 @@
 
 from pathlib import Path
 
+from django.test import override_settings
 from playwright.sync_api import expect
 
 from cases.models import Case
 from config.tests.browser_base import BrowserTestCase
+from people.models import Person
+from phone.models import TextMessageEvidence
 from text.models import TextEvidence
 
 
 class EvidencePacketBrowserTests(BrowserTestCase):
     artifact_subdirectory = "evidence-packet"
+
+    @override_settings(PANDECT_AIRGAP=True)
+    def test_review_context_and_walk_through_only_selected_exhibits(self):
+        self.owner = self.make_user("brief-presenter")
+        case = Case.objects.create(owner=self.owner, name="Private meeting")
+        sender = Person.objects.create(case=case, first_name="Reese")
+        TextMessageEvidence.objects.create(
+            case=case,
+            uploaded_by=self.owner,
+            title="Evening message",
+            sender=sender,
+            recipient=sender,
+            body="I met Avery at six.",
+        )
+        TextEvidence.objects.create(
+            case=case,
+            uploaded_by=self.owner,
+            title="Gate interview",
+            body="The east gate was locked. Signed by Morgan.",
+        )
+        for engine in self.engines:
+            for javascript in (True, False):
+                with (
+                    self.subTest(engine=engine, javascript=javascript),
+                    self.browser_page(engine, java_script_enabled=javascript) as (
+                        _,
+                        page,
+                    ),
+                ):
+                    self.authenticate(page)
+                    page.goto(self.url("core:evidence:packet", case_id=case.pk))
+                    for name in ("I met Avery", "Gate interview"):
+                        page.get_by_role("checkbox", name=name).check()
+                    page.get_by_role("button", name="Add selected sources").press(
+                        "Enter"
+                    )
+                    page.get_by_role("button", name="Prepare exhibits").press("Enter")
+                    page.get_by_label("Packet title").fill("Access review")
+                    for number, (source, title, role, wording, text) in enumerate(
+                        (
+                            (
+                                "Text message",
+                                "Meeting",
+                                "support",
+                                "redacted",
+                                "I met [redacted] at six.",
+                            ),
+                            (
+                                "Gate interview",
+                                "Gate closure",
+                                "contrary",
+                                "quote",
+                                "The east gate was locked.",
+                            ),
+                        ),
+                        1,
+                    ):
+                        row = page.locator("fieldset").filter(has_text=source)
+                        row.get_by_label("Exhibit number").fill(str(number))
+                        row.get_by_label("Exhibit title").fill(title)
+                        row.get_by_label("Role in the packet").select_option(role)
+                        row.get_by_label("Wording", exact=True).select_option(wording)
+                        row.get_by_label("Source citation").fill(f"Record {number}")
+                        row.get_by_label("Text to disclose").fill(text)
+                    page.get_by_role("button", name="Preview packet").press("Enter")
+                    expect(page.locator(".packet-private del")).to_have_text("Avery")
+                    expect(page.locator(".packet-private mark")).to_have_count(3)
+                    expect(page.locator(".packet-preview")).not_to_contain_text("Avery")
+                    if javascript:
+                        self.assert_viewport_reflow(page, engine, "quote-context")
+                    confirm = page.get_by_label("I checked the quotations")
+                    confirm.check()
+                    page.get_by_role(
+                        "button", name="Use reviewed exhibits in a brief"
+                    ).press("Enter")
+                    page.get_by_label("Evidence cutoff").fill("2026-11-20")
+                    page.get_by_label("Investigator interpretation").fill(
+                        "Keep this conclusion private."
+                    )
+                    page.get_by_role("button", name="Save draft").press("Enter")
+                    confirm.check()
+                    page.get_by_role("button", name="Issue reviewed revision 1").press(
+                        "Enter"
+                    )
+                    page.get_by_label("Exhibit 1 · Meeting").check()
+                    page.get_by_label("Exhibit 2 · Gate closure").check()
+                    page.get_by_role("button", name="Start walkthrough").press("Enter")
+                    expect(page.locator("h1")).to_have_text("Exhibit 1 · Meeting")
+                    expect(page.locator("main")).to_contain_text("I met [redacted]")
+                    for private in (
+                        "Avery",
+                        "Private meeting",
+                        "Gate closure",
+                        "Keep this conclusion private.",
+                    ):
+                        self.assertNotIn(private, page.content())
+                    if javascript:
+                        page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                        self.assert_viewport_reflow(page, engine, "quote-walkthrough")
+                        if engine == "chromium":
+                            page.emulate_media(forced_colors="active")
+                            self.capture(page, engine, "quote-forced-colors")
+                    page.get_by_role("link", name="Next excerpt").press("Enter")
+                    expect(page.locator("h1")).to_have_text("Exhibit 2 · Gate closure")
+                    self.assertNotIn("Morgan", page.content())
+                    page.get_by_role("link", name="Open private original").press(
+                        "Enter"
+                    )
+                    expect(page.locator("#cited-passage")).to_contain_text(
+                        "The east gate was locked."
+                    )
+                    page.get_by_role("link", name="Back to walkthrough").press("Enter")
+                    expect(page.locator("h1")).to_have_text("Exhibit 2 · Gate closure")
+                    self.assertTrue(page.url.endswith("#excerpt-2"))
+                    page.get_by_role("link", name="Previous excerpt").press("Enter")
+                    page.get_by_role("link", name="End walkthrough").press("Enter")
+                    expect(page.locator("#walkthrough")).to_be_visible()
 
     def test_check_across_filters_and_pages_then_add_explicitly(self):
         self.owner = self.make_user("packet-selector")

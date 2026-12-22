@@ -1,0 +1,41 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Exhibit {{ number }} · Reviewed revision {{ revision_number }} · Pandect</title>
+  <script src="{% static 'ui/theme.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'ui/tokens.css' %}">
+  <link rel="stylesheet" href="{% static 'ui/primitives.css' %}">
+  <link rel="stylesheet" href="{% static 'ui/app.css' %}">
+  <link rel="stylesheet" href="{% static 'core/packet.css' %}">
+  {% include 'ui/components/private_session.html' %}
+  <script src="{% static 'ui/page.js' %}" defer></script>
+  <script src="{% static 'ui/live.js' %}" defer></script>
+</head>
+<body data-workspace-document>
+{# Keep access checks active without showing the case name, workspace or flash messages. #}
+<div hidden data-case-activity-url="{% url 'cases:activity' case.pk %}" data-case-events-url="{% url 'case_events' case.pk %}">
+  <span id="processing-activity-count"></span>
+</div>
+<main class="main-content" id="main-content">
+<div class="actions" data-activity-feedback hidden>
+  <span role="status" data-activity-message></span>
+  <button class="button button-secondary" type="button" data-activity-retry>Retry updates</button>
+</div>
+<article class="packet-preview packet-walkthrough">
+  <a class="back-link" href="{% url 'cases:brief_revision' case.pk revision_id %}#walkthrough">End walkthrough</a>
+  <p class="eyebrow">Reviewed revision {{ revision_number }} · Excerpt {{ page.number }} of {{ page.paginator.count }}</p>
+  <h1 id="excerpt-{{ number }}" tabindex="-1">Exhibit {{ number }} · {{ exhibit.title }}</h1>
+  <p>{{ exhibit.kind }} · {{ exhibit.wording }}</p>
+  <p class="packet-excerpt">{{ exhibit.excerpt }}</p>
+  <p class="packet-citation">{{ exhibit.citation }}</p>
+  <p class="muted">Date · {% if exhibit.date %}{{ exhibit.date|date:'j M Y' }} (investigator entry){% else %}Unknown or disputed{% endif %}. Exhibit order does not establish event order.</p>
+  {% include 'ui/components/pagination.html' with page=page label='Walkthrough' parameter='step' query=query item_label='excerpt' only %}
+  <p><a class="record-link" href="{{ original }}">Open private original</a> · The source may include withheld words.</p>
+</article>
+</main>
+</body>
+</html>

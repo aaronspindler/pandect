@@ -13,7 +13,7 @@
   </div></header>
   {% if conflict %}<p class="error-summary" role="alert">The review changed or was not confirmed. Check the selected revision again.</p>{% endif %}
   {% if busy %}<p class="notice" role="alert">{{ busy }}</p>
-  {% elif not preview %}<p class="error-summary" role="alert">An exhibit changed or is unavailable. Preview and download are blocked. Restore the original or reselect it, check the excerpt and redactions, then review a new revision.</p>{% endif %}
+  {% elif not preview %}<p class="error-summary" role="alert">An exhibit, its attribution or a quoted span changed or is unavailable. Preview and download are blocked. Reselect the current original after restoration, check the context and redactions, then review a new revision.</p>{% endif %}
   <section class="content-section" aria-labelledby="private-references">
     <h2 id="private-references">Case references</h2>
     <p>Names, review history and these private links stay in the case.</p>
@@ -32,6 +32,7 @@
     {% endif %}
   </section>
   {% if preview %}
+    {% include 'core/evidence/quotation_review.html' with quotations=quotations only %}
     <section class="content-section packet-preview" aria-labelledby="brief-preview">
       <h2 id="brief-preview">Disclosure preview</h2>
       <h3>{{ preview.title }}</h3>
@@ -45,10 +46,26 @@
         <div class="actions"><button class="button button-primary" name="action" value="download">Download reviewed revision {{ revision.number }}</button></div>
       {% elif revision == latest %}
         <p>Check the cutoff, sources and redactions above. Issuing records your review and makes this revision available for download by owners and editors.</p>
+        {% if quotations %}{% include 'core/evidence/quotation_review.html#confirm' %}{% endif %}
         <div class="actions"><button class="button button-primary" name="action" value="issue">Issue reviewed revision {{ revision.number }}</button></div>
       {% endif %}
     </form>
     {% endif %}
+  {% endif %}
+  {% if choices %}
+  <section class="content-section" aria-labelledby="walkthrough">
+    <h2 id="walkthrough" tabindex="-1">Walk through this revision</h2>
+    <p>Choose supporting and contrary excerpts. The walkthrough shows one at a time in exhibit order. Dates may be uncertain.</p>
+    <form method="get" action="{% url 'cases:brief_walkthrough' case.pk revision.pk %}" class="form-layout">
+      <fieldset class="packet-exhibit">
+        <legend>Excerpts to present</legend>
+        {% for number,item in choices.items %}
+        <label class="field-checkbox"><input type="checkbox" name="show" value="{{ number }}"> Exhibit {{ number }} · {{ item.title }} · {% if item.kind == "support" %}Supporting{% else %}Contrary{% endif %}</label>
+        {% endfor %}
+      </fieldset>
+      <div class="actions"><button type="submit" class="button button-secondary">Start walkthrough</button></div>
+    </form>
+  </section>
   {% endif %}
   <section class="content-section" aria-labelledby="brief-history">
     <h2 id="brief-history">Revision history</h2>

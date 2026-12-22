@@ -20,6 +20,7 @@ from core.analysis.errors import AnalysisError
 from core.evidence.collection import collection_context
 from core.evidence.packet_output import PacketExhibit, packet_context, packet_response
 from core.evidence.queries import active_at_cutoff, scoped_evidence
+from core.evidence.quotation import MAX_TEXT, WORDING, quotation_context
 from core.evidence.types import FILE_KINDS, KIND_LABELS
 from core.important.queries import packet_mark_counts
 from core.storage import verify_file_contents
@@ -63,6 +64,16 @@ class ExhibitForm(forms.Form):
             "using only details you can disclose."
         ),
     )
+    wording = forms.ChoiceField(
+        label="Wording",
+        choices=WORDING,
+        required=False,
+        initial="paraphrase",
+        help_text=(
+            "Use [redacted] for a gap between exact words. "
+            "Other descriptions are investigator paraphrases."
+        ),
+    )
     excerpt = forms.CharField(
         label="Text to disclose",
         max_length=6000,
@@ -72,17 +83,50 @@ class ExhibitForm(forms.Form):
             "Remove private material from this copy before previewing."
         ),
     )
+    quote_start = forms.IntegerField(
+        label="First character number",
+        min_value=1,
+        max_value=MAX_TEXT,
+        required=False,
+        help_text="Only needed for repeated words. Count from 1 in the original.",
+    )
     include_checksum = forms.BooleanField(
         label="Include the retained source checksum", required=False
     )
 
     def __init__(self, *args, source, **kwargs):
         super().__init__(*args, **kwargs)
+        self.quotation = None
+        if source and source["ref"].partition(":")[0] not in {"text", "text-message"}:
+            self.fields["wording"].choices = WORDING[:1]
+            self.fields["wording"].help_text = (
+                "Describe this record in your own words. "
+                "Only written originals support exact quotations."
+            )
+            self.fields["quote_start"].widget = forms.HiddenInput()
         if source is not None and not source["checksum"]:
             del self.fields["include_checksum"]
 
+    def clean_wording(self):
+        return self.cleaned_data["wording"] or "paraphrase"
+
+    def clean_quote_start(self):
+        if self.cleaned_data.get("wording") == "paraphrase":
+            return None
+        return self.cleaned_data["quote_start"]
+
     def clean_excerpt(self):
         return self.cleaned_data["excerpt"].replace("\r\n", "\n").replace("\r", "\n")
+
+    def check_wording(self, case, source):
+        if not self.is_valid():
+            return False
+        try:
+            self.quotation = quotation_context(case, source, self.cleaned_data)
+        except forms.ValidationError as error:
+            self.add_error("excerpt", error)
+            return False
+        return True
 
 
 def _source_ref(value):
@@ -328,8 +372,8 @@ def packet_picker(request, case_id):
     )
 
 
-def _exhibits(packet_form, forms_with_sources):
-    valid = [form.is_valid() for form, _ in forms_with_sources]
+def _exhibits(case, packet_form, forms_with_sources):
+    valid = [form.check_wording(case, source) for form, source in forms_with_sources]
     if not packet_form.is_valid() or not all(valid):
         return []
     exhibits = {}
@@ -346,6 +390,7 @@ def _exhibits(packet_form, forms_with_sources):
                 excerpt=fields["excerpt"],
                 date=fields["date"],
                 kind=dict(ROLES)[fields["kind"]],
+                wording=dict(WORDING)[fields["wording"]],
                 citation=fields["citation"],
                 source_sha256=source["checksum"]
                 if fields.get("include_checksum")
@@ -356,10 +401,14 @@ def _exhibits(packet_form, forms_with_sources):
     return [exhibits[n] for n in sorted(exhibits)]
 
 
-def _review_content(token, title, exhibits):
+def _review_content(token, title, exhibits, ordered):
     return [
         token,
         title,
+        [
+            (source["ref"], form.quotation["digest"] if form.quotation else "")
+            for form, source in ordered
+        ],
         [
             asdict(exhibit)
             | {"date": exhibit.date.isoformat() if exhibit.date else None}
@@ -401,7 +450,7 @@ def packet_review(request, case_id):
             refs = packet_refs(token, case, request.user)
         except signing.BadSignature:
             refs = {}
-        sources = packet_sources(case, refs)
+        sources = packet_sources(case, refs, active_only=True)
         if not sources:
             return render(
                 request,
@@ -458,25 +507,43 @@ def packet_review(request, case_id):
             "form": packet_form,
             "forms_with_sources": forms_with_sources,
         }
-        if action in {"preview", "download"} and (
-            exhibits := _exhibits(packet_form, forms_with_sources)
+        if action in {"preview", "download", "brief"} and (
+            exhibits := _exhibits(case, packet_form, forms_with_sources)
         ):
             title = packet_form.cleaned_data["title"]
-            content = _review_content(token, title, exhibits)
+            ordered = sorted(
+                forms_with_sources, key=lambda pair: pair[0].cleaned_data["number"]
+            )
+            quotations = [
+                (form.cleaned_data["number"], form.quotation)
+                for form, _ in ordered
+                if form.quotation
+            ]
+            content = _review_content(token, title, exhibits, ordered)
             # Bind the download to the exact disclosure rendered in the preview.
             signature = signing.Signer(salt=REVIEW_SALT).signature(
                 signing.JSONSerializer().dumps(content)
             )
-            if action == "download":
-                if constant_time_compare(signature, data.get("review", "")):
+            if action in {"download", "brief"}:
+                if not constant_time_compare(signature, data.get("review", "")):
+                    context["error"] = (
+                        "The packet changed. Review this version before downloading."
+                    )
+                elif quotations and data.get("checked_context") != "on":
+                    context["error"] = (
+                        "Review the private context and confirm the wording."
+                    )
+                elif action == "brief":
+                    from cases.briefs import from_packet
+
+                    return from_packet(request, case, title, ordered)
+                else:
                     response = packet_response(title, exhibits)
                     response["Content-Disposition"] = (
                         'attachment; filename="evidence-packet.html"'
                     )
                     return response
-                context["error"] = (
-                    "The packet changed. Review this version before downloading."
-                )
+            context["quotations"] = quotations
             context["preview"] = packet_context(title, exhibits)
             context["review"] = signature
     return render(

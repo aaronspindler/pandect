@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 from django import forms
 from django.core import signing
-from django.core.paginator import Paginator
+from django.core.paginator import InvalidPage, Paginator
 from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
@@ -27,6 +27,7 @@ from core.evidence.packet import (
     signed_packet_refs,
 )
 from core.evidence.packet_output import PacketExhibit, packet_context, packet_response
+from core.evidence.quotation import WORDING, quotation_context
 from core.evidence.types import FILE_KINDS, KIND_LABELS
 from core.parsers import PREVIEW_BUSY_MESSAGE, preview_slot
 
@@ -64,13 +65,15 @@ class BriefExhibitForm(ExhibitForm):
         help_text="Copy the passage, marking omissions and redactions.",
     )
 
-    def snapshot(self, ref, version):
+    def snapshot(self, ref, version, context_hash=""):
         fields = self.cleaned_data
         day = fields.get("date")
         return fields | {
             "ref": ref,
             "version": version,
             "date": day.isoformat() if day else "",
+            "quote_start": str(fields.get("quote_start") or ""),
+            "context_hash": context_hash,
             "include_checksum": fields.get("include_checksum", False),
         }
 
@@ -197,29 +200,56 @@ def edit(request, case_id, revision_id=None):
     parent = (
         get_object_or_404(case.brief_revisions, pk=revision_id) if revision_id else None
     )
-    previous = {item["ref"]: item for item in parent.exhibits} if parent else {}
-    refs = {ref: item["version"] for ref, item in previous.items()} | _selection(
-        request, case
+    return _editor(
+        request,
+        case,
+        parent,
+        _selection(request, case),
+        data=request.POST if saving else None,
     )
+
+
+def from_packet(request, case, title, ordered):
+    """Carry only the reviewed form fields. Never put disclosure text in a URL."""
+    sources = [source for _, source in ordered]
+    selection = signed_packet_refs(case, request.user, sources)
+    target = reverse("cases:brief_new", args=[case.pk], query={"selection": selection})
+    initial = {
+        source["ref"]: form.cleaned_data | {"version": source["version"]}
+        for form, source in ordered
+    }
+    refs = {source["ref"]: source["version"] for source in sources}
+    return _editor(
+        request, case, None, refs, title=title, initial=initial, target=target
+    )
+
+
+def _editor(
+    request, case, parent, selection, *, data=None, title="", initial=None, target=""
+):
+    saving = data is not None
+    previous = (
+        {item["ref"]: item for item in parent.exhibits} if parent else (initial or {})
+    )
+    refs = {ref: item["version"] for ref, item in previous.items()} | selection
     if not refs or len(refs) > MAX_EXHIBITS:
         return HttpResponseBadRequest(
             f"Choose between 1 and {MAX_EXHIBITS} distinct originals."
         )
     selected, busy = _brief_sources(case, refs, request.user if saving else None)
     sources = {s["ref"]: s for s in selected}
-    data = request.POST if saving else None
     form = BriefForm(
         data,
         initial={name: getattr(parent, name) for name in BriefForm.base_fields}
         if parent
-        else None,
+        else {"title": title},
     )
     rows = _exhibit_rows(data, sources, refs, previous)
     # Preserve the exact source order and fence repeat submissions of new drafts.
     scope = [
         str(case.pk),
         str(request.user.pk),
-        str(revision_id),
+        str(parent.pk if parent else None),
         str(parent.reviewed_at if parent else None),
         [[ref, version] for ref, version in refs.items()],
     ]
@@ -253,8 +283,11 @@ def edit(request, case_id, revision_id=None):
                 valid = False
                 continue
             exhibit = row["form"]
-            if exhibit.is_valid():
-                exhibits.append(exhibit.snapshot(row["ref"], row["source"]["version"]))
+            if exhibit.check_wording(case, row["source"]):
+                digest = exhibit.quotation["digest"] if exhibit.quotation else ""
+                exhibits.append(
+                    exhibit.snapshot(row["ref"], row["source"]["version"], digest)
+                )
             else:
                 valid = False
         if valid and not exhibits:
@@ -275,6 +308,7 @@ def edit(request, case_id, revision_id=None):
         | {
             "form": form,
             "rows": rows,
+            "packet_target": target,
             "parent": parent,
             "latest": latest,
             "state": state,
@@ -284,19 +318,42 @@ def edit(request, case_id, revision_id=None):
     )
 
 
+def _review_sources(case, items, actor):
+    refs = {item["ref"]: item["version"] for item in items}
+    selected, busy = _brief_sources(case, refs, actor)
+    sources = {s["ref"]: s for s in selected}
+    quotations = []
+    for number, item in enumerate(items, 1):
+        source = sources.get(item["ref"])
+        if source is None or item["wording"] == "paraphrase":
+            continue
+        try:
+            quote = quotation_context(case, source, item)
+        except forms.ValidationError:
+            quote = None
+        if not quote or quote["digest"] != item["context_hash"]:
+            del sources[item["ref"]]
+            continue
+        quotations.append((number, quote))
+        source["url"] = quote["url"]
+    return sources, quotations, busy
+
+
+def _disclosed_exhibit(item, source):
+    return PacketExhibit(
+        title=item["title"],
+        excerpt=item["excerpt"],
+        citation=item["citation"],
+        kind=dict(ROLES)[item["kind"]],
+        wording=dict(WORDING)[item["wording"]],
+        date=date.fromisoformat(item["date"]) if item["date"] else None,
+        source_sha256=source["checksum"] if item["include_checksum"] else "",
+    )
+
+
 def _disclosure(revision, sources):
     exhibits = [
-        PacketExhibit(
-            title=item["title"],
-            excerpt=item["excerpt"],
-            citation=item["citation"],
-            kind=dict(ROLES)[item["kind"]],
-            date=date.fromisoformat(item["date"]) if item["date"] else None,
-            source_sha256=sources[item["ref"]]["checksum"]
-            if item["include_checksum"]
-            else "",
-        )
-        for item in revision.exhibits
+        _disclosed_exhibit(item, sources[item["ref"]]) for item in revision.exhibits
     ]
     # Only explicitly reviewed text and selected checksums leave the case.
     summary = {
@@ -320,10 +377,13 @@ def revision(request, case_id, revision_id):
         .defer("exhibits", "questions", "conclusion")
     )
     latest = history.first()
-    refs = {row["ref"]: row["version"] for row in current.exhibits}
-    selected, busy = _brief_sources(case, refs, request.user)
-    sources = {s["ref"]: s for s in selected}
-    available = not busy and len(sources) == len(refs)
+    sources, quotations, busy = _review_sources(case, current.exhibits, request.user)
+    # A link may outlive this preview. Recheck the cited version on every open.
+    for number, quote in quotations:
+        quote["url"] = reverse(
+            "cases:brief_original", args=[case.pk, current.pk, number]
+        )
+    available = not busy and len(sources) == len(current.exhibits)
     signature = _signature(
         "review",
         str(case.pk),
@@ -341,7 +401,12 @@ def revision(request, case_id, revision_id):
         exhibits, summary = _disclosure(current, sources)
         if posting and constant_time_compare(signature, request.POST.get("review", "")):
             action = request.POST.get("action")
-            if action == "issue" and not current.reviewed_at and latest == current:
+            if (
+                action == "issue"
+                and not current.reviewed_at
+                and latest == current
+                and (not quotations or request.POST.get("checked_context") == "on")
+            ):
                 case.brief_revisions.filter(pk=current.pk, reviewed_at=None).update(
                     reviewed_by=request.user, reviewed_at=timezone.now()
                 )
@@ -362,6 +427,8 @@ def revision(request, case_id, revision_id):
             "latest": latest,
             "review": signature,
             "preview": preview,
+            "quotations": quotations if available else [],
+            "choices": _walkthrough_choices(current) if available else {},
             "busy": busy,
             "items": [(row, sources.get(row["ref"])) for row in current.exhibits],
             "history": Paginator(history, 20).get_page(request.GET.get("page")),
@@ -380,14 +447,86 @@ def original(request, case_id, revision_id, slot):
     if not 1 <= slot <= len(current.exhibits):
         raise Http404
     exhibit = current.exhibits[slot - 1]
-    sources, busy = _brief_sources(
-        case, {exhibit["ref"]: exhibit["version"]}, request.user
-    )
+    sources, _, busy = _review_sources(case, [exhibit], request.user)
     if busy:
         return HttpResponse(busy, status=503, content_type="text/plain")
     origin = reverse("cases:brief_revision", args=[case.pk, current.pk])
     if not sources:
         return redirect(origin)
     return redirect(
-        citation_link(sources[0]["url"], origin, case.pk, "Back to case brief")
+        citation_link(
+            sources[exhibit["ref"]]["url"], origin, case.pk, "Back to case brief"
+        )
+    )
+
+
+def _walkthrough_choices(revision):
+    if not revision.reviewed_at:
+        return {}
+    return {
+        number: item
+        for number, item in enumerate(revision.exhibits, 1)
+        if item["kind"] in {"support", "contrary"}
+    }
+
+
+@product_login_required
+@require_safe
+@never_cache
+def walkthrough(request, case_id, revision_id):
+    """One explicitly selected, reviewed excerpt per authorized request."""
+    case = get_case(request.user, case_id)
+    current = get_object_or_404(
+        case.brief_revisions, pk=revision_id, reviewed_at__isnull=False
+    )
+    choices = _walkthrough_choices(current)
+    selection = request.GET.getlist("show")
+    slots = [number for number in choices if str(number) in selection]
+    if not slots or len(slots) != len(selection):
+        return HttpResponseBadRequest(
+            "Choose supporting or contrary exhibits from this revision."
+        )
+    try:
+        page = Paginator(slots, 1).page(request.GET.get("step", 1))
+    except InvalidPage:
+        return HttpResponseBadRequest("Choose an excerpt in this walkthrough.")
+    number = page[0]
+    item = choices[number]
+    sources, _, busy = _review_sources(case, current.exhibits, request.user)
+    if busy:
+        return HttpResponse(busy, status=503, content_type="text/plain")
+    if len(sources) != len(current.exhibits):
+        return HttpResponse(
+            "An exhibit changed or is unavailable. Review the brief again.",
+            status=409,
+            content_type="text/plain",
+        )
+    query = {"show": slots}
+    step = reverse(
+        "cases:brief_walkthrough",
+        args=[case.pk, current.pk],
+        query=query | {"step": page.number},
+    )
+    if request.GET.get("open") == "1":
+        return redirect(
+            citation_link(
+                sources[item["ref"]]["url"],
+                f"{step}#excerpt-{number}",
+                case.pk,
+                "Back to walkthrough",
+            )
+        )
+    return render(
+        request,
+        "cases/brief_walkthrough.html",
+        case_context(case, request.user)
+        | {
+            "revision_id": current.pk,
+            "revision_number": current.number,
+            "page": page,
+            "query": query,
+            "number": number,
+            "exhibit": _disclosed_exhibit(item, sources[item["ref"]]),
+            "original": f"{step}&open=1",
+        },
     )

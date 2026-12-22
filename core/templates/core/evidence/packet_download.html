@@ -96,6 +96,7 @@
             Undated
           {% endif %}
         </p>
+        {% if exhibit.wording %}<p class="meta">{{ exhibit.wording|force_escape }}</p>{% endif %}
         <p class="packet-excerpt">{{ exhibit.excerpt|force_escape }}</p>
         {% if exhibit.citation %}<p class="packet-citation"><strong>Source reference</strong><br>{{ exhibit.citation|force_escape }}</p>{% endif %}
         {% if exhibit.source_sha256 %}

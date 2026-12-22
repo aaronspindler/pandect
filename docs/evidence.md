@@ -89,6 +89,27 @@ reference. Number each exhibit, enter the disclosure copy, and remove sensitive
 details as needed. Mark it as supporting, contrary or unresolved. The packet
 chronology uses the dates you enter and puts undated exhibits last.
 
+Choose **Investigator paraphrase** for your description of an original.
+For retained text or a written message of up to one million characters,
+choose **Direct quotation** for exact words or **Redacted passage** for
+exact words separated by `[redacted]`. Mark one to eight nonempty gaps.
+The full quoted span, including gaps, can cover up to 12,000 characters.
+The disclosure field accepts 6,000 characters. If words repeat, enter their
+first character number, counting from one in the retained original. Check
+each gap and add wording when a later passage could match more than once.
+Line endings match as a browser text field represents them. The private
+review counts positions in the retained original.
+
+Before confirming a quotation, check **Private quotation review**. It
+identifies the version, selected characters, omitted text and recorded
+sender, source or investigator attribution when available. Highlights show
+included words. Strikethrough shows the withheld gaps. The review shows up
+to 600 surrounding characters on each side. Open the original at the exact
+passage to read further. Check denials, changes of speaker, currencies and
+later corrections. An exact match alone cannot establish faithful meaning.
+If the source, attribution or selected span changes, review it again.
+Only the disclosure fields and selected checksums go into the download.
+
 Preview the complete packet, then download the self-contained HTML. The file
 opens offline. To print or save as PDF, turn off browser headers and footers
 in the print dialog. The text-only packet contains the reviewed titles, roles,
@@ -125,6 +146,14 @@ Clearing filters keeps that choice. Call attachments have separate checksums
 and cannot be selected as packet originals. A call record covers the call
 itself, excluding its attached recording or transcript.
 
+From a packet preview, **Use reviewed exhibits in a brief** carries over the
+exhibit order, citations, wording choices, redactions and selected checksums.
+Confirm any quotations in context first. This opens an unsaved draft. Check
+the context again before issuing a saved draft. The brief keeps a fingerprint
+of the reviewed passage and attribution. It rebuilds the private context
+from the current original, without saving the surrounding or withheld words
+as part of the exhibit.
+
 Start a new brief or add to an existing one. Enter the date your review covers,
 your interpretation and any open questions. The cutoff is an investigator
 statement about coverage. Verify the dates and gaps yourself. Select up to
@@ -142,11 +171,23 @@ issued revision from history and explicitly download that revision as an
 offline HTML packet. Names of authors and reviewers, private links and review
 times stay in the case. Redact names entered in disclosure fields yourself.
 
+On an issued revision, case members can select supporting and contrary
+exhibits and choose **Start walkthrough**. Only the current selected excerpt
+and its disclosure details appear. **Next excerpt** and **Previous excerpt**
+follow exhibit order. An unknown or disputed date stays unplaced. **Open
+private original** leaves the presentation and can reveal withheld material.
+Stop presenting before following it or ending the walkthrough. **Back to
+walkthrough** returns to the selected step. These keyboard-accessible pages
+work without JavaScript or external services and require access to the local
+Pandect server. Each step and each private source link rechecks case access
+and the reviewed source versions when opened.
+
 Selecting sources and opening the editor check the active versions. When
 saving, previewing, issuing or downloading, Pandect reads each selected file
 in chunks and checks its recorded size and checksum. Larger files can take
 longer. If verification is busy, retry with the same exhibits.
-A changed, archived, missing or deleted exhibit blocks disclosure. Its reference
+A changed, archived, missing or deleted exhibit blocks disclosure and the
+walkthrough. A changed quotation or attribution also blocks them. Its reference
 stays in history. If a source becomes unavailable while you edit, copy the
 submitted fields from the form before leaving. They remain unsaved. Restore
 or reselect the source and review fresh wording, or explicitly remove it in a

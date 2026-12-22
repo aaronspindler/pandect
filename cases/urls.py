@@ -70,6 +70,11 @@ urlpatterns = [
         name="brief_edit",
     ),
     path(
+        "<uuid:case_id>/briefs/<uuid:revision_id>/walkthrough/",
+        briefs.walkthrough,
+        name="brief_walkthrough",
+    ),
+    path(
         "<uuid:case_id>/briefs/<uuid:revision_id>/original/<int:slot>/",
         briefs.original,
         name="brief_original",
