@@ -115,8 +115,9 @@ outside Pandect's access controls.
 Owners/editors open **Add evidence** to jump directly to uploads, manual records,
 or imports. **Upload files** accepts documents, images, and audio together.
 **Add a record** offers Text, Location, Person location, Vehicle
-location, Text message, Phone call, and FaceTime. **Import records** offers vehicle
-locations, [call history CSVs](#call-history-csv-import),
+location, Text message, Phone call, FaceTime and
+[Public profile or post](#public-profiles-and-posts).
+**Import records** offers vehicle locations, [call history CSVs](#call-history-csv-import),
 [message CSVs](analysis-communications.md#message-csv-imports),
 [HTML conversations and attachments](analysis-communications.md#message-html-imports),
 [Instagram messages and attachments](analysis-communications.md#instagram-message-imports), and
