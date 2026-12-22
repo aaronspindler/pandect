@@ -1,6 +1,13 @@
 from django.urls import path
 
-from . import activity, collaboration_views, settings_views, transfer_views, views
+from . import (
+    activity,
+    briefs,
+    collaboration_views,
+    settings_views,
+    transfer_views,
+    views,
+)
 
 app_name = "cases"
 
@@ -50,6 +57,23 @@ urlpatterns = [
         name="transfer_download",
     ),
     path("<uuid:case_id>/", views.case_detail, name="case_detail"),
+    path("<uuid:case_id>/briefs/", briefs.index, name="briefs"),
+    path("<uuid:case_id>/briefs/new/", briefs.edit, name="brief_new"),
+    path(
+        "<uuid:case_id>/briefs/<uuid:revision_id>/",
+        briefs.revision,
+        name="brief_revision",
+    ),
+    path(
+        "<uuid:case_id>/briefs/<uuid:revision_id>/revise/",
+        briefs.edit,
+        name="brief_edit",
+    ),
+    path(
+        "<uuid:case_id>/briefs/<uuid:revision_id>/original/<int:slot>/",
+        briefs.original,
+        name="brief_original",
+    ),
     path("<uuid:case_id>/export/", transfer_views.start_export, name="transfer_export"),
     path(
         "<uuid:case_id>/import-receipt/",

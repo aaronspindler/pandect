@@ -1,0 +1,62 @@
+{% extends 'ui/base.html' %}
+{% load static history_actors %}
+{% block title %}{{ revision.title }} · Case briefs · {{ case.name }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'core/packet.css' %}">{% endblock %}
+{% block content %}
+<div class="page-content">
+  <a class="back-link" href="{% url 'cases:briefs' case.pk %}">Back to case briefs</a>
+  <header class="page-header"><div>
+    <p class="eyebrow">{% if revision.reviewed_at %}Reviewed{% else %}Draft{% endif %} · Revision {{ revision.number }}</p>
+    <h1>{{ revision.title }}</h1>
+    <p>Written by {{ revision.author|history_name:case }} · {{ revision.created_at|date:"j M Y, H:i T" }}</p>
+    {% if revision.reviewed_at %}<p>Reviewed by {{ revision.reviewed_by|history_name:case }} · {{ revision.reviewed_at|date:"j M Y, H:i T" }}</p>{% endif %}
+  </div></header>
+  {% if conflict %}<p class="error-summary" role="alert">The review changed or was not confirmed. Check the selected revision again.</p>{% endif %}
+  {% if not preview %}<p class="error-summary" role="alert">An exhibit changed or is unavailable. Preview and download are blocked. Restore the original or reselect it, check the excerpt and redactions, then review a new revision.</p>{% endif %}
+  <section class="content-section" aria-labelledby="private-references">
+    <h2 id="private-references">Case references</h2>
+    <p>Names, review history and these private links stay in the case.</p>
+    <ol>
+      {% for exhibit,source in items %}
+      <li>
+        {% if source %}<a class="record-link" href="{% url 'cases:brief_original' case.pk revision.pk forloop.counter %}">{{ exhibit.title }} · {{ source.label }} · {{ source.short_id }}</a>
+        {% else %}{{ exhibit.title }} · Unavailable · {{ exhibit.ref }}{% endif %}
+        <small class="muted">Version {{ exhibit.version|slice:":12" }}</small>
+      </li>
+      {% endfor %}
+    </ol>
+    {% if latest == revision and can_edit %}
+      <div class="actions"><a class="button button-secondary" href="{% url 'cases:brief_edit' case.pk revision.pk %}">Revise brief</a>
+        <a class="record-link" href="{% url 'core:evidence:packet' case.pk %}?local_only=1">Choose more originals</a></div>
+    {% endif %}
+  </section>
+  {% if preview %}
+    <section class="content-section packet-preview" aria-labelledby="brief-preview">
+      <h2 id="brief-preview">Disclosure preview</h2>
+      <h3>{{ preview.title }}</h3>
+      {% include 'core/evidence/packet_download.html#content' with brief=preview.brief exhibits=preview.exhibits chronology=preview.chronology includes_checksums=preview.includes_checksums only %}
+    </section>
+    {% if can_edit %}
+    <form method="post" class="form-layout">
+      {% csrf_token %}<input type="hidden" name="review" value="{{ review }}">
+      {% if revision.reviewed_at %}
+        <p>The downloaded HTML opens offline and leaves case access controls. Share only with authorized recipients.</p>
+        <div class="actions"><button class="button button-primary" name="action" value="download">Download reviewed revision {{ revision.number }}</button></div>
+      {% elif revision == latest %}
+        <p>Check the cutoff, sources and redactions above. Issuing records your review and makes this revision available for download by owners and editors.</p>
+        <div class="actions"><button class="button button-primary" name="action" value="issue">Issue reviewed revision {{ revision.number }}</button></div>
+      {% endif %}
+    </form>
+    {% endif %}
+  {% endif %}
+  <section class="content-section" aria-labelledby="brief-history">
+    <h2 id="brief-history">Revision history</h2>
+    <ul class="record-list">
+      {% for row in history %}
+        <li><a class="record-link" href="{% url 'cases:brief_revision' case.pk row.pk %}"{% if row == revision %} aria-current="page"{% endif %}>Revision {{ row.number }} · {{ row.title }}</a> · {% if row.reviewed_at %}Reviewed{% else %}Draft{% endif %} · {{ row.author|history_name:case }} · {{ row.created_at|date:"j M Y, H:i T" }}</li>
+      {% endfor %}
+    </ul>
+    {% include 'ui/components/pagination.html' with page=history label='Brief history' query=request.GET only %}
+  </section>
+</div>
+{% endblock %}

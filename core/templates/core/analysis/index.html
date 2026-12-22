@@ -109,6 +109,7 @@
   <section id="analysis-reports" aria-labelledby="analysis-reports-heading">
     <h2 id="analysis-reports-heading">{% include 'ui/components/icon.html' with name='files' %}Reports</h2>
     <div class="case-tools-links">
+      <a href="{% url 'cases:briefs' case.pk %}">Case briefs</a>
       {% for name,label in reports %}<a id="open-report-{{ name }}" href="{% url 'core:analysis:report' case.pk name %}">{{ label }}</a>{% endfor %}
     </div>
   </section>

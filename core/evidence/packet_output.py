@@ -16,7 +16,9 @@ class PacketExhibit:
     source_sha256: str = ""
 
 
-def packet_context(title: str, exhibits: Sequence[PacketExhibit]) -> dict:
+def packet_context(
+    title: str, exhibits: Sequence[PacketExhibit], *, brief=None
+) -> dict:
     """Prepare the reviewed disclosure fields without consulting case data."""
     indexed = list(enumerate(exhibits, start=1))
     chronology = sorted(
@@ -24,21 +26,25 @@ def packet_context(title: str, exhibits: Sequence[PacketExhibit]) -> dict:
     )
     return {
         "title": title,
+        "brief": brief,
         "exhibits": indexed,
         "chronology": chronology,
         "includes_checksums": any(exhibit.source_sha256 for exhibit in exhibits),
     }
 
 
-def render_packet(title: str, exhibits: Sequence[PacketExhibit]) -> str:
+def render_packet(title: str, exhibits: Sequence[PacketExhibit], *, brief=None) -> str:
     return render_to_string(
-        "core/evidence/packet_download.html", packet_context(title, exhibits)
+        "core/evidence/packet_download.html",
+        packet_context(title, exhibits, brief=brief),
     )
 
 
-def packet_response(title: str, exhibits: Sequence[PacketExhibit]) -> HttpResponse:
+def packet_response(
+    title: str, exhibits: Sequence[PacketExhibit], *, brief=None
+) -> HttpResponse:
     return HttpResponse(
-        render_packet(title, exhibits),
+        render_packet(title, exhibits, brief=brief),
         headers={
             "Content-Security-Policy": (
                 "default-src 'none'; style-src 'unsafe-inline'; sandbox"

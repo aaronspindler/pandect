@@ -110,6 +110,46 @@ editor keeps submitted drafts for the remaining unchanged sources.
 Check the numbering and preview again before downloading. Once downloaded, the file is
 outside Pandect's access controls.
 
+### Case briefs
+
+Open **Case overview → Reports → Case briefs**. Owners and editors can choose
+active originals through the packet picker, including **Important originals
+only**. Add selected sources, then choose **Use selected originals in a case
+brief**. To work from a reviewed finding, claim comparison or selected Evidence
+chat answer, choose **Use original in a case brief** beside a resolved citation,
+or open the cited original and choose **More → Use in a case brief**.
+Check the exact wording and its context. The brief never copies a generated
+answer, finding, private note or full original automatically. All these steps
+work with external services disabled. The picker starts in local-only mode.
+Clearing filters keeps that choice. Call attachments have separate checksums
+and cannot be selected as packet originals. A call record covers the call
+itself, excluding its attached recording or transcript.
+
+Start a new brief or add to an existing one. Enter the date your review covers,
+your interpretation and any open questions. The cutoff is an investigator
+statement about coverage. Verify the dates and gaps yourself. Select up to
+12 different originals. For each, identify a page, message or time, mark
+supporting, contrary or unresolved material, and enter the excerpt with the
+redactions needed for disclosure. A checksum is optional and refers to the
+original. Save a draft before choosing additional originals.
+
+Case members can inspect the saved history. Each save creates an attributed
+revision. If another investigator saves or issues the draft first, compare
+your entries with the latest revision before saving again. Open the private
+references to check source versions. Check the disclosure preview and **Issue
+reviewed revision** to record your review. An owner or editor can open any
+issued revision from history and explicitly download that revision as an
+offline HTML packet. Names of authors and reviewers, private links and review
+times stay in the case. Redact names entered in disclosure fields yourself.
+
+A changed, archived, missing or deleted exhibit blocks preview, issue and
+download. Its reference stays in history. Restore or reselect the source and
+review fresh wording, or explicitly remove it in a new revision. Earlier copies
+remain unchanged. As with other packets, downloaded copies are outside
+Pandect's access controls. Whole-case transfers include the private drafts,
+review history and unavailable references. Request auditing can retain submitted
+form bodies.
+
 ## Investigator workflow
 
 Owners/editors open **Add evidence** to jump directly to uploads, manual records,

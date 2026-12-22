@@ -16,10 +16,12 @@ from django.views.decorators.http import require_http_methods
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
+from core.analysis.errors import AnalysisError
+from core.analysis.source_resolution import SourceResolutionCache
 from core.evidence.collection import collection_context
 from core.evidence.packet_output import PacketExhibit, packet_context, packet_response
-from core.evidence.queries import scoped_evidence
-from core.evidence.types import KIND_LABELS
+from core.evidence.queries import active_at_cutoff, scoped_evidence
+from core.evidence.types import FILE_KINDS, KIND_LABELS
 from core.important.queries import packet_mark_counts
 
 MAX_EXHIBITS = 12
@@ -90,31 +92,38 @@ def _source_ref(value):
     return kind, UUID(identifier)
 
 
-def _sources(case, refs):
+def packet_sources(case, refs, *, verify=False):
     sources = []
+    cache = SourceResolutionCache(case) if verify else None
     for ref in refs:
         kind, pk = _source_ref(ref)
-        row = (
-            scoped_evidence(case, kind)
-            .filter(pk=pk, is_archived=False)
-            .values("title", "sha256", "edited_at", "archive_changed_at")
-            .first()
-        )
+        rows = scoped_evidence(case, kind).filter(pk=pk, is_archived=False)
+        fields = ["title", "sha256", "edited_at", "archive_changed_at"]
+        if verify:
+            rows = active_at_cutoff(rows, kind, None)
+            if kind in FILE_KINDS:
+                fields.extend(("case_id", "file"))
+        row = rows.only(*fields).first()
         if row is None:
             continue
         version = sha256(
-            f"{row['sha256']}:{row['edited_at']}:{row['archive_changed_at']}".encode()
+            f"{row.sha256}:{row.edited_at}:{row.archive_changed_at}".encode()
         ).hexdigest()
         if refs[ref] and refs[ref] != version:
             continue
+        if verify and kind in FILE_KINDS:
+            try:
+                cache.require_file(row)
+            except AnalysisError:
+                continue
         sources.append(
             {
                 "ref": ref,
                 "version": version,
                 "short_id": str(pk)[:8],
-                "title": row["title"],
+                "title": row.title,
                 "label": KIND_LABELS[kind],
-                "checksum": row["sha256"],
+                "checksum": row.sha256,
                 "url": reverse(
                     "core:evidence:detail",
                     kwargs={"case_id": case.pk, "kind": kind, "evidence_id": pk},
@@ -124,12 +133,12 @@ def _sources(case, refs):
     return sources
 
 
-def _signed_refs(case, actor, sources, *, salt=SELECTION_SALT):
+def signed_packet_refs(case, actor, sources, *, salt=SELECTION_SALT):
     refs = {source["ref"]: source["version"] for source in sources}
     return signing.dumps([str(case.pk), str(actor.pk), refs], salt=salt, compress=True)
 
 
-def _refs(token, case, actor, *, salt=SELECTION_SALT):
+def packet_refs(token, case, actor, *, salt=SELECTION_SALT):
     if not token:
         return {}
     if len(token) > 3000:
@@ -154,7 +163,7 @@ def _picker_url(case, token, params=None, *, review=False):
 def _checked_sources(case, actor, data, selected):
     """Reopen pending originals independently of the signed packet selection."""
     try:
-        carried = _refs(data.get("checked"), case, actor, salt=CHECKED_SALT)
+        carried = packet_refs(data.get("checked"), case, actor, salt=CHECKED_SALT)
         pending = {
             f"{kind}:{pk}": carried.get(f"{kind}:{pk}")
             for kind, pk in map(_source_ref, data.getlist("source"))
@@ -168,7 +177,7 @@ def _checked_sources(case, actor, data, selected):
         # without rechecking a carried version. Bound lookups to the packet limit.
         overflow = pending.keys() - carried.keys()
         pending = {key: carried[key] for key in carried if key in pending}
-    checked = _sources(case, pending)
+    checked = packet_sources(case, pending)
     if len(checked) != len(pending):
         return (
             checked,
@@ -194,11 +203,11 @@ def packet_picker(request, case_id):
     checked = []
     overflow = set()
     try:
-        refs = _refs(token, case, request.user)
+        refs = packet_refs(token, case, request.user)
     except signing.BadSignature:
         error = "This selection could not be opened. Start a new packet."
         refs = {}
-    sources = _sources(case, refs)
+    sources = packet_sources(case, refs)
     if len(sources) != len(refs):
         error = "Selected evidence changed or became unavailable. Review your sources."
     filters = request.GET.copy()
@@ -221,6 +230,8 @@ def packet_picker(request, case_id):
             filters.pop("page", None)
         elif action == "clear":
             filters.clear()
+            if data.get("local_only") == "1" or request.GET.get("local_only") == "1":
+                filters["local_only"] = "1"
         elif action == "page":
             filters["page"] = data.get("page", "1")
         elif action in {"prepare", "resume"}:
@@ -236,7 +247,7 @@ def packet_picker(request, case_id):
     if not sources:
         token = ""
     elif [source["ref"] for source in sources] != list(refs):
-        token = _signed_refs(case, request.user, sources)
+        token = signed_packet_refs(case, request.user, sources)
     local_only = filters.get("local_only") == "1"
     search = action == "filter" and filters.get("q", "").strip() and not error
     if (
@@ -300,7 +311,7 @@ def packet_picker(request, case_id):
             "mark_counts": packet_mark_counts(case) if important_only else None,
             "draft": draft,
             "selected_sources": sources,
-            "checked_token": _signed_refs(
+            "checked_token": signed_packet_refs(
                 case, request.user, checked, salt=CHECKED_SALT
             )
             if checked
@@ -387,10 +398,10 @@ def packet_review(request, case_id):
     with transaction.atomic():
         case = get_case(request.user, case_id, edit=True, lock=action == "download")
         try:
-            refs = _refs(token, case, request.user)
+            refs = packet_refs(token, case, request.user)
         except signing.BadSignature:
             refs = {}
-        sources = _sources(case, refs)
+        sources = packet_sources(case, refs)
         if not sources:
             return render(
                 request,
@@ -407,7 +418,7 @@ def packet_review(request, case_id):
         if removed:
             if data is not None:
                 data = _remaining_draft(data, refs, sources)
-            token = _signed_refs(case, request.user, sources)
+            token = signed_packet_refs(case, request.user, sources)
             action = None
         # Resuming an unfinished draft must not trigger required-field errors.
         resume = data if action == "resume" else None

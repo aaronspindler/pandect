@@ -87,6 +87,9 @@
             <a data-live-focus-key="reference-{{ forloop.counter }}" href="{% citation_link reference.url row.url case.pk 'Back to reply' %}">{{ reference.label }}</a>
             {% if reference.origin %}<span class="chat-meta"> · {{ reference.origin }}</span>{% endif %}
             {% if reference.original_url %}<a class="record-link" data-live-focus-key="original-{{ forloop.counter }}" href="{% citation_link reference.original_url row.url case.pk 'Back to reply' %}">Open original record</a>{% endif %}
+            {% if single and can_edit %}{% brief_source_url case reference as brief_url %}
+              {% if brief_url %}<a class="record-link" href="{{ brief_url }}">Use original in a case brief</a>{% endif %}
+            {% endif %}
             <blockquote>{{ reference.quote }}</blockquote>
           </li>{% endfor %}
           </ol>

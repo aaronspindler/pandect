@@ -50,6 +50,7 @@ def citation_link(url, origin, case_id, label):
         or destination.kwargs["case_id"] != case_id
         or referring_screen.view_name
         not in {
+            "cases:brief_revision",
             "core:analysis:detail",
             "core:analysis:browse",
             "core:analysis:connections",

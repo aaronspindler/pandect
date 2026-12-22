@@ -39,6 +39,44 @@ def typed_kind(kind):
     return KINDS[kind]._meta.label_lower
 
 
+def _brief_references(revision):
+    from .briefs import MAX_EXHIBITS, BriefExhibitForm, BriefForm
+
+    form = BriefForm(revision)
+    if not form.is_valid() or any(
+        form.cleaned_data[key] != revision[key]
+        for key in ("title", "conclusion", "questions")
+    ):
+        raise GraphError("Invalid case brief text.")
+    exhibits = revision.get("exhibits")
+    if (
+        not isinstance(exhibits, list)
+        or not 1 <= len(exhibits) <= MAX_EXHIBITS
+        or (revision.get("reviewed_at") is None)
+        != (revision.get("reviewed_by_id") is None)
+    ):
+        raise GraphError("Invalid case brief review.")
+    seen = set()
+    for row in exhibits:
+        if (
+            type(row) is not dict
+            or set(row) != set(BriefExhibitForm.base_fields) | {"ref", "version"}
+            or type(row["include_checksum"]) is not bool
+            or any(
+                type(v) is not str for k, v in row.items() if k != "include_checksum"
+            )
+            or not re.fullmatch("[0-9a-f]{64}", row["version"])
+            or row["ref"] in seen
+        ):
+            raise GraphError("Invalid case brief exhibit.")
+        form = BriefExhibitForm(row, source={"checksum": True})
+        if not form.is_valid() or form.snapshot(row["ref"], row["version"]) != row:
+            raise GraphError("Invalid case brief disclosure.")
+        seen.add(row["ref"])
+        kind, _, identifier = row["ref"].partition(":")
+        yield typed_kind(kind), identifier
+
+
 def _written_references(source):
     writing = source["written"]
     if type(writing) is not dict or type(writing.get("explicit")) is not bool:
@@ -60,6 +98,8 @@ def _written_references(source):
 
 
 def _typed_references(rows):
+    for revision in rows.get("cases.briefrevision", ()):
+        yield from _brief_references(revision)
     for label, kind_field, id_field in (
         ("core.analysisfindingsource", "kind", "evidence_id"),
         ("core.extractedpassage", "kind", "evidence_id"),

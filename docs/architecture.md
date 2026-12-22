@@ -157,6 +157,7 @@ stay with its entry point.
 | Instagram thread review and publication | `phone.instagram_imports`, `phone.instagram_publication` |
 | Screenshot message review and publication | `phone.screenshot_imports` |
 | Evidence packet selection, preview and download | `core.evidence.packet` |
+| Case brief drafts, reviewed revisions and offline disclosure | `cases.briefs` and `core.evidence.packet_output` |
 | Writing samples, full-search requests and retained analysis | `text.analysis.writing_samples`, `text.writing_requests`, `text.analysis.writing_runs` |
 | Text claim source review and quotation matching | `text.claim_comparison_requests` |
 

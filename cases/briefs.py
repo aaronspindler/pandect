@@ -1,0 +1,364 @@
+"""Private case briefs and explicit, version-checked packet disclosures."""
+
+from datetime import date
+from uuid import UUID, uuid4
+
+from django import forms
+from django.core import signing
+from django.core.paginator import Paginator
+from django.db import transaction
+from django.http import Http404, HttpResponseBadRequest
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.crypto import constant_time_compare
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods, require_safe
+
+from config.access import product_login_required
+from core.evidence.citation_navigation import citation_link
+from core.evidence.packet import (
+    MAX_EXHIBITS,
+    ROLES,
+    ExhibitForm,
+    packet_refs,
+    packet_sources,
+    signed_packet_refs,
+)
+from core.evidence.packet_output import PacketExhibit, packet_context, packet_response
+from core.evidence.types import KIND_LABELS
+
+from .models import BriefRevision
+from .permissions import case_context, get_case
+
+
+class BriefForm(forms.ModelForm):
+    class Meta:
+        model = BriefRevision
+        fields = ("title", "cutoff", "conclusion", "questions")
+        labels = {
+            "title": "Brief title",
+            "cutoff": "Evidence cutoff",
+            "conclusion": "Investigator interpretation",
+            "questions": "Open questions",
+        }
+        help_texts = {
+            "cutoff": "Check each exhibit against the last day of your review."
+        }
+        widgets = {
+            "cutoff": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+            "conclusion": forms.Textarea(attrs={"rows": 5}),
+            "questions": forms.Textarea(attrs={"rows": 3}),
+        }
+
+
+class BriefExhibitForm(ExhibitForm):
+    number = None
+    kind = forms.ChoiceField(label="Role in the brief", choices=ROLES)
+    excerpt = forms.CharField(
+        label="Source wording for disclosure",
+        max_length=6000,
+        widget=forms.Textarea(attrs={"rows": 5}),
+        help_text="Copy the passage, marking omissions and redactions.",
+    )
+
+    def snapshot(self, ref, version):
+        fields = self.cleaned_data
+        day = fields.get("date")
+        return fields | {
+            "ref": ref,
+            "version": version,
+            "date": day.isoformat() if day else "",
+            "include_checksum": fields.get("include_checksum", False),
+        }
+
+
+def _selection(request, case):
+    token = request.GET.get("selection", "")
+    try:
+        return packet_refs(token, case, request.user)
+    except signing.BadSignature:
+        raise Http404 from None
+
+
+def _signature(*values):
+    return signing.Signer(salt="cases.brief.v1").signature(
+        signing.JSONSerializer().dumps(values)
+    )
+
+
+def _revisions(case):
+    return case.brief_revisions.select_related(
+        "author__historical_attribution", "reviewed_by__historical_attribution"
+    ).order_by("-number")
+
+
+@product_login_required
+@require_safe
+@never_cache
+def index(request, case_id):
+    selecting = "selection" in request.GET or "original" in request.GET
+    case = get_case(request.user, case_id, edit=selecting)
+    refs = _selection(request, case)
+    if "original" in request.GET:
+        kind = request.GET.get("kind")
+        if kind not in KIND_LABELS:
+            raise Http404
+        try:
+            original = UUID(request.GET["original"])
+        except ValueError:
+            raise Http404 from None
+        refs = {f"{kind}:{original}": ""}
+    sources = packet_sources(case, refs, verify=True)
+    if selecting and (not sources or len(sources) != len(refs)):
+        raise Http404
+    latest = (
+        case.brief_revisions.order_by("brief_id", "-number")
+        .distinct("brief_id")
+        .values("pk")
+    )
+    rows = (
+        _revisions(case)
+        .filter(pk__in=latest)
+        .defer("exhibits", "questions", "conclusion")
+        .order_by("-created_at", "pk")
+    )
+    return render(
+        request,
+        "cases/briefs.html",
+        case_context(case, request.user)
+        | {
+            "sources": sources,
+            "selection": signed_packet_refs(case, request.user, sources)
+            if sources
+            else "",
+            "page": Paginator(rows, 20).get_page(request.GET.get("page")),
+        },
+    )
+
+
+def _exhibit_rows(data, sources, refs, previous):
+    rows = []
+    for slot, (ref, version) in enumerate(refs.items(), 1):
+        saved = previous.get(ref, {})
+        if saved.get("version") != version:
+            saved = {}
+        source = sources.get(ref)
+        prefix = f"exhibit-{slot}"
+        removed = data is not None and data.get(f"{prefix}-remove") == "1"
+        form = (
+            BriefExhibitForm(
+                data if not removed else None,
+                prefix=prefix,
+                source=source,
+                initial=saved or {"kind": "source"},
+            )
+            if source
+            else None
+        )
+        rows.append(
+            {
+                "form": form,
+                "source": source,
+                "ref": ref,
+                "prefix": prefix,
+                "removed": removed,
+            }
+        )
+    return rows
+
+
+@product_login_required
+@require_http_methods(["GET", "POST"])
+@never_cache
+@transaction.atomic
+def edit(request, case_id, revision_id=None):
+    saving = request.method == "POST"
+    case = get_case(request.user, case_id, edit=True, lock=saving)
+    parent = (
+        get_object_or_404(case.brief_revisions, pk=revision_id) if revision_id else None
+    )
+    previous = {item["ref"]: item for item in parent.exhibits} if parent else {}
+    refs = {ref: item["version"] for ref, item in previous.items()} | _selection(
+        request, case
+    )
+    if not refs or len(refs) > MAX_EXHIBITS:
+        return HttpResponseBadRequest(
+            f"Choose between 1 and {MAX_EXHIBITS} distinct originals."
+        )
+    sources = {s["ref"]: s for s in packet_sources(case, refs, verify=True)}
+    data = request.POST if saving else None
+    form = BriefForm(
+        data,
+        initial={name: getattr(parent, name) for name in BriefForm.base_fields}
+        if parent
+        else None,
+    )
+    rows = _exhibit_rows(data, sources, refs, previous)
+    # Preserve the exact source order and fence repeat submissions of new drafts.
+    scope = [
+        str(case.pk),
+        str(request.user.pk),
+        str(revision_id),
+        str(parent.reviewed_at if parent else None),
+        [[ref, version] for ref, version in refs.items()],
+    ]
+    state = data.get("state", "") if saving else ""
+    if saving:
+        try:
+            key, submitted = signing.loads(state, salt="cases.brief.edit")
+            brief_id = UUID(key)
+        except signing.BadSignature, ValueError:
+            raise Http404 from None
+    else:
+        brief_id = parent.brief_id if parent else uuid4()
+        state = signing.dumps(
+            [str(brief_id), scope], salt="cases.brief.edit", compress=True
+        )
+    latest = _revisions(case).filter(brief_id=brief_id).first()
+    conflict = latest != parent or (saving and submitted != scope)
+    if saving and not conflict:
+        valid = form.is_valid()
+        exhibits = []
+        for row in rows:
+            if row["removed"]:
+                continue
+            exhibit = row["form"]
+            if not exhibit:
+                form.add_error(
+                    None,
+                    "Remove or reselect unavailable originals before saving.",
+                )
+                valid = False
+            elif exhibit.is_valid():
+                exhibits.append(exhibit.snapshot(row["ref"], row["source"]["version"]))
+            else:
+                valid = False
+        if valid and not exhibits:
+            form.add_error(None, "Keep at least one exhibit.")
+        elif valid:
+            saved = form.save(commit=False)
+            saved.case = case
+            saved.author = request.user
+            saved.brief_id = brief_id
+            saved.number = parent.number + 1 if parent else 1
+            saved.exhibits = exhibits
+            saved.save()
+            return redirect("cases:brief_revision", case.pk, saved.pk)
+    return render(
+        request,
+        "cases/brief_edit.html",
+        case_context(case, request.user)
+        | {
+            "form": form,
+            "rows": rows,
+            "parent": parent,
+            "latest": latest,
+            "state": state,
+            "conflict": conflict,
+        },
+        status=409 if conflict else 200,
+    )
+
+
+def _disclosure(revision, sources):
+    exhibits = [
+        PacketExhibit(
+            title=item["title"],
+            excerpt=item["excerpt"],
+            citation=item["citation"],
+            kind=dict(ROLES)[item["kind"]],
+            date=date.fromisoformat(item["date"]) if item["date"] else None,
+            source_sha256=sources[item["ref"]]["checksum"]
+            if item["include_checksum"]
+            else "",
+        )
+        for item in revision.exhibits
+    ]
+    # Only explicitly reviewed text and selected checksums leave the case.
+    summary = {
+        key: getattr(revision, key)
+        for key in ("number", "cutoff", "conclusion", "questions")
+    }
+    return exhibits, summary
+
+
+@product_login_required
+@require_http_methods(["GET", "POST"])
+@never_cache
+@transaction.atomic
+def revision(request, case_id, revision_id):
+    posting = request.method == "POST"
+    case = get_case(request.user, case_id, edit=posting, lock=posting)
+    current = get_object_or_404(_revisions(case), pk=revision_id)
+    history = (
+        _revisions(case)
+        .filter(brief_id=current.brief_id)
+        .defer("exhibits", "questions", "conclusion")
+    )
+    latest = history.first()
+    refs = {row["ref"]: row["version"] for row in current.exhibits}
+    sources = {s["ref"]: s for s in packet_sources(case, refs, verify=True)}
+    available = len(sources) == len(refs)
+    signature = _signature(
+        "review",
+        str(case.pk),
+        str(request.user.pk),
+        str(current.pk),
+        str(current.reviewed_at),
+        current.title,
+        str(current.cutoff),
+        current.conclusion,
+        current.questions,
+        current.exhibits,
+    )
+    preview = None
+    if available:
+        exhibits, summary = _disclosure(current, sources)
+        if posting and constant_time_compare(signature, request.POST.get("review", "")):
+            action = request.POST.get("action")
+            if action == "issue" and not current.reviewed_at and latest == current:
+                case.brief_revisions.filter(pk=current.pk, reviewed_at=None).update(
+                    reviewed_by=request.user, reviewed_at=timezone.now()
+                )
+                return redirect("cases:brief_revision", case.pk, current.pk)
+            if action == "download" and current.reviewed_at:
+                response = packet_response(current.title, exhibits, brief=summary)
+                response["Content-Disposition"] = (
+                    f'attachment; filename="case-brief-{current.number}.html"'
+                )
+                return response
+        preview = packet_context(current.title, exhibits, brief=summary)
+    return render(
+        request,
+        "cases/brief_revision.html",
+        case_context(case, request.user)
+        | {
+            "revision": current,
+            "latest": latest,
+            "review": signature,
+            "preview": preview,
+            "items": [(row, sources.get(row["ref"])) for row in current.exhibits],
+            "history": Paginator(history, 20).get_page(request.GET.get("page")),
+            "conflict": posting and available,
+        },
+        status=409 if posting else 200,
+    )
+
+
+@product_login_required
+@require_safe
+@never_cache
+def original(request, case_id, revision_id, slot):
+    case = get_case(request.user, case_id)
+    current = get_object_or_404(case.brief_revisions, pk=revision_id)
+    if not 1 <= slot <= len(current.exhibits):
+        raise Http404
+    exhibit = current.exhibits[slot - 1]
+    sources = packet_sources(case, {exhibit["ref"]: exhibit["version"]}, verify=True)
+    origin = reverse("cases:brief_revision", args=[case.pk, current.pk])
+    if not sources:
+        return redirect(origin)
+    return redirect(
+        citation_link(sources[0]["url"], origin, case.pk, "Back to case brief")
+    )

@@ -124,6 +124,69 @@ class EvidencePacketBrowserTests(BrowserTestCase):
                 page.get_by_role("button", name="Preview packet").press("Enter")
                 expect(page.get_by_text("Reviewed excerpt", exact=True)).to_be_visible()
 
+    def test_review_a_case_brief_and_reopen_the_redacted_copy(self):
+        self.owner = self.make_user("brief-owner")
+        case = Case.objects.create(owner=self.owner, name="Cedar")
+        TextEvidence.objects.create(
+            case=case,
+            uploaded_by=self.owner,
+            title="Gate log",
+            body="Private account name · gate closed.",
+        )
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.authenticate(page)
+                page.goto(self.url("core:analysis:index", case_id=case.pk))
+                page.get_by_role("link", name="Case briefs").press("Enter")
+                page.get_by_role("link", name="Choose originals", exact=True).press(
+                    "Enter"
+                )
+                page.get_by_role("checkbox", name="Gate log · Text").check()
+                page.get_by_role("button", name="Add selected sources").press("Enter")
+                page.get_by_role(
+                    "link", name="Use selected originals in a case brief"
+                ).press("Enter")
+                page.get_by_role("link", name="Start a new brief").press("Enter")
+                title = f"Gate review {engine}"
+                page.get_by_label("Brief title").fill(title)
+                page.get_by_label("Evidence cutoff").fill("2026-10-07")
+                page.get_by_label("Investigator interpretation").fill(
+                    "Access is disputed."
+                )
+                page.get_by_label("Open questions").fill("Who had the key?")
+                page.get_by_label("Exhibit title").fill("Guard account")
+                page.get_by_label("Role in the brief").select_option("contrary")
+                page.get_by_label("Source citation").fill("Guard log, line 3")
+                page.get_by_label("Source wording for disclosure").fill(
+                    "[Name withheld] · gate closed."
+                )
+                self.assert_viewport_reflow(page, engine, "brief-edit")
+                page.get_by_role("button", name="Save draft").press("Enter")
+                page.get_by_role("link", name="Guard account · Text").press("Enter")
+                page.get_by_role("link", name="Back to case brief").press("Enter")
+                page.get_by_role("button", name="Issue reviewed revision 1").press(
+                    "Enter"
+                )
+                page.get_by_role("link", name="Back to case briefs").press("Enter")
+                page.get_by_role("link", name=title, exact=True).press("Enter")
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+                    self.assert_viewport_reflow(page, engine, f"brief-{theme}")
+                if engine == "chromium":
+                    page.emulate_media(forced_colors="active")
+                    self.capture(page, engine, "brief-forced-colors")
+                with page.expect_download() as event:
+                    page.get_by_role(
+                        "button", name="Download reviewed revision 1"
+                    ).press("Enter")
+                content = Path(event.value.path()).read_text(encoding="utf-8")
+                self.assertIn("Who had the key?", content)
+                self.assertIn("[Name withheld] · gate closed.", content)
+                self.assertNotIn("Private account name", content)
+
     def test_review_and_download_with_keyboard(self):
         self.owner = self.make_user("packet-owner")
         case = Case.objects.create(owner=self.owner, name="Private packet case")
