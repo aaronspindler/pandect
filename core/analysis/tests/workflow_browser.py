@@ -201,6 +201,72 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     expect(record).to_be_visible()
                     expect(page.locator(".graph-as-list")).to_be_visible()
 
+    def test_shared_originals_keyboard_across_finding_pages(self):
+        for engine in self.engines:
+            for scripts in (True, False):
+                with (
+                    self.subTest(engine=engine, scripts=scripts),
+                    self.browser_page(engine, java_script_enabled=scripts) as (_, page),
+                ):
+                    self.authenticate(page, self.viewer)
+                    if not scripts:
+                        page.set_viewport_size({"width": 390, "height": 844})
+                    page.goto(self.url("core:analysis:graph", case_id=self.case.pk))
+                    page.get_by_role("link", name="Shared originals", exact=True).press(
+                        "Enter"
+                    )
+                    choices = page.get_by_role(
+                        "checkbox", name=re.compile(self.message.title)
+                    )
+                    expect(choices.first).to_be_visible()
+                    choices.first.press("Space")
+                    expect(choices.first).to_be_checked()
+                    if scripts:
+                        self.capture_layouts(page, engine, "shared-choose")
+                    page.get_by_role("button", name="Next", exact=True).press("Enter")
+                    expect(
+                        page.get_by_text("1 selected on other pages", exact=False)
+                    ).to_be_visible()
+                    choices.first.press("Space")
+                    expect(choices.first).to_be_checked()
+                    page.get_by_role("button", name="Compare findings").press("Enter")
+                    expect(
+                        page.get_by_text("1 shared original", exact=True)
+                    ).to_be_visible()
+                    citations = page.get_by_role(
+                        "link", name=re.compile("Inspect citation to")
+                    )
+                    expect(citations).to_have_count(2)
+                    if scripts:
+                        page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                        self.capture_layouts(page, engine, "shared-results-dark")
+                        if engine == "chromium":
+                            page.emulate_media(forced_colors="active")
+                            self.capture(page, engine, "shared-contrast")
+                            page.emulate_media(forced_colors="none")
+                    picked = citations.last
+                    link_id = picked.get_attribute("id")
+                    picked.press("Enter")
+                    expect(page.locator("#citation")).to_have_text(self.message.title)
+                    expect(page.locator(f"#{link_id}")).to_have_attribute(
+                        "aria-current", "true"
+                    )
+                    page.get_by_role("link", name="Open original", exact=True).press(
+                        "Enter"
+                    )
+                    page.wait_for_url(re.compile(f"/text-message/{self.message.pk}/"))
+                    page.get_by_role("link", name="Back to graph", exact=True).press(
+                        "Enter"
+                    )
+                    expect(page.locator("#citation")).to_have_text(self.message.title)
+                    page.get_by_role("link", name="Back to shared originals").press(
+                        "Enter"
+                    )
+                    expect(picked).to_be_visible()
+                    self.assertEqual(urlsplit(page.url).fragment, link_id)
+                    page.get_by_role("link", name="Change findings").press("Enter")
+                    expect(choices.first).to_be_checked()
+
     def test_graph_shared_photo_keyboard_and_return(self):
         photo, inputs, items = graph_photo(self.case)
         run = AnalysisRun.objects.create(

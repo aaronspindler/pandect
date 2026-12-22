@@ -500,14 +500,11 @@ def _originals(case, kind, rows, citations, targets):
     return records
 
 
-def grouped_graph(request, case, get_citations):
-    section = request.GET.get("section", "conversations")
-    if section not in SECTIONS:
-        raise Http404
+def bounded_graph(request, case, render_page):
     if request.method == "HEAD":
         return HttpResponse()
 
-    # Both views do the same work. Charge them together, even when the query
+    # Charge all grouping views together, even when the query
     # times out and its transaction rolls back. Never cache evidence or counts.
     cooldown = f"graph-groups:{case.pk}:{request.user.pk}"
     limited = cache.get(cooldown) or not reserve_request(
@@ -522,7 +519,7 @@ def grouped_graph(request, case, get_citations):
     if not limited:
         try:
             with timed_query(error_code="graph_budget_exhausted"):
-                return _group_page(request, case, section, get_citations(case))
+                return render_page(request, case)
         except AnalysisError as error:
             if error.code != "graph_budget_exhausted":
                 raise
@@ -544,7 +541,8 @@ def grouped_graph(request, case, get_citations):
     return response
 
 
-def _group_page(request, case, section, cited):
+def group_page(request, case, *, section, get_citations):
+    cited = get_citations(case)
     key = request.GET.get("group", "")
     selected = request.GET.get("day", "")
     active = {

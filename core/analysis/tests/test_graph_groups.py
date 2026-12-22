@@ -589,7 +589,7 @@ class GraphGroupTests(EvidenceViewTestMixin, TestCase):
                     window=timedelta(minutes=1),
                 )
             )
-            for view in ("groups", "list"):
+            for view in ("groups", "list", "shared"):
                 limited = self.client.get(self.url_graph, {"view": view})
                 self.assertContains(limited, "Try again", status_code=429)
                 self.assertEqual(limited["Retry-After"], "60")

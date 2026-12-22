@@ -134,22 +134,20 @@ def reader_location(request, kind):
             except ValueError:
                 pass
     passage = request.GET.get("passage", "")
-    if kind in {"text", "text-message"} and re.fullmatch(PASSAGE_PATTERN, passage):
-        params["passage"] = passage
     if kind == "audio" or kind in CALL_KINDS:
         audio = audio_reader_params(request.GET)
         if kind == "audio":
             audio.pop("audio_attachment", None)
         if kind == "audio" or "audio_attachment" in audio:
             params.update(audio)
-    if (kind in {"text", "text-message"} or "audio_attachment" in params) and (
-        finding := request.GET.get("cited_finding")
-    ):
-        try:
-            params["cited_finding"] = str(UUID(finding))
-        except ValueError:
-            pass
-        params.pop("passage", None)
+    if kind in {"text", "text-message"} or "audio_attachment" in params:
+        if finding := request.GET.get("cited_finding"):
+            try:
+                params["cited_finding"] = str(UUID(finding))
+            except ValueError:
+                pass
+        elif re.fullmatch(PASSAGE_PATTERN, passage):
+            params["passage"] = passage
     token = request.GET.get("source_return", "")
     if token and len(token) <= 8192:
         params["source_return"] = token

@@ -9,9 +9,11 @@
 </header>
 <nav class="section-nav" aria-label="Graph views">
   <a href="{% url 'core:analysis:graph' case.pk %}">Finding citations</a>
-  <a href="{% querystring view='groups' %}"{% if view == 'groups' %} aria-current="page"{% endif %}>Case groups</a>
-  <a href="{% querystring view='list' %}"{% if view == 'list' %} aria-current="page"{% endif %}>Group list</a>
+  <a href="{% if view == 'shared' %}?view=groups{% else %}{% querystring view='groups' %}{% endif %}"{% if view == 'groups' %} aria-current="page"{% endif %}>Case groups</a>
+  <a href="{% if view == 'shared' %}?view=list{% else %}{% querystring view='list' %}{% endif %}"{% if view == 'list' %} aria-current="page"{% endif %}>Group list</a>
+  <a href="?view=shared"{% if view == 'shared' %} aria-current="page"{% endif %}>Shared originals</a>
 </nav>
+{% block graph_content %}
 {% if unavailable %}
   <section class="empty-state">
     {% if limited %}
@@ -116,4 +118,5 @@
   </section>
 </div>
 {% endif %}
+{% endblock %}
 {% endblock %}

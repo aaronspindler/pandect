@@ -34,7 +34,7 @@ from core.tests.testing import EvidenceViewTestMixin
 from geo.models import LocationEvidence
 from geo.tests.testing import csv_content, parse_csv, publish_locations
 from image.models import ImageEvidence
-from phone.models import CallEvidenceAttachment, PhoneCallEvidence
+from phone.models import CallEvidenceAttachment, PhoneCallEvidence, TextMessageEvidence
 from text.models import TextEvidence
 
 
@@ -116,6 +116,169 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
                         for q in queries
                     )
                 )
+
+    def test_shared_originals_across_finding_pages_keep_exact_citation_and_copies(self):
+        second, other, items = graph_photo(self.case)
+        inputs = self.inputs + other
+        result = self.publish(
+            inputs=inputs,
+            items=[self.items[0]]
+            + [items[0]] * (FINDINGS_PER_PAGE - 1)
+            + [self.items[1]],
+        )
+        rows = list(result.findings.order_by("item_index"))
+        chosen = [rows[0].pk, rows[1].pk, rows[-1].pk]
+        page = self.client.get(
+            self.graph, {"view": "shared", "chosen": chosen[:2], "page": 2}
+        )
+        self.assertContains(page, "12345")
+        self.assertContains(page, 'type="hidden" name="chosen"', count=2)
+        query = {"view": "shared", "compare": "1", "chosen": chosen}
+        with patch.object(FileSystemStorage, "open") as opened:
+            response = self.client.get(self.graph, query)
+        opened.assert_not_called()
+        self.assertContains(response, "1 shared original")
+        self.assertContains(response, "2 distinct originals")
+        self.assertContains(response, "Matching checksum", count=2)
+        self.assertContains(response, "independent")
+        shared, copy = response.context["groups"]
+        self.assertEqual([shared["pk"], copy["pk"]], [self.photo.pk, second.pk])
+        self.assertEqual([shared["count"], copy["count"]], [2, 1])
+        for edge, item in zip(shared["edges"], self.items, strict=True):
+            opened = self.client.get(edge["url"])
+            reader = opened.context["reader"]
+            self.assertEqual(reader["anchors"], item["anchors"])
+            self.assertEqual(reader["text"], item["text"])
+            self.assertIn(str(self.photo.pk), reader["source_url"])
+            back = opened.context["citation_back_url"]
+            self.assertIn("#" + edge["id"], back)
+            self.assertContains(self.client.get(back), "1 shared original")
+        edge = copy["edges"][0]
+        self.assertIn(
+            str(second.pk), self.client.get(edge["url"]).context["reader"]["source_url"]
+        )
+        result.findings.filter(pk=rows[-1].pk).update(hidden_from_catalogue=True)
+        self.assertEqual(self.client.get(shared["edges"][-1]["url"]).status_code, 404)
+        self.assertEqual(self.client.get(self.graph, query).status_code, 404)
+
+    def test_shared_originals_count_all_sources_and_keep_late_records_open(self):
+        texts = [self.text() for _ in range(9)]
+        inputs = snapshot_source_references(
+            self.case, [{"kind": "text", "id": text.pk} for text in texts]
+        )
+        labels = ["First", "Second", "Other"]
+        result = self.publish(
+            operation="entities",
+            inputs=inputs,
+            items=[
+                {"label": label, "source_ids": [s["id"] for s in inputs]}
+                for label in labels
+            ],
+        )
+        first, second, _ = result.findings.order_by("item_index")
+        query = {
+            "view": "shared",
+            "compare": "1",
+            "chosen": [first.pk, first.pk, second.pk],
+        }
+        response = self.client.get(self.graph, query)
+        self.assertContains(response, "9 shared originals")
+        self.assertNotContains(response, ">Other<")
+        self.assertEqual(len(response.context["groups"]), FINDINGS_PER_PAGE)
+        page = self.client.get(self.graph, query | {"page": 2})
+        self.assertContains(page, "9 shared originals")
+        self.assertEqual(len(page.context["groups"]), 3)
+        records = {
+            group["pk"]: group
+            for reply in (response, page)
+            for group in reply.context["groups"]
+        }
+        self.assertEqual(set(records), {t.pk for t in texts})
+        for edge in records[texts[-1].pk]["edges"]:
+            reader = self.client.get(edge["url"]).context["reader"]
+            self.assertEqual(reader["edge"]["number"], 9)
+            self.assertEqual(reader["source_url"], self.url("detail", texts[-1]))
+        second.sources.all().update(source_sha256="0" * 64)
+        blocked = self.client.get(self.graph, query)
+        self.assertContains(blocked, "unavailable")
+        self.assertNotContains(blocked, "9 shared originals")
+        picker = self.client.get(self.graph, query | {"compare": ""})
+        self.assertContains(picker, "A selected finding or its source is unavailable")
+        self.assertNotContains(picker, "Compare findings")
+        other = self.client.get(self.graph, {"view": "shared", "chosen": first.pk})
+        self.assertContains(other, "1 unavailable on this page")
+        self.assertContains(other, "Compare findings")
+
+    def test_shared_originals_verify_the_whole_selection_and_current_access(self):
+        result = self.publish()
+        chosen = list(result.findings.values_list("pk", flat=True))
+        query = {"view": "shared", "chosen": chosen, "compare": "1"}
+        for invalid in ["broken", uuid4()]:
+            self.assertEqual(
+                self.client.get(
+                    self.graph, query | {"chosen": [*chosen, invalid]}
+                ).status_code,
+                404,
+            )
+        too_many = self.client.get(
+            self.graph, query | {"chosen": [uuid4() for _ in range(25)]}
+        )
+        self.assertContains(too_many, "up to 24", status_code=400)
+        self.assertContains(
+            self.client.get(self.graph, query | {"chosen": chosen[:1]}), "at least two"
+        )
+        edge = self.client.get(self.graph, query).context["groups"][0]["edges"][0]
+        CaseMembership.objects.filter(
+            case=self.case, user=self.users["viewer"]
+        ).delete()
+        self.assertEqual(self.client.get(self.graph, query).status_code, 404)
+        self.assertEqual(self.client.get(edge["url"]).status_code, 404)
+
+    def test_shared_originals_group_a_verified_extraction_with_its_original(self):
+        photo = self.publish()
+        inputs = snapshot_source_references(
+            self.case,
+            [{"kind": "image", "id": self.photo.pk, "result_id": photo.pk}],
+        )
+        (source,) = resolve_snapshots(inputs, self.case)
+        anchor = source.anchor(start=0, end=5)
+        quote = source_item(
+            source, "Identifier candidate", text="LOCAL", anchors=[anchor]
+        )
+        derived = self.publish(operation="entities", inputs=inputs, items=[quote])
+        chosen = [photo.findings.get(item_index=1).pk, derived.findings.get().pk]
+        params = {"view": "shared", "compare": "1", "chosen": chosen}
+        graph = self.client.get(self.graph, params)
+        self.assertContains(graph, "1 shared original")
+        self.assertNotContains(graph, "Matching checksum")
+        [group] = graph.context["groups"]
+        extracted, original = group["edges"]
+        opened = self.client.get(extracted["url"])
+        self.assertContains(opened, "Open cited version")
+        self.assertEqual(
+            opened.context["reader"]["anchors"][-1], self.items[0]["anchors"][0]
+        )
+        self.assertEqual(
+            self.client.get(original["url"]).context["reader"]["anchors"],
+            self.items[1]["anchors"],
+        )
+        quote["anchors"] = [source.anchor(start=6, end=11)]
+        AnalysisResult.objects.filter(pk=derived.pk).update(data={"items": [quote]})
+        self.assertContains(self.client.get(self.graph, params), "unavailable")
+        self.assertEqual(self.client.get(extracted["url"]).status_code, 404)
+
+    def test_shared_originals_enforce_edge_budget_before_resolution(self):
+        result = self.publish()
+        chosen = list(result.findings.values_list("pk", flat=True))
+        with (
+            patch("core.analysis.graph.MAX_GRAPH_ITEMS", 1),
+            patch("core.analysis.graph._checked_citations") as resolve,
+        ):
+            response = self.client.get(
+                self.graph, {"view": "shared", "chosen": chosen, "compare": "1"}
+            )
+        self.assertContains(response, "Case totals unavailable", status_code=503)
+        resolve.assert_not_called()
 
     def test_preview_matches_the_saved_image_coordinate_space(self):
         exif = Image.Exif()
@@ -216,6 +379,63 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(self.groups(), [])
         self.assertEqual(self.client.get(second["url"]).status_code, 404)
         self.assertNotContains(self.client.get(self.graph), self.photo.title)
+
+    def test_multiple_passages_page_and_return_to_the_exact_call_transcript(self):
+        call = PhoneCallEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.case.owner,
+            title="Call",
+            sender=self.person,
+            recipient=self.person,
+        )
+        transcript = CallEvidenceAttachment.objects.create(
+            case=self.case,
+            uploaded_by=self.case.owner,
+            phone_call=call,
+            transcript="A B C D E F G",
+        )
+        inputs = snapshot_source_references(
+            self.case,
+            [{"kind": "phone-call", "id": call.pk, "attachment_id": transcript.pk}],
+        )
+        (source,) = resolve_snapshots(inputs, self.case)
+        item = source_item(
+            source,
+            "factual_claim",
+            text="Reported letters",
+            anchors=[source.anchor(start=i, end=i + 1) for i in range(0, 13, 2)],
+        )
+        result = self.publish(
+            operation="content_events", inputs=inputs, items=[item, item]
+        )
+        shared = self.client.get(
+            self.graph,
+            {
+                "view": "shared",
+                "compare": "1",
+                "chosen": list(result.findings.values_list("pk", flat=True)),
+            },
+        )
+        (group,) = shared.context["groups"]
+        self.assertEqual(group["count"], 2)
+        (first, _) = group["edges"]
+        opened = self.client.get(first["url"])
+        self.assertContains(opened, "Cited passages")
+        self.assertNotContains(opened, "Characters 13–13")
+        self.assertContains(opened, "passage_page=2")
+        page2 = self.client.get(first["url"].split("#")[0] + "&passage_page=2")
+        [(label, target)] = page2.context["reader"]["passages"]
+        self.assertEqual(label, "Characters 13–13")
+        self.assertIn(str(transcript.pk), target)
+        signed = citation_link(
+            target, page2.context["origin"], self.case.pk, "Back to graph"
+        )
+        original = self.client.get(signed)
+        self.assertContains(original, 'id="cited-passage"')
+        self.assertEqual(original.context["passage"], "12-13")
+        back = self.client.get(original.context["citation_back_url"])
+        self.assertContains(back, "Characters 13–13")
+        self.assertContains(back, "Back to shared originals")
 
     def test_attachment_checks_the_record_and_its_recording(self):
         owner = self.users["owner"]
@@ -363,6 +583,30 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
         self.assertNotContains(
             self.client.get(event["url"]), "Cited region on the original image"
         )
+        shared = self.client.get(
+            self.graph,
+            {
+                "view": "shared",
+                "compare": "1",
+                "chosen": [comparison.findings.get().pk, events.findings.get().pk],
+            },
+        )
+        (group,) = shared.context["groups"]
+        self.assertEqual(group["count"], 2)
+        opened = self.client.get(group["edges"][0]["url"])
+        self.assertContains(opened, "Back to shared originals")
+        links = opened.context["reader"]["passages"]
+        self.assertEqual(
+            [link for label, link in links],
+            [finding_url(self.case.pk, prior.run_id, index) for index in (0, 1)],
+        )
+        for label, url in links:
+            self.assertContains(opened, label)
+            signed = citation_link(
+                url, opened.context["origin"], self.case.pk, "Back to graph"
+            )
+            back = self.client.get(signed).context["citation_back_url"]
+            self.assertContains(self.client.get(back), "Back to shared originals")
         # A valid citation to the wrong quotation must not replace the original.
         quote["anchors"] = [second]
         AnalysisResult.objects.filter(pk=comparison.pk).update(data={"items": [quote]})
@@ -373,6 +617,63 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
         AnalysisResult.objects.filter(pk=events.pk).update(data={"items": [suggestion]})
         self.assertEqual(self.groups(), [])
         self.assertEqual(self.client.get(event["url"]).status_code, 404)
+
+    def test_shared_message_leads_check_each_range_and_the_focus_quotation(self):
+        messages = [
+            TextMessageEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.case.owner,
+                sender=self.person,
+                recipient=self.person,
+                title="Plan",
+                body=body,
+            )
+            for body in ("At six.", "At noon.")
+        ]
+        inputs = snapshot_source_references(
+            self.case, [{"kind": "text-message", "id": row.pk} for row in messages]
+        )
+        first, second = resolve_snapshots(inputs, self.case)
+        focus = first.anchor(start=3, end=6)
+        context = second.anchor(start=3, end=7)
+        item = {
+            "label": "Possible coordination",
+            "source_ids": [first.id, second.id],
+            "anchors": [focus, context],
+            "text": "six",
+            "values": {"category": "coordination", "status": "AI suggestion"},
+        }
+        single = item | {"source_ids": [first.id], "anchors": [focus]}
+        result = self.publish(
+            operation="message_leads", inputs=inputs, items=[item, single]
+        )
+        query = {
+            "view": "shared",
+            "compare": "1",
+            "chosen": list(result.findings.values_list("pk", flat=True)),
+        }
+        shared = self.client.get(self.graph, query)
+        self.assertContains(shared, "1 shared original")
+        cited, support = shared.context["groups"]
+        for group, quote in ((cited, "six"), (support, "noon")):
+            reader = self.client.get(group["edges"][0]["url"]).context["reader"]
+            self.assertEqual(reader["excerpt"], quote)
+            self.assertContains(
+                self.client.get(reader["source_url"]), 'id="cited-passage"'
+            )
+        for changed in (
+            item | {"text": "ten"},
+            item | {"anchors": [focus, context | {"end": 100}]},
+            item | {"anchors": [focus]},
+            item | {"anchors": [context, focus]},
+        ):
+            AnalysisResult.objects.filter(pk=result.pk).update(
+                data={"items": [changed, single]}
+            )
+            self.assertContains(self.client.get(self.graph, query), "unavailable")
+            self.assertEqual(
+                self.client.get(support["edges"][0]["url"]).status_code, 404
+            )
 
     def test_original_quotes_must_match_the_selected_words(self):
         inputs = snapshot_source_references(
@@ -639,6 +940,20 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
             items=[{"label": "Foreign finding", "source_ids": [other_inputs[0]["id"]]}],
         )
         local = self.publish()
+        self.assertEqual(
+            self.client.get(
+                self.graph,
+                {
+                    "view": "shared",
+                    "compare": "1",
+                    "chosen": [
+                        local.findings.get(item_index=0).pk,
+                        other.findings.get().pk,
+                    ],
+                },
+            ).status_code,
+            404,
+        )
         (group,) = self.groups()
         url = group["edges"][0]["url"]
         photo = self.url("detail", self.photo, "image")
