@@ -152,6 +152,51 @@ the original reader and show that their bytes were not checked in the graph.
 An unreadable or changed file leaves the saved citation visible with **Retry
 source**. Browsing starts no analysis or hosted search.
 
+#### Case groups and group list
+
+Use **Case groups** for a branching view or **Group list** for compact rows.
+Both use the same active originals and current, visible findings as the
+citation reader. Pandect checks findings across all pages in batches. The
+total counts an original once, even if several findings cite it or you can
+open it through multiple groups. A citation to an attachment counts toward
+its parent call. **Inspect citation** opens a specific verified reference.
+Use **Back to group** to return to the original in its group.
+
+- **Conversations** includes direct person pairs across channels and separate
+  imported conversations. Instagram threads use their saved identity across
+  JSON pages. Other imports keep named sessions and native threads separate
+  within their source export. The same label in two exports never merges them.
+- **Vehicles** includes active reported observations outside trips. Open the
+  observation or follow **Source row** to the retained import review.
+  A linked [miTrail GPS position](vehicle-location-imports.md#link-a-mitrail-detailed-history-export)
+  keeps its separate CSV row and original.
+- **People** counts recorded communication roles, person observations and
+  explicit writing attributions. Multiple attributed passages in one original
+  count once per person. People and vehicles with no active originals stay
+  selectable and show zero.
+- **Places** keeps each observation and each investigator
+  assertion separate, even at identical coordinates. An address estimate
+  used in a finding is labelled separately from a reported position.
+- **Unlinked** groups remaining active items by evidence type. Visible
+  citations, saved participant links and conversation or vehicle sources
+  take originals out of this list. Messages stay with their conversation.
+
+Open a conversation or vehicle to see dates first. Recorded instants use
+your display timezone. Date-only messages keep their source day. A message
+supplied to the minute displays no seconds. Estimated times are labelled. **Unknown date** keeps unplaced originals accessible.
+Original and cited counts are distinct from the grouped message count.
+[Transcript copy and match rules](evidence.md#reading-conversations) govern
+person pairs. Each original keeps its own date, so a match across days can
+appear on both days while counting once in the conversation. Open individual
+originals to inspect their citations, even when the transcript groups them.
+For a message with more than three exports, **More export references** opens
+its full paged source history.
+
+Each view shows up to 25 groups, dates or originals per page. Back links
+restore the relevant page. These counts reflect the current case and can
+change with review, archival or new evidence. Large cases can take longer to
+open because each request rechecks the saved citations locally.
+
 ### Repeated identifiers
 
 **Findings → Repeated identifiers** groups exact candidate emails, phones,

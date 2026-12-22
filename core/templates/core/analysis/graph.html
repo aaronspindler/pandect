@@ -3,10 +3,16 @@
 {% block title %}Investigation graph · {{ case.name }}{% endblock %}
 {% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'core/investigation-graph.css' %}">{% endblock %}
 {% block content %}
+{% if citation_back_url %}<a class="back-link" href="{{ citation_back_url }}">{{ citation_back_label }}</a>{% endif %}
 <header class="page-header">
   <h1>Investigation graph</h1>
   <a class="button button-secondary" href="{% url 'core:analysis:browse' case.pk %}">{% include 'ui/components/icon.html' with name='file-search' %}Browse findings</a>
 </header>
+<nav class="section-nav" aria-label="Graph views">
+  <a aria-current="page" href="{% url 'core:analysis:graph' case.pk %}">Finding citations</a>
+  <a href="?view=groups">Case groups</a>
+  <a href="?view=list">Group list</a>
+</nav>
 <div id="graph" data-workspace-region class="graph-workspace{% if reader %} graph-with-reader{% endif %}">
   <section class="graph-citations" aria-labelledby="graph-heading">
     <h2 id="graph-heading">Originals and findings</h2>

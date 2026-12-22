@@ -1,7 +1,9 @@
 """Browse current findings and their original citations without running analysis."""
 
 from base64 import b64encode
+from collections import defaultdict
 from functools import partial
+from itertools import batched
 
 from django.core.paginator import Paginator
 from django.db.models import F
@@ -19,11 +21,13 @@ from core.analysis.catalogue import (
 )
 from core.analysis.errors import AnalysisError
 from core.analysis.findings import finding_row, source_reading
+from core.analysis.graph_groups import grouped_graph
 from core.analysis.important import has_available_citations
 from core.analysis.passages import needs_passage_content
 from core.analysis.result_reader import citation_targets, source_excerpt
 from core.analysis.source_resolution import SourceResolutionCache, resolve_snapshots
 from core.analysis.sources import cited_text_range
+from core.evidence.citation_navigation import citation_navigation_context
 from core.evidence.time_claims import claim_citations
 from core.evidence.types import KIND_LABELS, LOCATION_KINDS
 from core.parser_contract import valid_region
@@ -213,25 +217,18 @@ def _reader(case, actor, finding, run, sources, source, cache):
     return row
 
 
-@product_login_required
-@require_safe
-def investigation_graph(request, case_id):
-    case = get_case(request.user, case_id)
-    findings = (
+def _graph_findings(case):
+    return (
         finding_queryset(case, {}, case_wide_latest=True)
         .exclude(result__run__operation="narrative_relationships")
         .annotate(run_id=F("result__run_id"), raw_item=raw_finding_item())
         .only("id", "result_id", "item_index", "label")
     )
-    page = Paginator(findings, FINDINGS_PER_PAGE).get_page(request.GET.get("page"))
-    selected = request.GET.get("finding")
-    citation = request.GET.get("source")
-    groups = {}
-    reader = None
-    unavailable = 0
-    cache = SourceResolutionCache(case, active_only=True, check_files=False)
+
+
+def _checked_citations(case, findings, cache):
     for finding, run, sources, warning in resolved_findings(
-        case, page, references_only=True
+        case, findings, references_only=True
     ):
         raw = finding.raw_item
         by_id = {source.id: source for source in sources}
@@ -243,6 +240,53 @@ def investigation_graph(request, case_id):
             or not all(_valid_citation(a, by_id) for a in raw.get("anchors", []))
             or not _valid_passages(run, raw, by_id, cache)
         ):
+            by_id = {}
+        yield finding, run, sources, warning, by_id
+
+
+def _case_citations(case, findings):
+    """Share reader checks and keep one route per distinct cited original."""
+    citations = defaultdict(dict)
+    position = 0
+    for batch in batched(findings.iterator(chunk_size=48), 48, strict=False):
+        cache = SourceResolutionCache(case, active_only=True, check_files=False)
+        for finding, _, _, _, by_id in _checked_citations(case, batch, cache):
+            for source in by_id.values():
+                originals = citations[source.kind]
+                key = source.item.pk
+                estimate = source.derived_coordinates is not None
+                if key not in originals or (
+                    estimate and not originals[key]["estimate"]
+                ):
+                    originals[key] = {
+                        "estimate": estimate,
+                        "route": {
+                            "page": position // FINDINGS_PER_PAGE + 1,
+                            "finding": finding.pk,
+                            "source": source.id,
+                        },
+                    }
+            position += 1
+    return citations
+
+
+@product_login_required
+@require_safe
+def investigation_graph(request, case_id):
+    case = get_case(request.user, case_id)
+    findings = _graph_findings(case)
+    if request.GET.get("view") in ("groups", "list"):
+        return grouped_graph(request, case, _case_citations(case, findings))
+    page = Paginator(findings, FINDINGS_PER_PAGE).get_page(request.GET.get("page"))
+    selected = request.GET.get("finding")
+    citation = request.GET.get("source")
+    groups = {}
+    reader = None
+    unavailable = 0
+    cache = SourceResolutionCache(case, active_only=True, check_files=False)
+    for finding, run, sources, warning, by_id in _checked_citations(case, page, cache):
+        raw = finding.raw_item
+        if not by_id:
             unavailable += 1
             continue
         row = finding_row(raw, finding.item_index, case, run, sources=sources)
@@ -300,6 +344,7 @@ def investigation_graph(request, case_id):
         request,
         "core/analysis/graph.html",
         case_context(case, request.user)
+        | citation_navigation_context(request)
         | {
             "nav_section": "connections",
             "groups": groups.values(),

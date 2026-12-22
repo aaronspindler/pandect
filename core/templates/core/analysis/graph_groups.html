@@ -1,0 +1,106 @@
+{% extends 'core/analysis/base.html' %}
+{% load static evidence_links %}
+{% block title %}{{ group.title|default:"Case groups" }} · Investigation graph · {{ case.name }}{% endblock %}
+{% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'core/investigation-graph.css' %}">{% endblock %}
+{% block content %}
+<header class="page-header">
+  <h1>Investigation graph</h1>
+  <a class="button button-secondary" href="{% url 'core:analysis:browse' case.pk %}">Browse findings</a>
+</header>
+<nav class="section-nav" aria-label="Graph views">
+  <a href="{% url 'core:analysis:graph' case.pk %}">Finding citations</a>
+  <a href="{% querystring view='groups' %}"{% if view == 'groups' %} aria-current="page"{% endif %}>Case groups</a>
+  <a href="{% querystring view='list' %}"{% if view == 'list' %} aria-current="page"{% endif %}>Group list</a>
+</nav>
+<div class="graph-workspace">
+  <div>
+    <p><strong>{{ original_count }} active original{{ original_count|pluralize }} · {{ cited_count }} cited</strong></p>
+    <p class="muted">Each original counts once across the case. Groups can overlap. Only citations from current, visible findings count.</p>
+    <nav class="section-nav" aria-label="Group by">
+      {% for name,label in sections.items %}<a class="record-link" href="?view={{ view }}&amp;section={{ name }}#group-heading"{% if name == section %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+    </nav>
+  </div>
+  <section class="graph-branches{% if view == 'list' %} graph-as-list{% endif %}" aria-labelledby="group-heading">
+    {% if group %}
+      <a class="back-link" href="{% querystring group=None day=None page=group_page %}#group-heading">Back to groups</a>
+      <h2 id="group-heading" tabindex="-1" data-workspace-anchor-focus>{{ group.title }}</h2>
+      <p>{{ group.label }} · {% if group.key == 'poi' %}{{ group.total }} assertion{{ group.total|pluralize }}{% else %}{{ group.total }} original{{ group.total|pluralize }} · {{ group.cited }} cited{% if message_group %} · {{ message_count }} grouped message{{ message_count|pluralize }}{% endif %}{% endif %}</p>
+      {% if section == 'vehicles' and not group.total %}<p>No active observations for this vehicle.</p>{% endif %}
+      {% if group.url %}<p><a class="record-link" href="{% citation_link group.url request.get_full_path case.pk 'Back to graph' %}">{% if section == 'vehicles' %}Open vehicle{% elif group.pair or group.key|slice:":10" == "instagram:" %}Open conversation{% else %}Open group export{% endif %}</a></p>{% endif %}
+    {% else %}
+      {% for name,label in sections.items %}{% if name == section %}<h2 id="group-heading" tabindex="-1" data-workspace-anchor-focus>{{ label }}</h2>{% endif %}{% endfor %}
+      {% if section == "conversations" %}<p class="muted">Direct messages appear under a person pair across channels. Group exports and native threads keep their own identities.</p>{% endif %}
+      {% if section == "unlinked" %}<p class="muted">Active records without a visible citation or a saved link to a person, place, vehicle or conversation.</p>{% endif %}
+      <ul class="graph-branch-list" role="list">
+      {% for row in groups %}
+        <li><a class="record-link" href="{% if section == 'people' %}{% citation_link row.url request.get_full_path case.pk 'Back to graph' %}{% else %}{% querystring group=row.key day=None page=None %}#group-heading{% endif %}">
+          <small>{{ row.label }}</small>
+          <strong>{{ row.title }}</strong>
+          <span>{% if row.key == 'poi' %}{{ row.total }} assertion{{ row.total|pluralize }}{% else %}{{ row.total }} original{{ row.total|pluralize }} · {{ row.cited }} cited{% endif %}</span>
+        </a></li>
+      {% empty %}<li>No records in this group.</li>{% endfor %}
+      </ul>
+      {% include 'ui/components/pagination.html' with page=groups label='Groups' query=request.GET anchor='group-heading' only %}
+    {% endif %}
+    {% if days %}
+      <h3>Dates</h3>
+      <p class="muted">Times use {{ zone }}. Calendar dates keep their reported day. Each original keeps its own clock.</p>
+      <ul class="graph-branch-list" role="list">
+      {% for row in days %}
+        <li><a class="record-link" href="{% querystring day=row.key page=None %}#day-heading">
+          <strong>{% if row.day %}{{ row.day|date:"j M Y" }}{% else %}Unknown date{% endif %}</strong>
+          <span>{{ row.total }} original{{ row.total|pluralize }} · {{ row.cited }} cited{% if message_group %} · {{ row.messages }} grouped message{{ row.messages|pluralize }}{% endif %}</span>
+        </a></li>
+      {% endfor %}
+      </ul>
+      {% include 'ui/components/pagination.html' with page=days label='Dates' query=request.GET anchor='group-heading' only %}
+    {% endif %}
+    {% if day %}
+      <a class="back-link" href="{% querystring day=None page=date_page %}#group-heading">Back to dates</a>
+      <h3 id="day-heading" tabindex="-1" data-workspace-anchor-focus>{% if day.day %}{{ day.day|date:"j M Y" }}{% else %}Unknown date{% endif %}</h3>
+      <p>{{ day.total }} original{{ day.total|pluralize }} · {{ day.cited }} cited{% if message_group %} · {{ day.messages }} grouped message{{ day.messages|pluralize }}{% endif %} · {{ zone }}</p>
+    {% endif %}
+    {% if records %}
+      {% regroup records by display as bundles %}
+      <ul class="graph-branch-list" role="list">
+      {% for bundle in bundles %}
+        <li>
+          {% if bundle.list|length > 1 %}<strong>Grouped message · {{ bundle.list|length }} originals on this page</strong>{% endif %}
+          {% for row in bundle.list %}
+            <div class="graph-record" id="record-{{ row.id }}" tabindex="-1" data-workspace-anchor-focus>
+              <small>{{ row.label }} · {{ row.id|stringformat:"s"|slice:":8" }}{% if row.estimated %} · Estimated{% elif row.day_only %} · Reported date only{% elif row.when %} · Reported{% endif %}{% if row.when %} · {% if row.estimated or row.clock_precision == "Minute" %}{{ row.when|date:"j M Y, H:i T" }}{% else %}{{ row.when|date:"j M Y, H:i:s T" }}{% endif %}{% endif %}</small>
+              <a class="record-link" href="{% citation_link row.url row.origin case.pk 'Back to graph' %}">{{ row.title }}</a>
+              {% if row.address %}<span>Reported address · {{ row.address }}</span>{% endif %}
+              {% if row.coordinates %}<span>Reported coordinates · {{ row.coordinates.0 }}, {{ row.coordinates.1 }}</span>{% endif %}
+              {% if row.gps %}<span>Reported miTrail GPS · {{ row.gps.latitude }}, {{ row.gps.longitude }}</span>{% endif %}
+              {% if row.address_estimate %}<span>Address estimate used in cited finding</span>{% endif %}
+              <div class="actions">
+                {% if row.citation %}<a class="record-link" href="{% citation_link row.citation row.origin case.pk 'Back to group' %}">Inspect citation</a>{% endif %}
+                {% if row.conversation %}<a class="record-link" href="{% citation_link row.conversation row.origin case.pk 'Back to graph' %}">View in conversation</a>{% endif %}
+                {% if row.import_url %}<a class="record-link" href="{{ row.import_url }}">Source row {{ row.source_row }}</a>{% endif %}
+                {% if row.gps_url %}<a class="record-link" href="{% citation_link row.gps_url row.origin case.pk 'Back to graph' %}">miTrail CSV row {{ row.gps.source_row }}</a>{% endif %}
+                {% for title,number,url in row.exports %}<a class="record-link" href="{% citation_link url row.origin case.pk 'Back to graph' %}">{{ title }} · Row {{ number }}</a>{% endfor %}
+                {% if row.more_exports %}<a class="record-link" href="{% citation_link row.more_exports row.origin case.pk 'Back to graph' %}">More export references</a>{% endif %}
+              </div>
+            </div>
+          {% endfor %}
+        </li>
+      {% endfor %}
+      </ul>
+      {% include 'ui/components/pagination.html' with page=records label='Originals' query=request.GET anchor='group-heading' only %}
+    {% endif %}
+    {% if pois %}
+      <ul class="graph-branch-list" role="list">
+        {% for poi in pois %}
+        <li><a class="record-link" href="{% url 'geo:poi_detail' case.pk poi.pk %}">
+          <small>Investigator assertion · {{ poi.pk|stringformat:"s"|slice:":8" }}</small>
+          <strong>{{ poi }}</strong>
+          <span>{{ poi.latitude }}, {{ poi.longitude }}</span>
+        </a></li>
+        {% endfor %}
+      </ul>
+      {% include 'ui/components/pagination.html' with page=pois label='Person points of interest' query=request.GET only %}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

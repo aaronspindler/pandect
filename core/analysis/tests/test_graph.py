@@ -541,6 +541,15 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
             reader["source_url"], finding_url(self.case.pk, estimate.run_id, 0)
         )
         self.assertEqual(reader["anchors"][0]["source_row"], observation.source_row)
+        places = self.client.get(
+            self.graph, {"view": "groups", "section": "places", "group": "location"}
+        )
+        self.assertContains(places, "Address estimate used in cited finding")
+        [place] = places.context["records"]
+        self.assertEqual(
+            self.client.get(place["citation"]).context["reader"]["source_url"],
+            finding_url(self.case.pk, estimate.run_id, 1),
+        )
         for title, target in (
             (nearby.title, finding_url(self.case.pk, estimate.run_id, 1)),
             (support.title, self.url("detail", support, "vehicle-location")),

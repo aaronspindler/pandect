@@ -314,6 +314,19 @@ def _clock_note(raw, zone):
     return ""
 
 
+def _message_precision(raw):
+    """Read only precision actually written in the source wall clock."""
+    clock = re.match(
+        r"^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::(\d\d)([.,]\d+)?)?(?:Z|[+-]|$)",
+        raw,
+    )
+    if not clock:
+        return ""
+    if not clock[1]:
+        return "Minute"
+    return "Fractional second" if clock[2] else "Second"
+
+
 def attach_daily_message_clocks(case, rows):
     messages = {row["id"]: row for row in rows if row["kind"] == "message"}
     for pk, raw, zone in (
@@ -322,6 +335,7 @@ def attach_daily_message_clocks(case, rows):
         .values_list("message_id", "raw_timestamp", "timezone")
     ):
         messages[pk]["clock_note"] = _clock_note(raw, zone)
+        messages[pk]["clock_precision"] = _message_precision(raw)
 
 
 def _message_clocks(case, rows):
@@ -351,15 +365,7 @@ def _message_clocks(case, rows):
             context.parser_version,
         )
         row["clock_note"] = _clock_note(raw, context.timezone)
-        # Read only precision actually written in the source wall clock.
-        clock = re.match(
-            r"^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::(\d\d)([.,]\d+)?)?(?:Z|[+-]|$)",
-            raw,
-        )
-        if clock:
-            precision = "Minute"
-            if clock[1]:
-                precision = "Fractional second" if clock[2] else "Second"
+        if precision := _message_precision(raw):
             row["clock_fields"].append(("Source precision", precision))
         details = context.source_context
         raw_fields = details.get("raw_fields") if isinstance(details, dict) else None

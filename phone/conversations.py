@@ -126,6 +126,11 @@ def imported_contexts(case, *, pair=None, message_ids=None):
     )
     if message_ids is not None:
         messages = messages.filter(pk__in=message_ids)
+    return primary_message_contexts(case, messages)
+
+
+def primary_message_contexts(case, messages):
+    """Use precisely the caller's eligible messages when checking copy groups."""
     return CommunicationContext.objects.filter(
         case=case,
         source_document__case=case,

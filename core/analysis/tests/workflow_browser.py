@@ -121,6 +121,57 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
         page.evaluate("document.documentElement.style.fontSize = ''")
         page.set_viewport_size({"width": 1440, "height": 900})
 
+    def test_grouped_graph_keyboard_opens_exact_cited_message_and_returns(self):
+        for engine in self.engines:
+            for scripts in (True, False):
+                with (
+                    self.subTest(engine=engine, scripts=scripts),
+                    self.browser_page(engine, java_script_enabled=scripts) as (_, page),
+                ):
+                    self.authenticate(page, self.viewer)
+                    if not scripts:
+                        page.set_viewport_size({"width": 390, "height": 844})
+                    page.goto(self.url("core:analysis:graph", case_id=self.case.pk))
+                    page.get_by_role("link", name="Case groups", exact=True).press(
+                        "Enter"
+                    )
+                    pair = page.get_by_role("link", name=re.compile("Person pair"))
+                    expect(pair).to_contain_text("1 original · 1 cited")
+                    if scripts:
+                        self.capture_layouts(page, engine, "graph-groups")
+                    pair.press("Enter")
+                    day = page.get_by_role("link", name=re.compile("15 Nov 2026"))
+                    expect(day).to_contain_text("1 grouped message")
+                    day.press("Enter")
+                    record = page.get_by_role(
+                        "link", name=self.message.title, exact=True
+                    )
+                    expect(record).to_be_visible()
+                    if scripts:
+                        page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                        self.capture_layouts(page, engine, "graph-day-dark")
+                        if engine == "chromium":
+                            page.emulate_media(forced_colors="active")
+                            self.capture(page, engine, "graph-day-contrast")
+                            page.emulate_media(forced_colors="none")
+                    page.get_by_role("link", name="Group list", exact=True).press(
+                        "Enter"
+                    )
+                    expect(page.locator(".graph-as-list")).to_be_visible()
+                    record.press("Enter")
+                    page.wait_for_url(re.compile(f"/text-message/{self.message.pk}/"))
+                    page.get_by_role("link", name="Back to graph").press("Enter")
+                    expect(record).to_be_visible()
+                    page.get_by_role("link", name="Back to dates").press("Enter")
+                    day.press("Enter")
+                    page.get_by_role("link", name="Inspect citation").press("Enter")
+                    expect(page.locator("#citation")).to_have_text(self.message.title)
+                    page.get_by_role("link", name="Back to group", exact=True).press(
+                        "Enter"
+                    )
+                    expect(record).to_be_visible()
+                    expect(page.locator(".graph-as-list")).to_be_visible()
+
     def test_graph_shared_photo_keyboard_and_return(self):
         photo, inputs, items = graph_photo(self.case)
         run = AnalysisRun.objects.create(
