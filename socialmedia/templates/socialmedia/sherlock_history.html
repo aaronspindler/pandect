@@ -7,6 +7,24 @@
     <div><h1>Profile review history</h1><p><a href="{{ person_url }}">{{ person }}</a> · {{ candidate.site }} · {{ candidate.username }}</p></div>
   </header>
   {% if profile_url %}<p><a class="record-link" href="{{ profile_url }}" target="_blank" rel="noopener noreferrer">Open public profile<span class="visually-hidden"> (opens in a new tab)</span></a></p>{% endif %}
+  {% if captures %}
+  <section class="content-section" aria-labelledby="public-material">
+    <h2 id="public-material" tabindex="-1">Supplied material</h2>
+    <p>These records preserve the lead. Association decisions are separate.</p>
+    <ul class="record-list">
+      {% for capture in captures %}
+      <li class="record-row">
+        <div>
+          <a class="record-link" href="{% url 'core:evidence:detail' case.pk capture.kind capture.original.pk %}?info=1">{{ capture.original.title }}</a>
+          {% if capture.original.is_archived %}<span class="badge">Archived</span>{% endif %}
+          <small class="muted">{{ capture.kind|capfirst }} · Collected {{ capture.collected_at|date:'j M Y, H:i T' }}</small>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% include 'ui/components/pagination.html' with page=captures label='Supplied material pages' query=request.GET parameter='material_page' anchor='public-material' only %}
+  </section>
+  {% endif %}
   <section class="content-section" aria-labelledby="review-history-heading">
     <h2 id="review-history-heading" tabindex="-1">Decisions</h2>
     {% if reviews.object_list %}

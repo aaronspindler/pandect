@@ -359,6 +359,19 @@ def outside_case(rows, case_id):
             .exists()
             for kind in ("image", "audio", "document")
         )
+    if label == "socialmedia.publiccapture":
+        return any(
+            rows.filter(**{f"{relation}__isnull": False})
+            .exclude(**{f"{relation}__case_id": case_id})
+            .exists()
+            for relation in (
+                "image",
+                "text",
+                "document",
+                "hit__scan__person",
+                "hit__candidate__person",
+            )
+        )
     if label == "socialmedia.sherlockcandidate":
         return (
             rows.filter(social_account__isnull=False)

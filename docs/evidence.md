@@ -195,6 +195,28 @@ archived screenshot to approve pending messages that use it.
 Individual deletion requires a superuser with current case access and [confirmation](#permanent-deletion);
 ordinary investigators retain evidence until owner-confirmed whole-case deletion.
 
+### Public profiles and posts
+
+Choose **Add evidence → Add a record → Public profile or post** or start from
+a [Sherlock result](people.md#preserve-public-material). Choose **Excerpt**
+for original text, **Screenshot** for an image or **Document** for a saved
+file such as a PDF. Supply the actual material, the URL and the time you
+collected it. A search snippet or link alone is insufficient. Confirm you can
+retain and share the material. Enter the displayed author and publication time
+only when visible. Use the timezone shown on the form.
+
+Pandect stores the supplied original through its usual private intake and
+[duplicate review](#duplicate-checks). It does not request a preview or visit
+the supplied address. The usual storage, indexing and processing notice still
+applies. **Info → Public material at intake** preserves the reported author,
+publication time, collection time, original address and optional Sherlock lead
+even if an editor later corrects the general source fields. The person reviewing
+the account makes a separate association decision.
+
+A case package with public captures requires a version that supports them.
+Permanent deletion of the original removes its intake record. The Sherlock
+result and its independent review history remain.
+
 ### Duplicate checks
 
 Document, Image, Audio, and captured Text intake compares SHA-256 against active

@@ -65,7 +65,7 @@ class EvidenceForm(BaseEvidenceForm):
     )
     expected_edited_at = forms.DateTimeField(required=False, widget=forms.HiddenInput)
 
-    def __init__(self, *args, kind, **kwargs):
+    def __init__(self, *args, kind, public_material=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["kind"].choices = ((kind, self.kind_label),)
         self.fields["kind"].initial = kind
@@ -132,6 +132,11 @@ class EvidenceForm(BaseEvidenceForm):
             for field in self.visible_fields()
             if field.name not in additional_names
         ]
+
+        if public_material:
+            from socialmedia.captures import configure_form
+
+            configure_form(self)
 
     def configure_original_fields(self, kind):
         """Configure the concrete app's retained input fields."""

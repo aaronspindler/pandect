@@ -49,6 +49,7 @@
     <summary><h2 id="add-record-heading" tabindex="-1">Add a record</h2> {% include 'ui/components/icon.html' with name='chevron-down' %}<span>Text, calls and locations</span></summary>
     <nav class="evidence-intake-links" aria-labelledby="add-record-heading">
       <a class="record-link" href="{% url 'core:evidence:create' case.pk %}{% querystring intake_params kind="text" %}" aria-label="Add text">{% include 'core/evidence/type_icon.html' with kind='text' only %}Text</a>
+      <a class="record-link" href="{% url 'core:evidence:create' case.pk %}{% querystring intake_params kind='text' public_source='manual' %}">{% include 'ui/components/icon.html' with name='quote' %}Public profile or post</a>
       {% for kind,label in manual_kinds %}
       <a class="record-link" aria-label="Add {% if kind == 'facetime' %}FaceTime call{% else %}{{ label|lower }}{% endif %}" href="{% url 'core:evidence:create' case.pk %}{% querystring intake_params kind=kind %}">{% include 'core/evidence/type_icon.html' with kind=kind only %}{% if kind == 'facetime' %}FaceTime call{% else %}{{ label|lower|capfirst }}{% endif %}</a>
       {% endfor %}

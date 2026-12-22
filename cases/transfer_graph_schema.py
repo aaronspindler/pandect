@@ -31,6 +31,10 @@ FIELDS = {
         "id candidate_id scan_id reviewed_by_id reviewed_at decision evidence_kind "
         "evidence_id evidence_title evidence_sha256"
     ),
+    "socialmedia.publiccapture": (
+        "id case_id hit_id text_id image_id document_id source_url collected_at "
+        "claimed_author published_at"
+    ),
     "audio.audioevidence": (
         "id case_id uploaded_by_id created_at edited_at title description source "
         "source_url source_description collected_at sha256 submission_id "

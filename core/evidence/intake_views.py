@@ -36,6 +36,9 @@ from core.evidence.types import (
     READER_TEMPLATES,
 )
 from geo.map_navigation import trip_intake_params
+from socialmedia import captures
+from socialmedia.navigation import scan_params
+from socialmedia.sherlock_jobs import safe_profile_url
 
 
 def _detail_url(request, case, kind, item, trips_url):
@@ -159,6 +162,10 @@ def create(request, case_id):
         return error_response(
             request, "invalid_type", "Choose a supported evidence type."
         )
+    selector = request.GET.get("public_source")
+    if selector is not None and kind not in captures.KINDS:
+        raise Http404
+    hit = captures.lead(case, selector) if selector is not None else None
     trip_filters = (
         trip_intake_params(case, request.GET) if kind == "vehicle-location" else None
     )
@@ -184,7 +191,12 @@ def create(request, case_id):
             return error_response(request, "too_many_files", "Send one file at a time.")
         try:
             submission = submit_evidence(
-                request.user, case_id, kind, request.POST, request.FILES
+                request.user,
+                case_id,
+                kind,
+                request.POST,
+                request.FILES,
+                public_source=selector,
             )
         except PermissionDenied:
             if not wants_json(request):
@@ -237,6 +249,14 @@ def create(request, case_id):
                 if wants_json(request):
                     return JsonResponse(saved_submission, status=status)
             elif submission.item is not None:
+                if hit and not wants_json(request):
+                    messages.success(
+                        request,
+                        "Public material saved. The profile decision is unchanged."
+                        if submission.created
+                        else "This public material was already saved.",
+                    )
+                    return redirect(captures.review_url(request, hit))
                 return _created_response(
                     request,
                     case,
@@ -274,6 +294,12 @@ def create(request, case_id):
                 status = 400
     else:
         initial = {}
+        if hit:
+            initial.update(
+                title=f"{hit.site} · {hit.candidate.username}",
+                source=hit.site,
+                source_url=safe_profile_url(hit.candidate.profile_url),
+            )
         if kind == "vehicle-location":
             initial["vehicle"] = (trip_filters or {}).get(
                 "vehicle_id"
@@ -284,6 +310,7 @@ def create(request, case_id):
             kind=kind,
             instance=KINDS[kind](case=case, uploaded_by=request.user),
             initial=initial,
+            public_material=selector is not None,
         )
     context = case_context(case, request.user) | {
         **_intake_navigation(request, case),
@@ -307,6 +334,25 @@ def create(request, case_id):
         or form.fields["vehicle"].queryset.exists(),
         "nav_section": "evidence",
     }
+    if selector is not None:
+        params = (
+            scan_params(request, review_filters=True)
+            if hit
+            else context["intake_params"]
+        )
+        context.update(
+            public_material=True,
+            hit=hit,
+            intake_params={**params, "public_source": selector},
+            kind_choices=captures.KINDS.items(),
+        )
+        if hit:
+            back = captures.review_url(request, hit)
+            context.update(
+                intake_url=back,
+                cancel_url=back,
+                intake_back_label="Back to Sherlock results",
+            )
     if trips_url:
         context.update(
             cancel_url=trips_url,

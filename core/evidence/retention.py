@@ -99,7 +99,7 @@ def _matches_original(previous, form, kind, submission_id):
     return True
 
 
-def submit_evidence(actor, case_id, kind, data, files):
+def submit_evidence(actor, case_id, kind, data, files, *, public_source=None):
     """Validate and retain one product submission under the current case edit lock."""
     try:
         submission_id = UUID(data.get("submission_id", ""))
@@ -123,7 +123,19 @@ def submit_evidence(actor, case_id, kind, data, files):
                 else None
             )
             instance = model(case=case, uploaded_by=actor, submission_id=submission_id)
-            form = evidence_form(kind)(data, files, kind=kind, instance=instance)
+            if public_source is not None:
+                from socialmedia import captures
+
+                if kind not in captures.KINDS:
+                    raise ValueError("Unsupported public material.")
+                hit = captures.lead(case, public_source)
+            form = evidence_form(kind)(
+                data,
+                files,
+                kind=kind,
+                instance=instance,
+                public_material=public_source is not None,
+            )
             if not form.is_valid():
                 return EvidenceSubmission(form)
             if previous:
@@ -141,6 +153,13 @@ def submit_evidence(actor, case_id, kind, data, files):
                     for name in (*COMMON_FIELDS, *form.type_fields)
                     if getattr(previous, name) != getattr(form.instance, name)
                 ]
+                if (
+                    public_source is not None
+                    and not captures.PublicCapture.objects.filter(
+                        case=case, **{kind: previous}, **captures.provenance(form, hit)
+                    ).exists()
+                ):
+                    changed.append("public source or attribution")
                 if changed:
                     return EvidenceSubmission(
                         form,
@@ -169,6 +188,10 @@ def submit_evidence(actor, case_id, kind, data, files):
             original = getattr(item, "file", None)
             if original:
                 originals.append(original)
+            if public_source is not None:
+                captures.PublicCapture.objects.create(
+                    case=case, **{kind: item}, **captures.provenance(form, hit)
+                )
             attachment = None
             if kind in CALL_KINDS:
                 attachment = save_call_content(

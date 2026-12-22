@@ -26,6 +26,19 @@
     <section class="evidence-info-section"><h3>Record history</h3><dl class="metadata-grid"><div><dt>Added by</dt><dd>{{ item.uploaded_by|history_name:case }}</dd></div><div><dt>Added at</dt><dd>{{ item.created_at|date:"d M Y, H:i T" }}</dd></div><div><dt>Details last changed</dt><dd>{{ item.edited_at|date:"d M Y, H:i T" }}</dd></div><div><dt>Your access</dt><dd>{{ case_role|capfirst }}</dd></div>{% if item.archive_changed_at %}<div><dt>{% if item.is_archived %}Archived{% else %}Restored{% endif %}</dt><dd>{{ item.archive_changed_by|history_name:case }} · {{ item.archive_changed_at|date:"d M Y, H:i T" }}</dd></div>{% endif %}</dl></section>
     </div>{% endpartialdef %}
     <section class="evidence-info-section"><h3>Integrity details</h3><dl class="metadata-grid"><div><dt>Original SHA-256</dt><dd><code id="evidence-checksum">{{ item.sha256 }}</code></dd></div></dl><button type="button" class="button button-secondary" data-copy-target="evidence-checksum">Copy checksum</button></section>
+    {% if public_capture %}
+    <section class="evidence-info-section">
+      <h3>Public material at intake</h3>
+      <dl class="metadata-grid">
+        <div><dt>Supplied URL</dt><dd>{{ public_capture.source_url }}</dd></div>
+        <div><dt>Author as shown</dt><dd>{{ public_capture.claimed_author|default:"Not recorded" }}</dd></div>
+        <div><dt>Published at</dt><dd>{{ public_capture.published_at|date:'d M Y, H:i T'|default:"Not recorded" }}</dd></div>
+        <div><dt>Collected at</dt><dd>{{ public_capture.collected_at|date:'d M Y, H:i T' }}</dd></div>
+      </dl>
+      {% if public_capture.history_url %}<a class="record-link" href="{{ public_capture.history_url }}">Sherlock lead and review history</a>{% endif %}
+      <p>Supplied by the investigator. Account ownership is a separate decision.</p>
+    </section>
+    {% endif %}
     {% include 'phone/imported_context.html' %}
     {% if kind == 'vehicle-location' and item.import_batch_id %}
     <section class="evidence-info-section" id="original-csv-row"><h3>Original CSV row and interpretation</h3><dl class="metadata-grid">{% include 'geo/vehicle_location_source.html' %}</dl><h4>Original row</h4><dl class="metadata-grid">{% for label,value in item.raw_row.items %}<div><dt>{{ label }}</dt><dd>{{ value|default:"Not supplied"|linebreaksbr }}</dd></div>{% endfor %}</dl></section>

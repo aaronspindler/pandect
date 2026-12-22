@@ -83,7 +83,8 @@ See [background workers](background-tasks.md) for queue routing and recovery.
   and screenshots, conversation grouping, and communication analysis.
 - `people/` and `vehicle/` own case-scoped person and vehicle records. These are
   investigator-maintained entities, not evidence subclasses. `socialmedia/` owns
-  reported social accounts linked to people. `video/` is a registered
+  reported social accounts linked to people and the provenance of supplied
+  [public material](evidence.md#public-profiles-and-posts). `video/` is a registered
   placeholder only.
 - `marketing/` owns public routes, templates, styles, and tests. It shares small
   design primitives and brand assets with `ui/`, which owns the product shell,
