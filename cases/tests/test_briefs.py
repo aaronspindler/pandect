@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from django.core.exceptions import ValidationError
+from django.core.files.base import ContentFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -14,8 +15,10 @@ from cases.transfer_graph import capture
 from cases.transfer_records import GraphError
 from cases.transfer_validation import validated_instances
 from core.case_search.tests.fixtures import CONFIG
+from core.parsers import PREVIEW_BUSY_MESSAGE
 from core.templatetags.evidence_links import brief_source_url
 from core.tests.testing import EvidenceViewTestMixin
+from document.models import DocumentEvidence
 from text.models import TextEvidence
 from ui.navigation import call_attachment_url
 
@@ -169,6 +172,117 @@ class CaseBriefTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(stale, latest, status_code=409)
         self.assertEqual(BriefRevision.objects.count(), 2)
         self.assertContains(self.client.get(latest), "New source reviewed")
+
+    def test_unavailable_exhibit_keeps_submitted_fields_but_blocks_saving(self):
+        self.save()
+        revision = BriefRevision.objects.get()
+        edit = self.link("brief_edit", revision.pk)
+        state = self.client.get(edit).context["state"]
+        self.client.post(self.url("archive", self.other), {"confirm": "on"})
+        data = self.payload | {
+            "state": state,
+            "exhibit-2-title": "Submitted title",
+            "exhibit-2-citation": "Page 17, line 5",
+            "exhibit-2-excerpt": "Unsaved <wording>",
+            "exhibit-2-kind": "unresolved",
+            "exhibit-2-date": "2026-10-02",
+            "exhibit-2-include_checksum": "on",
+        }
+        page = self.client.post(edit, data)
+        self.assertContains(page, "Unavailable version")
+        self.assertContains(page, "Submitted title")
+        self.assertContains(page, "Page 17, line 5")
+        self.assertContains(page, "Unsaved &lt;wording&gt;")
+        self.assertNotContains(page, "Unsaved <wording>")
+        self.assertContains(page, 'value="unresolved" selected')
+        self.assertContains(page, 'value="2026-10-02"')
+        self.assertTrue(page.context["rows"][1]["form"]["include_checksum"].value())
+        self.assertEqual(BriefRevision.objects.count(), 1)
+        self.assertNotContains(self.client.get(edit), "Unsaved")
+        self.assertEqual(
+            self.client.post(edit, data | {"exhibit-2-remove": "1"}).status_code, 302
+        )
+        self.assertEqual(len(BriefRevision.objects.get(number=2).exhibits), 1)
+
+    def test_busy_verification_preserves_work_and_can_be_retried(self):
+        document = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["editor"],
+            title="Receipt",
+            file=ContentFile(b"Paper receipt", name="receipt.txt"),
+        )
+        with patch("core.evidence.packet.verify_file_contents") as verify:
+            picked = self.client.get(
+                self.index + f"?kind=document&original={document.pk}"
+            )
+            start = self.link("brief_new") + "?selection=" + picked.context["selection"]
+            state = self.client.get(start).context["state"]
+            verify.assert_not_called()
+        data = self.payload | {"state": state, "exhibit-1-excerpt": "Keep this wording"}
+        with patch("core.parsers.PREVIEW_WAITERS.acquire", return_value=False):
+            busy = self.client.post(start, data)
+            self.assertContains(busy, PREVIEW_BUSY_MESSAGE, status_code=503)
+            self.assertContains(busy, "Keep this wording", status_code=503)
+            self.assertNotContains(busy, "Unavailable version", status_code=503)
+            self.assertFalse(BriefRevision.objects.exists())
+        saved = self.client.post(start, data)
+        self.assertEqual(saved.status_code, 302)
+        url = saved.url
+        ticket = self.client.get(url).context["review"]
+        with patch("core.parsers.PREVIEW_WAITERS.acquire", return_value=False):
+            for response in [
+                self.client.get(url),
+                self.client.post(url, {"action": "issue", "review": ticket}),
+            ]:
+                self.assertContains(response, PREVIEW_BUSY_MESSAGE, status_code=503)
+                self.assertNotContains(response, "Disclosure preview", status_code=503)
+                self.assertNotContains(
+                    response, "Restore the original", status_code=503
+                )
+        self.assertIsNone(BriefRevision.objects.get().reviewed_at)
+        self.assertEqual(self.act(url, "issue").status_code, 302)
+
+    def test_file_integrity_is_checked_at_preview_issue_and_download(self):
+        original = b"Recorded statement"
+        document = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["editor"],
+            title="Gate record",
+            file=ContentFile(original, name="gate.txt"),
+        )
+        selected = self.client.get(
+            self.index + f"?kind=document&original={document.pk}"
+        )
+        start = self.link("brief_new") + "?selection=" + selected.context["selection"]
+        url = self.save(start)
+        path = self.media_root / document.file.name
+        draft = self.client.get(url)
+        self.assertContains(draft, "Disclosure preview")
+        path.write_bytes(b"X" * len(original))
+        self.assertContains(self.client.get(url), "Preview and download are blocked")
+        self.assertEqual(
+            self.client.post(
+                url, {"action": "issue", "review": draft.context["review"]}
+            ).status_code,
+            409,
+        )
+        self.assertIsNone(BriefRevision.objects.get().reviewed_at)
+        path.write_bytes(original)
+        self.assertEqual(self.act(url, "issue").status_code, 302)
+        ticket = self.client.get(url).context["review"]
+        for content in (original[:-1], original + b"!", b"Y" * len(original), None):
+            with self.subTest(content=content):
+                if content is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(content)
+                blocked = self.client.post(
+                    url, {"action": "download", "review": ticket}
+                )
+                self.assertContains(blocked, str(document.pk), status_code=409)
+                self.assertNotIn("Content-Disposition", blocked)
+        path.write_bytes(original)
+        self.assertIn("Content-Disposition", self.act(url, "download"))
 
     def test_changed_or_archived_sources_block_download_and_reopening_old_links(self):
         url = self.save()

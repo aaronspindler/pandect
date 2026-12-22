@@ -21,10 +21,13 @@
       <legend>Exhibit {{ forloop.counter }}{% if row.source %} · {{ row.source.label }} · {{ row.source.short_id }}{% endif %}</legend>
       {% if row.source %}
         <p><a class="record-link" href="{{ row.source.url }}" target="_blank" rel="noopener">{{ row.source.title }} (opens in a new tab)</a></p>
-        {% include 'ui/components/form_errors.html' with form=row.form %}
-        {% for field in row.form %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}
       {% else %}
         <p class="notice">Unavailable version · {{ row.ref }}. Remove this reference or select the current original again and review the excerpt.</p>
+        {% if row.form %}<p class="notice">Copy your entries below before leaving. They cannot be saved against this version.</p>{% endif %}
+      {% endif %}
+      {% if row.form %}
+        {% include 'ui/components/form_errors.html' with form=row.form %}
+        {% for field in row.form %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}
       {% endif %}
       <label class="field-checkbox"><input type="checkbox" name="{{ row.prefix }}-remove" value="1"{% if row.removed %} checked{% endif %}> Remove exhibit {{ forloop.counter }} in this revision</label>
     </fieldset>

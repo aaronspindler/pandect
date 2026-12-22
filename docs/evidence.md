@@ -142,13 +142,18 @@ issued revision from history and explicitly download that revision as an
 offline HTML packet. Names of authors and reviewers, private links and review
 times stay in the case. Redact names entered in disclosure fields yourself.
 
-A changed, archived, missing or deleted exhibit blocks preview, issue and
-download. Its reference stays in history. Restore or reselect the source and
-review fresh wording, or explicitly remove it in a new revision. Earlier copies
-remain unchanged. As with other packets, downloaded copies are outside
-Pandect's access controls. Whole-case transfers include the private drafts,
-review history and unavailable references. Request auditing can retain submitted
-form bodies.
+Selecting sources and opening the editor check the active versions. When
+saving, previewing, issuing or downloading, Pandect reads each selected file
+in chunks and checks its recorded size and checksum. Larger files can take
+longer. If verification is busy, retry with the same exhibits.
+A changed, archived, missing or deleted exhibit blocks disclosure. Its reference
+stays in history. If a source becomes unavailable while you edit, copy the
+submitted fields from the form before leaving. They remain unsaved. Restore
+or reselect the source and review fresh wording, or explicitly remove it in a
+new revision. Earlier copies remain unchanged. As with other packets, downloaded
+copies are outside Pandect's access controls. Whole-case transfers include the
+private drafts, review history and unavailable references. Request auditing
+can retain submitted form bodies.
 
 ## Investigator workflow
 

@@ -7,7 +7,7 @@ from django import forms
 from django.core import signing
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.http import Http404, HttpResponseBadRequest
+from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -16,6 +16,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_safe
 
 from config.access import product_login_required
+from core.analysis.errors import AnalysisError
 from core.evidence.citation_navigation import citation_link
 from core.evidence.packet import (
     MAX_EXHIBITS,
@@ -26,7 +27,8 @@ from core.evidence.packet import (
     signed_packet_refs,
 )
 from core.evidence.packet_output import PacketExhibit, packet_context, packet_response
-from core.evidence.types import KIND_LABELS
+from core.evidence.types import FILE_KINDS, KIND_LABELS
+from core.parsers import PREVIEW_BUSY_MESSAGE, preview_slot
 
 from .models import BriefRevision
 from .permissions import case_context, get_case
@@ -81,6 +83,20 @@ def _selection(request, case):
         raise Http404 from None
 
 
+def _brief_sources(case, refs, actor):
+    """Admit file reads once per request. Busy sources still have valid metadata."""
+    busy = ""
+    if actor is not None and any(ref.partition(":")[0] in FILE_KINDS for ref in refs):
+        try:
+            with preview_slot(actor.pk, case.pk):
+                return packet_sources(case, refs, verify_files=True), ""
+        except AnalysisError as error:
+            if error.code != "preview_busy":
+                raise
+            busy = PREVIEW_BUSY_MESSAGE
+    return packet_sources(case, refs, active_only=True), busy
+
+
 def _signature(*values):
     return signing.Signer(salt="cases.brief.v1").signature(
         signing.JSONSerializer().dumps(values)
@@ -109,7 +125,7 @@ def index(request, case_id):
         except ValueError:
             raise Http404 from None
         refs = {f"{kind}:{original}": ""}
-    sources = packet_sources(case, refs, verify=True)
+    sources = packet_sources(case, refs, active_only=True)
     if selecting and (not sources or len(sources) != len(refs)):
         raise Http404
     latest = (
@@ -146,14 +162,17 @@ def _exhibit_rows(data, sources, refs, previous):
         source = sources.get(ref)
         prefix = f"exhibit-{slot}"
         removed = data is not None and data.get(f"{prefix}-remove") == "1"
+        submitted = data is not None and any(
+            f"{prefix}-{name}" in data for name in BriefExhibitForm.base_fields
+        )
         form = (
             BriefExhibitForm(
-                data if not removed else None,
+                data,
                 prefix=prefix,
                 source=source,
                 initial=saved or {"kind": "source"},
             )
-            if source
+            if source or submitted
             else None
         )
         rows.append(
@@ -186,7 +205,8 @@ def edit(request, case_id, revision_id=None):
         return HttpResponseBadRequest(
             f"Choose between 1 and {MAX_EXHIBITS} distinct originals."
         )
-    sources = {s["ref"]: s for s in packet_sources(case, refs, verify=True)}
+    selected, busy = _brief_sources(case, refs, request.user if saving else None)
+    sources = {s["ref"]: s for s in selected}
     data = request.POST if saving else None
     form = BriefForm(
         data,
@@ -217,20 +237,23 @@ def edit(request, case_id, revision_id=None):
         )
     latest = _revisions(case).filter(brief_id=brief_id).first()
     conflict = latest != parent or (saving and submitted != scope)
-    if saving and not conflict:
+    if busy:
+        form.add_error(None, busy)
+    elif saving and not conflict:
         valid = form.is_valid()
         exhibits = []
         for row in rows:
             if row["removed"]:
                 continue
-            exhibit = row["form"]
-            if not exhibit:
+            if not row["source"]:
                 form.add_error(
                     None,
                     "Remove or reselect unavailable originals before saving.",
                 )
                 valid = False
-            elif exhibit.is_valid():
+                continue
+            exhibit = row["form"]
+            if exhibit.is_valid():
                 exhibits.append(exhibit.snapshot(row["ref"], row["source"]["version"]))
             else:
                 valid = False
@@ -257,7 +280,7 @@ def edit(request, case_id, revision_id=None):
             "state": state,
             "conflict": conflict,
         },
-        status=409 if conflict else 200,
+        status=503 if busy else 409 if conflict else 200,
     )
 
 
@@ -298,8 +321,9 @@ def revision(request, case_id, revision_id):
     )
     latest = history.first()
     refs = {row["ref"]: row["version"] for row in current.exhibits}
-    sources = {s["ref"]: s for s in packet_sources(case, refs, verify=True)}
-    available = len(sources) == len(refs)
+    selected, busy = _brief_sources(case, refs, request.user)
+    sources = {s["ref"]: s for s in selected}
+    available = not busy and len(sources) == len(refs)
     signature = _signature(
         "review",
         str(case.pk),
@@ -338,11 +362,12 @@ def revision(request, case_id, revision_id):
             "latest": latest,
             "review": signature,
             "preview": preview,
+            "busy": busy,
             "items": [(row, sources.get(row["ref"])) for row in current.exhibits],
             "history": Paginator(history, 20).get_page(request.GET.get("page")),
             "conflict": posting and available,
         },
-        status=409 if posting else 200,
+        status=503 if busy else 409 if posting else 200,
     )
 
 
@@ -355,7 +380,11 @@ def original(request, case_id, revision_id, slot):
     if not 1 <= slot <= len(current.exhibits):
         raise Http404
     exhibit = current.exhibits[slot - 1]
-    sources = packet_sources(case, {exhibit["ref"]: exhibit["version"]}, verify=True)
+    sources, busy = _brief_sources(
+        case, {exhibit["ref"]: exhibit["version"]}, request.user
+    )
+    if busy:
+        return HttpResponse(busy, status=503, content_type="text/plain")
     origin = reverse("cases:brief_revision", args=[case.pk, current.pk])
     if not sources:
         return redirect(origin)

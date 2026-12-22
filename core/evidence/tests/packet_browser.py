@@ -187,6 +187,41 @@ class EvidencePacketBrowserTests(BrowserTestCase):
                 self.assertIn("[Name withheld] · gate closed.", content)
                 self.assertNotIn("Private account name", content)
 
+    def test_brief_keeps_unsaved_wording_after_a_source_changes(self):
+        self.owner = self.make_user("brief-editor")
+        case = Case.objects.create(owner=self.owner, name="Cedar")
+        source = TextEvidence.objects.create(
+            case=case,
+            uploaded_by=self.owner,
+            title="Gate log",
+            body="East gate closed.",
+        )
+        url = self.url("cases:briefs", case_id=case.pk)
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.authenticate(page)
+                page.goto(f"{url}?kind=text&original={source.pk}")
+                page.get_by_role("link", name="Start a new brief").press("Enter")
+                page.get_by_label("Brief title").fill("Gate review")
+                page.get_by_label("Evidence cutoff").fill("2026-10-07")
+                page.get_by_label("Investigator interpretation").fill("One entry.")
+                page.get_by_label("Exhibit title").fill("East gate")
+                page.get_by_label("Source citation").fill("Log, line 2")
+                wording = page.get_by_label("Source wording for disclosure")
+                wording.fill("[Name withheld] closed the gate.")
+                source.title = f"Corrected log {engine}"
+                self.db(source.save, update_fields=["title", "edited_at"])
+                page.get_by_role("button", name="Save draft").press("Enter")
+                expect(
+                    page.get_by_text("Copy your entries below", exact=False)
+                ).to_be_visible()
+                expect(wording).to_have_value("[Name withheld] closed the gate.")
+                expect(page.get_by_label("Source citation")).to_have_value(
+                    "Log, line 2"
+                )
+                wording.focus()
+                self.assert_viewport_reflow(page, engine, "brief-recovery")
+
     def test_review_and_download_with_keyboard(self):
         self.owner = self.make_user("packet-owner")
         case = Case.objects.create(owner=self.owner, name="Private packet case")

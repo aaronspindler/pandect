@@ -12,7 +12,8 @@
     {% if revision.reviewed_at %}<p>Reviewed by {{ revision.reviewed_by|history_name:case }} · {{ revision.reviewed_at|date:"j M Y, H:i T" }}</p>{% endif %}
   </div></header>
   {% if conflict %}<p class="error-summary" role="alert">The review changed or was not confirmed. Check the selected revision again.</p>{% endif %}
-  {% if not preview %}<p class="error-summary" role="alert">An exhibit changed or is unavailable. Preview and download are blocked. Restore the original or reselect it, check the excerpt and redactions, then review a new revision.</p>{% endif %}
+  {% if busy %}<p class="notice" role="alert">{{ busy }}</p>
+  {% elif not preview %}<p class="error-summary" role="alert">An exhibit changed or is unavailable. Preview and download are blocked. Restore the original or reselect it, check the excerpt and redactions, then review a new revision.</p>{% endif %}
   <section class="content-section" aria-labelledby="private-references">
     <h2 id="private-references">Case references</h2>
     <p>Names, review history and these private links stay in the case.</p>

@@ -17,12 +17,12 @@ from django.views.decorators.http import require_http_methods
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError
-from core.analysis.source_resolution import SourceResolutionCache
 from core.evidence.collection import collection_context
 from core.evidence.packet_output import PacketExhibit, packet_context, packet_response
 from core.evidence.queries import active_at_cutoff, scoped_evidence
 from core.evidence.types import FILE_KINDS, KIND_LABELS
 from core.important.queries import packet_mark_counts
+from core.storage import verify_file_contents
 
 MAX_EXHIBITS = 12
 EXHIBIT_LIMIT_MESSAGE = (
@@ -78,7 +78,7 @@ class ExhibitForm(forms.Form):
 
     def __init__(self, *args, source, **kwargs):
         super().__init__(*args, **kwargs)
-        if not source["checksum"]:
+        if source is not None and not source["checksum"]:
             del self.fields["include_checksum"]
 
     def clean_excerpt(self):
@@ -92,17 +92,17 @@ def _source_ref(value):
     return kind, UUID(identifier)
 
 
-def packet_sources(case, refs, *, verify=False):
+def packet_sources(case, refs, *, active_only=False, verify_files=False):
+    """Match versions and optionally verify retained file contents in chunks."""
     sources = []
-    cache = SourceResolutionCache(case) if verify else None
     for ref in refs:
         kind, pk = _source_ref(ref)
         rows = scoped_evidence(case, kind).filter(pk=pk, is_archived=False)
         fields = ["title", "sha256", "edited_at", "archive_changed_at"]
-        if verify:
+        if active_only or verify_files:
             rows = active_at_cutoff(rows, kind, None)
-            if kind in FILE_KINDS:
-                fields.extend(("case_id", "file"))
+        if verify_files and kind in FILE_KINDS:
+            fields.extend(("case_id", "file", "byte_size"))
         row = rows.only(*fields).first()
         if row is None:
             continue
@@ -111,9 +111,9 @@ def packet_sources(case, refs, *, verify=False):
         ).hexdigest()
         if refs[ref] and refs[ref] != version:
             continue
-        if verify and kind in FILE_KINDS:
+        if verify_files and kind in FILE_KINDS:
             try:
-                cache.require_file(row)
+                verify_file_contents(row, case.pk)
             except AnalysisError:
                 continue
         sources.append(
