@@ -909,12 +909,12 @@ class ConversationBrowserTests(BrowserTestCase):
                     set(dates.evaluate_all("list => list.map(o => o.value)")),
                     {"2026-11-10", "2026-11-11", "2026-11-12"},
                 )
-                for date, left_anchor, right_anchor, outcome in (
+                for selected_date, left_anchor, right_anchor, outcome in (
                     ("2026-11-10", self.messages[0], both, "Both conversations"),
                     ("2026-11-11", left_only, both, "No messages.*Casey"),
                     ("2026-11-12", left_only, right_only, "No messages.*Blair"),
                 ):
-                    field.select_option(date)
+                    field.select_option(selected_date)
                     view.locator("[data-compare-date-form]").get_by_role(
                         "button"
                     ).click()
