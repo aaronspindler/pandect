@@ -38,7 +38,7 @@ dev = [
 
 [tool.uv]
 package = false
-required-version = ">=0.13.7,<0.14"
+required-version = ">=0.13.7,<0.15"
 
 [tool.ruff]
 target-version = "py314"
@@ -46,4 +46,8 @@ line-length = 88
 extend-exclude = ["**/migrations/*.py"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "DJ"]
+select = ["E", "F", "I", "UP", "B", "DJ", "TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"PIL.ImageMath".msg = "Avoid ImageMath until Pillow fixes CVE-2026-137940."
+"PIL._imagingmath".msg = "Avoid ImageMath until Pillow fixes CVE-2026-137940."
