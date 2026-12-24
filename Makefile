@@ -117,7 +117,7 @@ check: static-check test database-check
 security-check:
 	@set -eu; requirements=$$(mktemp); trap 'rm -f "$$requirements"' EXIT; \
 	$(UV) export --locked --no-emit-project --format requirements-txt > "$$requirements"; \
-	$(RUN) pip-audit --require-hashes --disable-pip -r "$$requirements"
+	$(RUN) python scripts/audit_dependencies.py "$$requirements"
 
 compose-smoke:
 	sh scripts/compose-smoke.sh
