@@ -121,6 +121,173 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
         page.evaluate("document.documentElement.style.fontSize = ''")
         page.set_viewport_size({"width": 1440, "height": 900})
 
+    def test_group_limits_leave_finding_citations_reachable(self):
+        url = self.url("core:analysis:graph", case_id=self.case.pk)
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+                patch("core.analysis.graph.MAX_GRAPH_ITEMS", 1),
+            ):
+                # An exhausted query pauses that account's group requests for a minute.
+                self.authenticate(
+                    page, self.viewer if engine == "chromium" else self.owner
+                )
+                page.set_viewport_size({"width": 320, "height": 844})
+                for view, status, title in (
+                    ("groups", 503, "Case totals unavailable"),
+                    ("list", 429, "Case groups are busy"),
+                ):
+                    self.assertEqual(page.goto(f"{url}?view={view}").status, status)
+                    expect(page.get_by_role("heading", name=title)).to_be_visible()
+                    expect(page.get_by_text("active original")).to_have_count(0)
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), 321
+                    )
+                    self.capture(page, engine, f"graph-limit-{status}")
+                page.get_by_role("link", name="Finding citations", exact=True).press(
+                    "Enter"
+                )
+                expect(page.locator(".graph-groups")).to_be_visible()
+
+    def test_grouped_graph_keyboard_opens_exact_cited_message_and_returns(self):
+        for engine in self.engines:
+            for scripts in (True, False):
+                with (
+                    self.subTest(engine=engine, scripts=scripts),
+                    self.browser_page(engine, java_script_enabled=scripts) as (_, page),
+                ):
+                    self.authenticate(page, self.viewer)
+                    if not scripts:
+                        page.set_viewport_size({"width": 390, "height": 844})
+                    page.goto(self.url("core:analysis:graph", case_id=self.case.pk))
+                    page.get_by_role("link", name="Case groups", exact=True).press(
+                        "Enter"
+                    )
+                    pair = page.get_by_role("link", name=re.compile("Person pair"))
+                    expect(pair).to_contain_text("1 original · 1 cited")
+                    if scripts:
+                        self.capture_layouts(page, engine, "graph-groups")
+                    pair.press("Enter")
+                    day = page.get_by_role("link", name=re.compile("15 Nov 2026"))
+                    expect(day).to_contain_text("1 grouped message")
+                    day.press("Enter")
+                    record = page.get_by_role(
+                        "link", name=self.message.title, exact=True
+                    )
+                    expect(record).to_be_visible()
+                    if scripts:
+                        page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                        self.capture_layouts(page, engine, "graph-day-dark")
+                        if engine == "chromium":
+                            page.emulate_media(forced_colors="active")
+                            self.capture(page, engine, "graph-day-contrast")
+                            page.emulate_media(forced_colors="none")
+                    page.get_by_role("link", name="Group list", exact=True).press(
+                        "Enter"
+                    )
+                    expect(page.locator(".graph-as-list")).to_be_visible()
+                    record.press("Enter")
+                    page.wait_for_url(re.compile(f"/text-message/{self.message.pk}/"))
+                    page.get_by_role("link", name="Back to graph").press("Enter")
+                    expect(record).to_be_visible()
+                    page.get_by_role("link", name="Back to dates").press("Enter")
+                    day.press("Enter")
+                    page.get_by_role("link", name="Inspect citation").press("Enter")
+                    expect(page.locator("#citation")).to_have_text(self.message.title)
+                    expect(page.locator("#citation")).to_be_focused()
+                    back = page.get_by_role("link", name="Back to group", exact=True)
+                    target = back.get_attribute("href")
+                    self.assertTrue(target.endswith(f"#record-{self.message.pk}"))
+                    edge = page.locator('#graph a[aria-current="true"]').get_attribute(
+                        "id"
+                    )
+                    page.get_by_role("link", name="Open original", exact=True).press(
+                        "Enter"
+                    )
+                    page.wait_for_url(re.compile(f"/text-message/{self.message.pk}/"))
+                    page.get_by_role("link", name="Back to graph").press("Enter")
+                    expect(page.locator(f"#{edge}")).to_be_focused()
+                    expect(back).to_have_attribute("href", target)
+                    page.get_by_role("link", name="Close citation").press("Enter")
+                    expect(page.locator("#citation")).to_have_count(0)
+                    expect(page.locator(f"#{edge}")).to_be_focused()
+                    pager = page.get_by_role("navigation", name="Graph pages")
+                    pager.get_by_role("link", name="Next").press("Enter")
+                    expect(pager).to_contain_text("Page 2 of")
+                    page.reload()
+                    expect(back).to_have_attribute("href", target)
+                    back.press("Enter")
+                    expect(page).to_have_url(self.live_server_url + target)
+                    expect(record).to_be_visible()
+                    expect(page.locator(".graph-as-list")).to_be_visible()
+
+    def test_shared_originals_keyboard_across_finding_pages(self):
+        for engine in self.engines:
+            for scripts in (True, False):
+                with (
+                    self.subTest(engine=engine, scripts=scripts),
+                    self.browser_page(engine, java_script_enabled=scripts) as (_, page),
+                ):
+                    self.authenticate(page, self.viewer)
+                    if not scripts:
+                        page.set_viewport_size({"width": 390, "height": 844})
+                    page.goto(self.url("core:analysis:graph", case_id=self.case.pk))
+                    page.get_by_role("link", name="Shared originals", exact=True).press(
+                        "Enter"
+                    )
+                    choices = page.get_by_role(
+                        "checkbox", name=re.compile(self.message.title)
+                    )
+                    expect(choices.first).to_be_visible()
+                    choices.first.press("Space")
+                    expect(choices.first).to_be_checked()
+                    if scripts:
+                        self.capture_layouts(page, engine, "shared-choose")
+                    page.get_by_role("button", name="Next", exact=True).press("Enter")
+                    expect(
+                        page.get_by_text("1 selected on other pages", exact=False)
+                    ).to_be_visible()
+                    choices.first.press("Space")
+                    expect(choices.first).to_be_checked()
+                    page.get_by_role("button", name="Compare findings").press("Enter")
+                    expect(
+                        page.get_by_text("1 shared original", exact=True)
+                    ).to_be_visible()
+                    citations = page.get_by_role(
+                        "link", name=re.compile("Inspect citation to")
+                    )
+                    expect(citations).to_have_count(2)
+                    if scripts:
+                        page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                        self.capture_layouts(page, engine, "shared-results-dark")
+                        if engine == "chromium":
+                            page.emulate_media(forced_colors="active")
+                            self.capture(page, engine, "shared-contrast")
+                            page.emulate_media(forced_colors="none")
+                    picked = citations.last
+                    link_id = picked.get_attribute("id")
+                    picked.press("Enter")
+                    expect(page.locator("#citation")).to_have_text(self.message.title)
+                    expect(page.locator(f"#{link_id}")).to_have_attribute(
+                        "aria-current", "true"
+                    )
+                    page.get_by_role("link", name="Open original", exact=True).press(
+                        "Enter"
+                    )
+                    page.wait_for_url(re.compile(f"/text-message/{self.message.pk}/"))
+                    page.get_by_role("link", name="Back to graph", exact=True).press(
+                        "Enter"
+                    )
+                    expect(page.locator("#citation")).to_have_text(self.message.title)
+                    page.get_by_role("link", name="Back to shared originals").press(
+                        "Enter"
+                    )
+                    expect(picked).to_be_visible()
+                    self.assertEqual(urlsplit(page.url).fragment, link_id)
+                    page.get_by_role("link", name="Change findings").press("Enter")
+                    expect(choices.first).to_be_checked()
+
     def test_graph_shared_photo_keyboard_and_return(self):
         photo, inputs, items = graph_photo(self.case)
         run = AnalysisRun.objects.create(

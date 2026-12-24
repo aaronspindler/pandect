@@ -40,6 +40,7 @@ def citation_link(url, origin, case_id, label):
         destination.view_name
         not in {
             "core:evidence:detail",
+            "core:analysis:graph",
             "core:analysis:detail",
             "core:analysis:sighting_detail",
             "geo:trip_detail",

@@ -152,6 +152,94 @@ the original reader and show that their bytes were not checked in the graph.
 An unreadable or changed file leaves the saved citation visible with **Retry
 source**. Browsing starts no analysis or hosted search.
 
+#### Shared originals
+
+Open **Shared originals** and select two to 24 findings. **Previous** and
+**Next** carry choices between finding pages. **Compare findings** checks
+the full selection, including citations beyond the first three per finding.
+It puts originals cited by multiple selected findings first. The totals
+cover every results page. Multiple references from one finding count once
+for that original. Choose a citation to inspect its precise version,
+passage, region or row, then **Back to shared originals** to return.
+When one source has several cited passages, follow each character range,
+extraction row or recording interval under **Cited passages**. These links
+are paged in groups of six. **Back to graph** returns to the same group of
+passages. A message lead must match its first quotation and every cited
+message range before it can contribute to the comparison.
+
+A file and a passage extracted from it refer to one original. A call and
+its additions have separate identities. Separate acquisitions keep separate
+links even when a checksum matches elsewhere in the selection. **Matching
+checksum** flags possible copies across all pages. It compares retained
+checksums, including the audio digest for a recording. A source count cannot
+establish independent accounts. This check does not inspect email parts or
+infer dependencies from similar wording. Use source comparison for separate
+review. An unavailable citation blocks the comparison. Choose current findings
+again if access, source eligibility or the latest run changes.
+
+#### Case groups and group list
+
+Use **Case groups** for a branching view or **Group list** for compact rows.
+Both use the same active originals and current, visible findings as the
+citation reader. Pandect checks findings across all pages in batches. The
+total counts an original once, even if several findings cite it or you can
+open it through multiple groups. A citation to an attachment counts toward
+its parent call. **Inspect citation** opens a specific verified reference.
+**Back to group** returns to the same original, date and page, even after
+you switch sources, retry a citation or return from the original reader.
+
+- **Conversations** includes direct person pairs across channels and separate
+  imported conversations. Instagram threads use their saved identity across
+  JSON pages. Other imports keep named sessions and native threads separate
+  within their source export. Long session names are shortened for display.
+  Grouping uses the entire name. The same label in two exports never merges them.
+- **Vehicles** includes active reported observations outside trips. Open the
+  observation or follow **Source row** to the retained import review.
+  A linked [miTrail GPS position](vehicle-location-imports.md#link-a-mitrail-detailed-history-export)
+  keeps its separate CSV row and original.
+- **People** counts recorded communication roles, person observations and
+  explicit writing attributions. Multiple attributed passages in one original
+  count once per person. People and vehicles with no active originals stay
+  selectable and show zero.
+- **Places** keeps each observation and each investigator
+  assertion separate, even at identical coordinates. An address estimate
+  used in a finding is labelled separately from a reported position.
+- **Unlinked** groups remaining active items by evidence type. Visible
+  citations, saved participant links and conversation or vehicle sources
+  take originals out of this list. Messages stay with their conversation.
+
+Open a conversation or vehicle to see dates first. Recorded instants use
+your display timezone. Date-only messages keep their source day. An hour or
+minute stays at the supplied precision, including compact timestamps. The
+graph flags offsets that disagree with the export timezone. Estimated times
+are labelled. **Unknown date** keeps unplaced originals accessible.
+Original and cited counts are distinct from the grouped message count.
+[Transcript copy and match rules](evidence.md#reading-conversations) govern
+person pairs. Each original keeps its own date, so a match across days can
+appear on both days while counting once in the conversation. Open individual
+originals to inspect their citations, even when the transcript groups them.
+For a message with more than three exports, **More export references** opens
+its full paged source history.
+
+Each view shows up to 25 groups, dates or originals per page. Back links
+restore the relevant page. A grouped message can span pages or dates. Its
+label shows how many of its originals appear on this page. Counts reflect
+the current case and can change with review, archival or new evidence.
+
+Pandect checks citation eligibility locally in batches and counts dates and
+participant roles in PostgreSQL. Shared originals and both group views share a three-second query
+budget and limits of 36 requests per account, 72 per case and 144 per
+installation each minute. Each request supports up to 10,000 current findings,
+distinct cited originals, entries in a roster or group list, and grouped
+message members per conversation. Conversation groups allow 4 MiB of UTF-8
+session names and native thread IDs in total, counted once per distinct
+group in each export. A session name over the import limit of 131,072
+characters also stops grouping. Shared originals checks up to 10,000
+citations in the selected findings. Ordinary originals can exceed that number.
+If grouping exceeds a limit, Pandect withholds the totals and offers
+**Finding citations**. After a processing limit, the same account can try
+grouping that case again in one minute.
+
 ### Repeated identifiers
 
 **Findings → Repeated identifiers** groups exact candidate emails, phones,

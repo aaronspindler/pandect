@@ -19,6 +19,7 @@ from django.db.models import (
 )
 from django.db.models.functions import Cast, Greatest, StrIndex, Substr
 from django.http import Http404
+from django.utils import timezone
 
 from core.analysis.address_estimates import address_estimate
 from core.analysis.catalogue_policy_v1 import (
@@ -373,13 +374,18 @@ def resolved_findings(case, findings, *, with_content=False, references_only=Fal
         passage_runs.update(
             run.pk for run in runs.values() if needs_passage_content(run.operation)
         )
+    # Include the parent export in graph eligibility, even for indirect inputs.
+    through = timezone.now() if references_only else None
     cache_options = {
         "with_content": with_content,
         "active_only": True,
         "check_files": with_content,
+        "through": through,
     }
     page_cache = SourceResolutionCache(case, **cache_options)
-    passage_cache = SourceResolutionCache(case, active_only=True, check_files=False)
+    passage_cache = SourceResolutionCache(
+        case, active_only=True, check_files=False, through=through
+    )
     try:
         page_cache.prepare(
             [

@@ -105,20 +105,22 @@ def from_snapshot(case, members):
     )
 
 
+def export_session_name(context):
+    """Preserve separately named chats in one retained export."""
+    name = KeyTextTransform("Chat Session", KeyTransform("raw_fields", context))
+    return Coalesce(name, Value(""), output_field=CharField())
+
+
 def _party_keys(rows, operation):
     if operation == "senders":
         return rows, ("sender_id",)
     # The export identifies the provenance. Distinct named sessions or native
     # threads within one export must remain distinguishable.
-    chat_name = KeyTextTransform(
-        "Chat Session",
-        KeyTransform("raw_fields", "communication_context__source_context"),
-    )
     rows = rows.annotate(
         session_name=Case(
             When(
                 group_source__isnull=False,
-                then=Coalesce(chat_name, Value(""), output_field=CharField()),
+                then=export_session_name("communication_context__source_context"),
             ),
             default=Value(""),
             output_field=CharField(),
