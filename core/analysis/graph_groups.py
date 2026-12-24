@@ -11,7 +11,15 @@ from uuid import uuid5
 from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.db.models import Count, F, Q, Window
-from django.db.models.functions import Coalesce, Greatest, Least, RowNumber, TruncDate
+from django.db.models.functions import (
+    Coalesce,
+    Collate,
+    Greatest,
+    Least,
+    Left,
+    RowNumber,
+    TruncDate,
+)
 from django.http import Http404, HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
@@ -27,6 +35,7 @@ from core.usage_budget import reserve_request
 from geo.models import PointOfInterest, active_mitrail_gps_links
 from people.choices import record_labels
 from people.models import Person
+from phone.analysis.deterministic.imessage import MAX_FIELD_CHARS
 from phone.conversations import conversation_url, pair_messages
 from phone.grouped_transcript import GroupedTranscript
 from phone.instagram_navigation import (
@@ -47,6 +56,7 @@ from vehicle.models import Vehicle
 
 PAGE_SIZE = 25
 MAX_GRAPH_ITEMS = 10_000
+MAX_GROUP_KEY_BYTES = 4 * 1024 * 1024
 SECTIONS = {
     "conversations": "Conversations",
     "vehicles": "Vehicles",
@@ -169,19 +179,24 @@ def _conversations(case, messages, cited, selected):
         .values(
             "source_document_id",
             "source_document__title",
-            "session",
-            "native_thread_id",
+            # Compare exact keys without a locale sort of long Unicode names.
+            # Fetch one extra character so oversized values fail instead of merging.
+            session=Collate(Left("session", MAX_FIELD_CHARS + 1), "C"),
+            thread=Collate("native_thread_id", "C"),
         )
         .annotate(
             total=Count("message_id"),
             cited=Count("message_id", filter=Q(message_id__in=cited)),
         )
     )
-    # Imported session names can be large. Read a small batch, use the
-    # full name for identity, and retain it only for the selected thread.
-    for row in groups.iterator(chunk_size=16):
+    # Charge each distinct export key before JSON escaping and hashing.
+    remaining = MAX_GROUP_KEY_BYTES
+    for row in groups.iterator(chunk_size=8):
         pk = row["source_document_id"]
-        session, thread = row["session"], row["native_thread_id"]
+        session, thread = row["session"], row["thread"]
+        remaining -= len(session.encode()) + len(thread.encode())
+        if remaining < 0 or len(session) > MAX_FIELD_CHARS:
+            raise AnalysisError("graph_budget_exhausted")
         # Keep source-supplied names out of URLs and logs.
         identifier = uuid5(pk, json.dumps([session, thread]))
         key = f"group:{identifier}"

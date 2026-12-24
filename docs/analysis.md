@@ -230,7 +230,10 @@ participant roles in PostgreSQL. Shared originals and both group views share a t
 budget and limits of 36 requests per account, 72 per case and 144 per
 installation each minute. Each request supports up to 10,000 current findings,
 distinct cited originals, entries in a roster or group list, and grouped
-message members per conversation. Shared originals checks up to 10,000
+message members per conversation. Conversation groups allow 4 MiB of UTF-8
+session names and native thread IDs in total, counted once per distinct
+group in each export. A session name over the import limit of 131,072
+characters also stops grouping. Shared originals checks up to 10,000
 citations in the selected findings. Ordinary originals can exceed that number.
 If grouping exceeds a limit, Pandect withholds the totals and offers
 **Finding citations**. After a processing limit, the same account can try

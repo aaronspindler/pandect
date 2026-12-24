@@ -1,5 +1,6 @@
 """Full graph counts, exact identities and bounded drill-downs."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -316,6 +317,42 @@ class GraphGroupTests(EvidenceViewTestMixin, TestCase):
             [record] = page.context["records"]
             actual.add(record["id"])
         self.assertEqual(actual, expected)
+
+    def test_export_group_budget_counts_distinct_utf8_keys_before_encoding(self):
+        doc = self.export()
+        session = "é" * 256
+        for i, thread in enumerate(("東", "東", "西"), 1):
+            self.context(
+                self.message(group_source=doc, recipient=None),
+                doc,
+                source_row=i,
+                native_thread_id=thread,
+                source_context={"raw_fields": {"Chat Session": session}},
+            )
+        # Each distinct key uses 512 bytes for the session and 3 for its thread.
+        limit = "core.analysis.graph_groups.MAX_GROUP_KEY_BYTES"
+        with patch(limit, 1030):
+            self.assertEqual([g.total for g in self.graph().context["groups"]], [2, 1])
+        with (
+            patch(limit, 1029),
+            patch("core.analysis.graph_groups.json", wraps=json) as encoder,
+        ):
+            blocked = self.client.get(self.url_graph, {"view": "list"})
+        self.assertContains(blocked, "Case totals unavailable", status_code=503)
+        self.assertNotContains(blocked, "active original", status_code=503)
+        self.assertEqual(encoder.dumps.call_count, 1)
+
+    def test_oversized_retained_session_is_never_hashed_as_a_prefix(self):
+        doc = self.export()
+        self.context(
+            self.message(group_source=doc, recipient=None),
+            doc,
+            source_context={"raw_fields": {"Chat Session": "x" * 131_073}},
+        )
+        with patch("core.analysis.graph_groups.uuid5") as identifier:
+            blocked = self.client.get(self.url_graph, {"view": "groups"})
+        self.assertContains(blocked, "Case totals unavailable", status_code=503)
+        identifier.assert_not_called()
 
     def test_explicit_attributions_count_a_single_original_across_spans(self):
         item = self.text()
