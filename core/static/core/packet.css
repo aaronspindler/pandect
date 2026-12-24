@@ -13,6 +13,15 @@
 }
 
 .packet-exhibit legend { padding-inline:.5rem; font-weight:600; }
+.packet-private { max-width:42rem; overflow-wrap:anywhere; }
+.packet-private .packet-exhibit { background:var(--background); }
+.packet-context { white-space:pre-wrap; line-height:1.7; }
+.packet-context del { text-decoration:line-through; }
+.packet-private code { font-size:.875rem; }
+.packet-confirm { flex-basis:100%; }
+.packet-walkthrough { margin-inline:auto; }
+.packet-walkthrough .packet-excerpt { font-size:clamp(1.125rem, 2vw, 1.5rem); }
+@media print { .packet-private, .packet-confirm { display:none; } }
 .packet-preview nav { border-block:1px solid var(--divider); padding-block:1rem; margin-block:1.5rem; }
 .packet-preview nav a { display:inline-flex; min-height:44px; align-items:center; }
 .packet-preview .packet-excerpt {

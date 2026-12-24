@@ -80,6 +80,54 @@ class Case(models.Model):
         super().save(*args, **kwargs)
 
 
+class BriefRevision(models.Model):
+    """A private investigator draft, optionally issued after disclosure review."""
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    case = models.ForeignKey(
+        Case, on_delete=models.CASCADE, related_name="brief_revisions"
+    )
+    brief_id = models.UUIDField(default=uuid4, editable=False)
+    number = models.PositiveIntegerField()
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    reviewed_at = models.DateTimeField(null=True)
+    title = models.CharField(max_length=160)
+    cutoff = models.DateField()
+    conclusion = models.TextField(max_length=6000)
+    questions = models.TextField(max_length=3000, blank=True)
+    exhibits = models.JSONField(default=list)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["case", "brief_id", "number"], name="case_brief_revision_number"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(number__gte=1), name="case_brief_positive_revision"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(reviewed_at__isnull=True, reviewed_by__isnull=True)
+                | models.Q(reviewed_at__isnull=False, reviewed_by__isnull=False),
+                name="case_brief_review_attribution",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Case brief {self.brief_id} · Revision {self.number}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError("Save changes as a new brief revision.")
+        kwargs["force_insert"] = True
+        super().save(*args, **kwargs)
+
+
 class CaseActivity(models.Model):
     """Committed collection revisions. Domain writes advance these in PostgreSQL."""
 

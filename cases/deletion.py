@@ -159,6 +159,7 @@ def case_deletion_review(case):
         "cases.deletion",
         (case.pk, case.owner_id, case.name, case.description, counts, versions),
         (
+            ("brief_revision_count", case.brief_revisions, ("reviewed_at",)),
             ("collaborator_count", case.memberships, ("user_id", "role")),
             ("pending_invitation_count", pending, ("role", "expires_at")),
             (

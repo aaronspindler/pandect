@@ -5,6 +5,10 @@ FIELDS = {
     "cases.case": (
         "id owner_id created_at name description updated_at reporting_timezone"
     ),
+    "cases.briefrevision": (
+        "id case_id brief_id number author_id created_at reviewed_by_id reviewed_at "
+        "title cutoff conclusion questions exhibits"
+    ),
     "people.person": (
         "id case_id first_name last_name phone_number email address notes "
         "created_at updated_at"

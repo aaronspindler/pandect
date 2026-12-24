@@ -292,6 +292,25 @@ class EvidencePacketTests(EvidenceViewTestMixin, TestCase):
         ):
             self.assertNotContains(response, private)
 
+    def test_review_binds_source_order_even_for_identical_paraphrases(self):
+        self.login("editor")
+        url = self.url("packet_review")
+        data = {
+            "action": "preview",
+            "selection": self.prepare(self.text(), self.text()),
+            "title": "Review copy",
+            **self.exhibit(1),
+            **self.exhibit(2),
+        }
+        preview = self.client.post(url, data)
+        changed = data | {
+            "action": "brief",
+            "review": preview.context["review"],
+            "exhibit-1-number": 2,
+            "exhibit-2-number": 1,
+        }
+        self.assertContains(self.client.post(url, changed), "The packet changed.")
+
     def test_selection_spans_searches_and_can_be_reordered(self):
         first = self.text()
         second = TextEvidence.objects.create(

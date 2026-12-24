@@ -89,6 +89,27 @@ reference. Number each exhibit, enter the disclosure copy, and remove sensitive
 details as needed. Mark it as supporting, contrary or unresolved. The packet
 chronology uses the dates you enter and puts undated exhibits last.
 
+Choose **Investigator paraphrase** for your description of an original.
+For retained text or a written message of up to one million characters,
+choose **Direct quotation** for exact words or **Redacted passage** for
+exact words separated by `[redacted]`. Mark one to eight nonempty gaps.
+The full quoted span, including gaps, can cover up to 12,000 characters.
+The disclosure field accepts 6,000 characters. If words repeat, enter their
+first character number, counting from one in the retained original. Check
+each gap and add wording when a later passage could match more than once.
+Line endings match as a browser text field represents them. The private
+review counts positions in the retained original.
+
+Before confirming a quotation, check **Private quotation review**. It
+identifies the version, selected characters, omitted text and recorded
+sender, source or investigator attribution when available. Highlights show
+included words. Strikethrough shows the withheld gaps. The review shows up
+to 600 surrounding characters on each side. Open the original at the exact
+passage to read further. Check denials, changes of speaker, currencies and
+later corrections. An exact match alone cannot establish faithful meaning.
+If the source, attribution or selected span changes, review it again.
+Only the disclosure fields and selected checksums go into the download.
+
 Preview the complete packet, then download the self-contained HTML. The file
 opens offline. To print or save as PDF, turn off browser headers and footers
 in the print dialog. The text-only packet contains the reviewed titles, roles,
@@ -109,6 +130,74 @@ archived or unavailable source requires a fresh selection and preview. The
 editor keeps submitted drafts for the remaining unchanged sources.
 Check the numbering and preview again before downloading. Once downloaded, the file is
 outside Pandect's access controls.
+
+### Case briefs
+
+Open **Case overview → Reports → Case briefs**. Owners and editors can choose
+active originals through the packet picker, including **Important originals
+only**. Add selected sources, then choose **Use selected originals in a case
+brief**. To work from a reviewed finding, claim comparison or selected Evidence
+chat answer, choose **Use original in a case brief** beside a resolved citation,
+or open the cited original and choose **More → Use in a case brief**.
+Check the exact wording and its context. The brief never copies a generated
+answer, finding, private note or full original automatically. All these steps
+work with external services disabled. The picker starts in local-only mode.
+Clearing filters keeps that choice. Call attachments have separate checksums
+and cannot be selected as packet originals. A call record covers the call
+itself, excluding its attached recording or transcript.
+
+From a packet preview, **Use reviewed exhibits in a brief** carries over the
+exhibit order, citations, wording choices, redactions and selected checksums.
+Confirm any quotations in context first. This opens an unsaved draft. Check
+the context again before issuing a saved draft. The brief keeps a fingerprint
+of the reviewed passage and attribution. It rebuilds the private context
+from the current original, without saving the surrounding or withheld words
+as part of the exhibit.
+
+Start a new brief or add to an existing one. Enter the date your review covers,
+your interpretation and any open questions. The cutoff is an investigator
+statement about coverage. Verify the dates and gaps yourself. Select up to
+12 different originals. For each, identify a page, message or time, mark
+supporting, contrary or unresolved material, and enter the excerpt with the
+redactions needed for disclosure. A checksum is optional and refers to the
+original. Save a draft before choosing additional originals.
+
+Case members can inspect the saved history. Each save creates an attributed
+revision. If another investigator saves or issues the draft first, compare
+your entries with the latest revision before saving again. Open the private
+references to check source versions. Check the disclosure preview and **Issue
+reviewed revision** to record your review. An owner or editor can open any
+issued revision from history and explicitly download that revision as an
+offline HTML packet. Names of authors and reviewers, private links and review
+times stay in the case. Redact names entered in disclosure fields yourself.
+
+On an issued revision, case members can select supporting and contrary
+exhibits and choose **Start walkthrough**. Only the current selected excerpt
+and its disclosure details appear. **Next excerpt** and **Previous excerpt**
+follow exhibit order. An unknown or disputed date stays unplaced. **Open
+private original** leaves the presentation and can reveal withheld material.
+Stop presenting before following it or ending the walkthrough. **Back to
+walkthrough** returns to the selected step. These keyboard-accessible pages
+work without JavaScript or external services and require access to the local
+Pandect server. Each step and each private source link rechecks case access
+and the reviewed source versions when opened.
+
+Selecting sources and opening the editor check the active versions. Briefs
+can cite up to 16 MiB of files in total. Save, preview, issue, download and
+walkthrough requests share one five-second verification budget across the
+selected files. Pandect checks recorded sizes and checksums in chunks. If
+verification is busy or runs out of time, retry. If the files exceed the
+limit, remove a file or split the selection across briefs. The original
+files remain in the case.
+A changed, archived, missing or deleted exhibit blocks disclosure and the
+walkthrough. A changed quotation or attribution also blocks them. Its reference
+stays in history. If a source becomes unavailable while you edit, copy the
+submitted fields from the form before leaving. They remain unsaved. Restore
+or reselect the source and review fresh wording, or explicitly remove it in a
+new revision. Earlier copies remain unchanged. As with other packets, downloaded
+copies are outside Pandect's access controls. Whole-case transfers include the
+private drafts, review history and unavailable references. Request auditing
+can retain submitted form bodies.
 
 ## Investigator workflow
 

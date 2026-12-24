@@ -1,0 +1,21 @@
+{% if quotations %}
+<section class="packet-private" aria-labelledby="context-heading">
+  <h2 id="context-heading">Private quotation review</h2>
+  <p>The copy includes the highlighted words. Surrounding text and struck-through words stay private. Check the disclosure preview below for the complete copy.</p>
+  <p>Check the speaker, denials, nested quotations, currencies and later corrections. A word-for-word match cannot establish meaning.</p>
+  {% for number,quote in quotations %}
+    <section class="packet-exhibit" aria-labelledby="context-{{ number }}">
+      <h3 id="context-{{ number }}">Exhibit {{ number }} in context</h3>
+      {% for label in quote.labels %}<p>{{ label }}</p>{% endfor %}
+      <p class="packet-context">{{ quote.before }}{% for piece in quote.pieces %}{% if piece.gap %}<del>{{ piece.gap }}</del>{% endif %}<mark>{{ piece.text }}</mark>{% endfor %}{{ quote.after }}</p>
+      <p>Included characters {% for piece in quote.pieces %}{{ piece.first }}–{{ piece.last }}{% if not forloop.last %}, {% endif %}{% endfor %} · Omitted before {{ quote.preceding }} · Omitted after {{ quote.following }}</p>
+      {% if quote.clipped %}<p class="notice">Only nearby wording is shown. Check the full sentence and surrounding material in the original.</p>{% endif %}
+      <p>Source version <code>{{ quote.version }}</code></p>
+      <a class="record-link" href="{{ quote.url }}" target="_blank" rel="noopener">Check passage in original (opens in a new tab)</a>
+    </section>
+  {% endfor %}
+</section>
+{% endif %}
+{% partialdef confirm %}
+<label class="field-checkbox packet-confirm"><input type="checkbox" name="checked_context" required> I checked the quotations in context, including attribution, omissions and redactions.</label>
+{% endpartialdef %}

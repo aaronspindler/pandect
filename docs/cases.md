@@ -177,6 +177,13 @@ Permanent evidence deletion removes affected marks and notes in the reviewed
 inventory. Whole-case
 deletion removes all case marks and notes.
 
+### Case briefs
+
+Use [Case briefs](evidence.md#case-briefs) under Reports on the case overview
+to prepare a handoff. Case members can read revision history. Owners and
+editors save, issue and download reviewed copies. Whole-case transfers and case
+deletion include all saved revisions.
+
 ## Case settings
 
 **Case settings** opens with **Case details**, where owners can edit the

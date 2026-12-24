@@ -540,6 +540,13 @@ class ChatViewTests(EvidenceViewTestMixin, TestCase):
         important = reverse("core:important:list", args=[self.case.pk])
         response = self.client.get(reply)
         self.assertContains(response, "Reference 1")
+        handoff = re.search(
+            r'href="([^"]+)">Use original in a case brief</a>', response.text
+        )
+        self.assertIsNotNone(handoff)
+        selected = self.client.get(unescape(handoff[1]))
+        self.assertContains(selected, "Start a new brief")
+        self.assertNotContains(selected, "A witness supplied the original.")
         match = re.search(r'href="([^"]+)" aria-label="Reference 1:', response.text)
         self.assertIsNotNone(match)
         original_url = unescape(match[1])

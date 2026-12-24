@@ -13,6 +13,7 @@ from cases.deletion import (
     collected_querysets,
     outside_case,
 )
+from cases.models import BriefRevision
 from core.analysis.operations import OPERATIONS
 from core.evidence.deletion_plan import CASE_CONFLICT, bounded_rows
 from core.evidence.types import KIND_LABELS, KINDS
@@ -337,6 +338,25 @@ def _inventory_retained_references(plan, roots, runs, add_entry):
     evidence_keys = {
         (root_kind, obj.pk) for root_kind, objects in roots.items() for obj in objects
     }
+    refs = {f"{kind}:{pk}" for kind, pk in evidence_keys}
+    revisions = BriefRevision.objects.filter(case_id=item.case_id)
+    collector.check_rows(revisions)
+    for revision in revisions.only(
+        "title", "number", "exhibits", "reviewed_at"
+    ).iterator(chunk_size=8):
+        for exhibit in revision.exhibits:
+            if exhibit["ref"] in refs:
+                add_entry(
+                    {
+                        "action": "Retain unavailable reference",
+                        "type": "Case brief exhibit",
+                        "name": f"{revision.title} · Revision {revision.number}",
+                        "id": str(revision.pk),
+                        "reviewed_at": revision.reviewed_at,
+                        "reference": exhibit["ref"],
+                        "version": exhibit["version"],
+                    }
+                )
     for root_kind, objects in roots.items():
         citations = SherlockReview.objects.filter(
             evidence_kind=root_kind, evidence_id__in=[obj.pk for obj in objects]

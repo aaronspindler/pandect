@@ -9,6 +9,9 @@
       {% if source.derived %}<span class="muted">{{ source.derived_label }}</span><a href="{% citation_link source.original_url finding_citation_origin case.pk 'Back to finding' %}">Open original</a>{% endif %}
       {% for passage in source.audio_passages %}{% if not forloop.first %}<a href="{% citation_link passage.url finding_citation_origin case.pk 'Back to finding' %}">Open recording at {{ passage.start }}–{{ passage.end }} seconds</a>{% endif %}{% endfor %}
       {% include 'core/analysis/citation_context_link.html' with link=source.context_link %}
+      {% if focused_finding and can_edit %}{% brief_source_url case source as brief_url %}
+        {% if brief_url %}<a href="{{ brief_url }}">Use original in a case brief</a>{% endif %}
+      {% endif %}
     </div>
     {% if source.original %}
       <p class="muted">{{ source.kind_label }}{% if source.original.original_filename and source.original.original_filename != source.attachment_label %} · {{ source.original.original_filename }}{% endif %}{% if source.reported_source and source.reported_source != source.label %} · {{ source.reported_source }}{% endif %}</p>

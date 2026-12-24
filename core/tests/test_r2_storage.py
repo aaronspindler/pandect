@@ -12,8 +12,10 @@ from django.core.files.base import ContentFile
 from django.http import HttpResponse
 from django.test import AsyncRequestFactory, RequestFactory, SimpleTestCase
 
+from core.analysis.errors import AnalysisError
 from core.evidence.responses import file_download
 from core.r2_storage import PrivateR2Storage
+from core.storage import verify_file_contents
 from document.models import DocumentEvidence
 
 KEY = "evidence/cases/case/imageevidence/media"
@@ -69,6 +71,23 @@ class PrivateR2StorageTests(SimpleTestCase):
             self.storage.path(KEY)
         with self.assertRaises(NotImplementedError):
             self.storage.url(KEY)
+
+    def test_verification_bounds_spooling_even_if_the_object_was_replaced(self):
+        record = DocumentEvidence(case_id=uuid4(), byte_size=5)
+        record.file.name = f"evidence/cases/{record.case_id}/documentevidence/proof"
+        record.file.storage = self.storage
+        remote = ObjectResponse(b"larger", content_length=6)
+        with (
+            patch("core.r2_storage.monotonic", return_value=8),
+            patch("core.storage.monotonic", return_value=8),
+            patch("core.r2_storage._read_opener.open", return_value=remote) as request,
+            patch.object(remote, "read1") as read,
+            self.assertRaisesMessage(AnalysisError, "source_unavailable"),
+        ):
+            verify_file_contents(record, record.case_id, deadline=10)
+        self.assertEqual(request.call_args.kwargs["timeout"], 2)
+        read.assert_not_called()
+        self.assertTrue(remote.closed)
 
     def test_download_head_uses_retained_metadata_without_storage_io(self):
         request = RequestFactory().head("/download/")
