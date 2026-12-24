@@ -88,6 +88,13 @@ ingress and deployment.
 
 `make security-check` needs advisory-service internet access. It uses pip-audit
 on the hash-locked Python graph, including developer dependencies.
+[Pillow’s ImageMath advisory](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9)
+warns only when it is the sole finding on Pillow 13.0.0 and pip-audit lists no
+fixed version. Pandect does not use ImageMath and Ruff rejects imports of
+both the public and native modules. A listed fix, another finding or an
+incomplete audit fails the check. Once a fixed release is available, upgrade
+Pillow and remove this exception and the temporary import restrictions.
+
 For the Cloudflare Worker, follow the [local checks](cloudflare-agent.md#configure-the-private-route).
 
 ## Repository hygiene
