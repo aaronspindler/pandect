@@ -658,6 +658,9 @@ Deleting either source of a [date review](chronology.md#review-possible-event-da
 removes the dependent decision. An earlier decision stays historical.
 Passage author assignments follow the source through deletion. A retained
 assignment can block deletion of the person it identifies.
+[Working sets](cases.md#working-sets) keep unavailable references after
+permanent deletion. The inventory includes each affected set and position,
+including those referring to findings on the deleted source.
 The inventory includes Evidence Chat turns that used a deleted source, result,
 review reason or note, plus follow-ups, match rows and related Important marks
 and notes. Pandect follows citations of notes on those replies into other

@@ -268,6 +268,8 @@ def capture(case, *, records=None):
                 for name in MESSAGE_MEDIA_FIELDS:
                     if wire[name] is None:
                         wire.pop(name)
+            if label == "core.savedselection" and not row.working_set:
+                wire.pop("working_set")
             if label == TEXT_MESSAGE and row.voice_note_id is None:
                 wire.pop("voice_note_id")
             if label == SHERLOCK_SCAN and row.status in ACTIVE_SCAN_STATUSES:

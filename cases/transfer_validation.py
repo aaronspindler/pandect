@@ -214,6 +214,8 @@ class _DiskModelRows:
 
 
 def _make_instance(label, fields, record, actors):
+    if label == "core.savedselection" and "working_set" not in record:
+        record = dict(record, working_set=False)
     return record_model(label)(
         **{
             field.attname: _field_value(field, record.get(field.attname), actors)
@@ -259,6 +261,8 @@ def _instances(graph, actors, files):
         allowed_names = [names]
         if label == MESSAGE_ATTACHMENT:
             allowed_names.append(names - MESSAGE_MEDIA_FIELDS)
+        elif label == "core.savedselection":
+            allowed_names.append(names - {"working_set"})
         elif label == TEXT_MESSAGE:
             allowed_names.append(names - {"voice_note_id"})
         relations = [

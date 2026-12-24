@@ -116,6 +116,32 @@ existing case if it remains accessible. A case package is sensitive. Server
 expiry limits download and staging access. The package and recovery code you
 download remain usable until you dispose of them.
 
+### Working sets
+
+Open **Case overview → Case records → Working sets** or follow **Working sets**
+from **Important items**. All case members can read these ordered lists.
+Owners and editors can create a named set, rename it or change its order.
+Names are unique within the case, ignoring capitalization.
+
+Choose **More → Add to working set** on an active original or **Add to working
+set** on a finding with available citations. Choose a set or create one with
+that item. One item can belong to several sets. Each set holds up to 500
+distinct items. A **Full** set stays visible. If the last place fills while
+you choose, the picker keeps the source open so you can choose another set.
+**Move up** and **Move down** work across pages. Concurrent additions keep the
+latest order and skip duplicates. If another edit changes the list before a
+rename, move or removal, review the refreshed list first.
+
+Open a title for the original or the exact saved finding. **Open original**
+follows the finding’s first citation. **Back to working set** restores the
+page. Archived and unavailable sources keep their place without revealing
+their content. Restoring an eligible original makes its link available again.
+Removing an item or an entire set leaves sources, reviews, marks and dated
+notes intact. A case transfer containing working sets requires a destination
+that supports them. Earlier selections remain separate and unchanged.
+Transfers preserve both older flat references and saved source or finding
+snapshots, including references to unavailable originals.
+
 ### Important items
 
 Owners and editors can **Mark important** beside Findings on active evidence,

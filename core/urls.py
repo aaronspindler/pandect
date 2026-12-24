@@ -7,4 +7,5 @@ urlpatterns = [
     path("evidence/", include("core.evidence.urls")),
     path("analysis/", include("core.analysis.urls")),
     path("important/", include("core.important.urls")),
+    path("working-sets/", include("core.working_sets.urls")),
 ]
