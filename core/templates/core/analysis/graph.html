@@ -60,7 +60,7 @@
   <section class="graph-reader" aria-labelledby="citation">
     <div class="section-header">
       <h2 id="citation" data-workspace-anchor-focus tabindex="-1">{{ reader.source_title }}</h2>
-      <a class="icon-button" href="{% if shared_return %}{{ shared_return }}{% else %}?page={{ page.number }}#{{ reader.close_id }}{% endif %}" data-workspace-link aria-label="Close citation" title="Close citation">{% include 'ui/components/icon.html' with name='x' only %}</a>
+      <a class="icon-button" href="{% if shared_return %}{{ shared_return }}{% else %}{% querystring pages_query page=page.number %}#{{ reader.close_id }}{% endif %}" data-workspace-link aria-label="Close citation" title="Close citation">{% include 'ui/components/icon.html' with name='x' only %}</a>
     </div>
     {% if reader.attachment_label %}<p>{{ reader.attachment_label }}</p>{% endif %}
     <div class="actions">

@@ -344,6 +344,38 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(self.client.get(low["url"]), warning, count=2)
         self.assertContains(self.client.get(high["url"]), warning, count=1)
 
+    def test_group_return_survives_next_retry_and_previous_source(self):
+        inputs = snapshot_source_references(
+            self.case, [{"kind": "text", "id": self.text().pk} for _ in range(2)]
+        )
+        self.publish(
+            operation="entities",
+            inputs=inputs,
+            items=[{"label": "Meeting", "source_ids": [s["id"] for s in inputs]}],
+        )
+        first, second = self.groups()
+        origin = (
+            f"{self.graph}?view=list&section=conversations&group=pair:"
+            f"{self.person.pk}:{self.person.pk}&day=2026-01-01&page=2#record-{uuid4()}"
+        )
+        start = citation_link(
+            first["edges"][0]["url"], origin, self.case.pk, "Back to group"
+        )
+        reader = self.client.get(start).context["reader"]
+        with patch("core.analysis.graph.source_excerpt", side_effect=OSError):
+            unavailable = self.client.get(reader["next"])
+        self.assertContains(unavailable, "Retry source")
+        retry = self.client.get(unavailable.context["reader"]["retry_url"])
+        self.assertEqual(
+            retry.context["reader"]["edge"]["id"], second["edges"][0]["id"]
+        )
+        previous = self.client.get(retry.context["reader"]["previous"])
+        for response in (unavailable, retry, previous):
+            self.assertEqual(response.context.get("citation_back_url"), origin)
+            self.assertContains(response, "Back to group")
+            self.assertEqual(response.context["origin"].count("source_return="), 1)
+            self.assertNotContains(response, "Back to shared originals")
+
     def test_unreadable_or_changed_bytes_preserve_retriable_citation(self):
         self.publish()
         path = self.media_root / self.photo.file.name

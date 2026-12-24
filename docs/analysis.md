@@ -185,7 +185,8 @@ citation reader. Pandect checks findings across all pages in batches. The
 total counts an original once, even if several findings cite it or you can
 open it through multiple groups. A citation to an attachment counts toward
 its parent call. **Inspect citation** opens a specific verified reference.
-Use **Back to group** to return to the original in its group.
+**Back to group** returns to the same original, date and page, even after
+you switch sources, retry a citation or return from the original reader.
 
 - **Conversations** includes direct person pairs across channels and separate
   imported conversations. Instagram threads use their saved identity across

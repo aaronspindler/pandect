@@ -184,7 +184,7 @@ def _valid_passages(run, item, sources, cache):
     return True
 
 
-def _citation_url(case, page, finding, source, *, origin=""):
+def _citation_url(case, page, finding, source, *, origin, label):
     query = {"page": page.number} if page else {"view": "citation"}
     url = reverse(
         "core:analysis:graph",
@@ -192,7 +192,7 @@ def _citation_url(case, page, finding, source, *, origin=""):
         query=query | {"finding": finding.pk, "source": source.id},
         fragment="citation",
     )
-    return citation_link(url, origin, case.pk, "Back to shared originals")
+    return citation_link(url, origin, case.pk, label)
 
 
 def _passage_links(source, anchors):
@@ -483,6 +483,7 @@ def _shared_originals(request, case):
                 edge["finding"],
                 edge["source"],
                 origin=origin + "#" + edge["id"],
+                label="Back to shared originals",
             )
     return render(
         request,
@@ -516,11 +517,10 @@ def investigation_graph(request, case_id):
     selected = request.GET.get("finding")
     citation = request.GET.get("source")
     navigation = citation_navigation_context(request)
+    origin = navigation.get("citation_back_url", "")
     findings = _graph_findings(case)
-    origin = ""
     if view == "citation":
         findings = findings.filter(pk=_finding_id(selected or ""))
-        origin = navigation.get("citation_back_url", "")
     page = Paginator(findings, FINDINGS_PER_PAGE).get_page(request.GET.get("page"))
     groups = {}
     reader = None
@@ -545,6 +545,7 @@ def investigation_graph(request, case_id):
             None if view == "citation" else page,
             finding,
             origin=origin,
+            label=navigation.get("citation_back_label", ""),
         )
         for index in range(start, stop):
             source = sources[index]
@@ -601,12 +602,14 @@ def investigation_graph(request, case_id):
         | navigation
         | {
             "nav_section": "connections",
-            "shared_return": origin,
+            "shared_return": origin if view == "citation" else "",
             "groups": groups.values(),
             "reader": reader,
             "page": page,
             "unavailable": unavailable,
-            "pages_query": {},
+            "pages_query": {"source_return": request.GET["source_return"]}
+            if navigation
+            else {},
             "origin": reader["retry_url"] + "#" + reader["edge"]["id"]
             if reader
             else "",

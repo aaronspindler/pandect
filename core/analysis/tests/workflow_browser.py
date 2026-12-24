@@ -195,9 +195,30 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     day.press("Enter")
                     page.get_by_role("link", name="Inspect citation").press("Enter")
                     expect(page.locator("#citation")).to_have_text(self.message.title)
-                    page.get_by_role("link", name="Back to group", exact=True).press(
+                    expect(page.locator("#citation")).to_be_focused()
+                    back = page.get_by_role("link", name="Back to group", exact=True)
+                    target = back.get_attribute("href")
+                    self.assertTrue(target.endswith(f"#record-{self.message.pk}"))
+                    edge = page.locator('#graph a[aria-current="true"]').get_attribute(
+                        "id"
+                    )
+                    page.get_by_role("link", name="Open original", exact=True).press(
                         "Enter"
                     )
+                    page.wait_for_url(re.compile(f"/text-message/{self.message.pk}/"))
+                    page.get_by_role("link", name="Back to graph").press("Enter")
+                    expect(page.locator(f"#{edge}")).to_be_focused()
+                    expect(back).to_have_attribute("href", target)
+                    page.get_by_role("link", name="Close citation").press("Enter")
+                    expect(page.locator("#citation")).to_have_count(0)
+                    expect(page.locator(f"#{edge}")).to_be_focused()
+                    pager = page.get_by_role("navigation", name="Graph pages")
+                    pager.get_by_role("link", name="Next").press("Enter")
+                    expect(pager).to_contain_text("Page 2 of")
+                    page.reload()
+                    expect(back).to_have_attribute("href", target)
+                    back.press("Enter")
+                    expect(page).to_have_url(self.live_server_url + target)
                     expect(record).to_be_visible()
                     expect(page.locator(".graph-as-list")).to_be_visible()
 
