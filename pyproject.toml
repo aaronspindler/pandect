@@ -46,4 +46,8 @@ line-length = 88
 extend-exclude = ["**/migrations/*.py"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "DJ"]
+select = ["E", "F", "I", "UP", "B", "DJ", "TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"PIL.ImageMath".msg = "Avoid ImageMath until Pillow fixes CVE-2026-137940."
+"PIL._imagingmath".msg = "Avoid ImageMath until Pillow fixes CVE-2026-137940."
