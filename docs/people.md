@@ -139,6 +139,23 @@ can retry from the status page when external services are available again.
 Completed and failed scans and their reviews travel with a case package. The
 review keeps its citation when a permanently deleted source becomes unavailable.
 
+#### Preserve public material
+
+On a Sherlock match, choose **Preserve public material** to record an excerpt,
+screenshot or document you collected. The form starts with the profile URL.
+Replace it with the post URL when appropriate. **Cancel** returns to the same
+result. Saving returns there too, with **View supplied material** beside the
+profile. If another review changes the list, Pandect finds the current page
+and switches to all results when the profile has left the pending list.
+This works with external services disabled and never opens the URL.
+You can leave the lead undecided. Use **Attach with evidence** separately if
+you decide to associate an account.
+
+The [intake record](evidence.md#public-profiles-and-posts) and the link to the
+original scan travel with the case. An archived original stays labelled in
+the history. Retained material linked to a scan prevents deleting the person
+whose scan it was. A match alone does not establish account ownership.
+
 ### Points of interest
 
 **Add POI** preselects the person. Home, Work, and custom labels are investigator

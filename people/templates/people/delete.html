@@ -3,7 +3,7 @@
 {% block content %}
 <div class="form-layout">
 <a class="back-link" href="{% url 'people:detail' case_id=case.pk person_id=person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to person</a>
-{% if related.rows or writing %}
+{% if related.rows or writing or captures %}
 <header class="page-header"><div><h1>Cannot delete {{ person }}</h1>{% if related.rows %}<p>This person is linked to retained location evidence or communications. Archived evidence also prevents deletion.</p>{% endif %}</div></header>
 {% if related.rows %}
 <ul class="record-list">
@@ -12,6 +12,10 @@
   {% endfor %}
 </ul>
 <p><a class="record-link" href="{{ related.list_url }}">View all linked evidence</a></p>
+{% endif %}
+{% if captures %}
+<p>Supplied public material links to this person’s Sherlock results, including archived evidence. This link preserves the lead without establishing ownership.</p>
+<a class="record-link" href="{% url 'socialmedia:sherlock_scans' case.pk person.pk %}">View Sherlock scan history</a>
 {% endif %}
 {% if writing %}
 <h2>Retained writing attributions · {{ writing.paginator.count }}</h2>

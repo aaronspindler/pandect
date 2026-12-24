@@ -40,6 +40,7 @@ from image.previews import image_preview
 from image.reader import image_metadata_panel
 from people.choices import record_labels
 from people.models import Person
+from socialmedia.captures import for_original
 from ui.dialogs import render_record, wants_record
 from ui.live import render_live
 
@@ -294,6 +295,7 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
             ),
         )
     )
+    context["public_capture"] = for_original(case, kind, item)
     if kind in FILE_KINDS:
         from phone.message_images import message_attachment_sources
 

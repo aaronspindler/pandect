@@ -55,6 +55,12 @@
           {% if row.profile_url %}
           <a class="record-link sherlock-profile-url" href="{{ row.profile_url }}" target="_blank" rel="noopener noreferrer">{{ row.profile_url }}<span class="visually-hidden"> (opens in a new tab)</span></a>
           {% else %}<p class="muted">Profile URL unavailable.</p>{% endif %}
+          {% if can_edit or row.has_material %}
+          <div class="actions">
+            {% if can_edit %}<a class="record-link" href="{% url 'core:evidence:create' case.pk %}{% querystring kind='text' public_source=row.pk %}" aria-label="Preserve public material from {{ candidate.site }} {{ candidate.username }}">Preserve public material</a>{% endif %}
+            {% if row.has_material %}<a class="record-link" href="{% url 'socialmedia:sherlock_history' case.pk person.pk scan.pk candidate.pk %}{% querystring %}#public-material" aria-label="View supplied material for {{ candidate.site }} {{ candidate.username }}">View supplied material</a>{% endif %}
+          </div>
+          {% endif %}
           {% if row.review %}
           <div class="sherlock-review-meta">
             {% include 'socialmedia/sherlock_review_summary.html' with review=row.review case=case only %}

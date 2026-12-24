@@ -16,6 +16,7 @@ from phone.instagram_parser import (
     instagram_page_path,
 )
 from phone.models import CallHistoryRow, CallPersonLink
+from socialmedia.captures import validate_public_url
 
 from .transfer_counts import check_count
 from .transfer_records import (
@@ -632,6 +633,21 @@ def check_sherlock(instances, reviewed_results):
     for scan in instances[SHERLOCK_SCAN].values():
         if scan.status not in {"complete", "failed"}:
             raise GraphError("A case package contains unfinished Sherlock work.")
+    for capture in instances["socialmedia.publiccapture"].values():
+        try:
+            validate_public_url(capture.source_url)
+        except ValidationError:
+            raise GraphError("A public capture has an invalid URL.") from None
+        if (
+            sum(
+                bool(pk)
+                for pk in (capture.text_id, capture.image_id, capture.document_id)
+            )
+            != 1
+            or capture.hit_id
+            and (capture.hit.status != "found" or not capture.hit.candidate_id)
+        ):
+            raise GraphError("A public capture has an invalid source or profile.")
     for candidate in instances["socialmedia.sherlockcandidate"].values():
         if candidate.social_account_id and (
             candidate.social_account.person_id != candidate.person_id
