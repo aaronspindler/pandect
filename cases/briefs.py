@@ -1,6 +1,8 @@
 """Private case briefs and explicit, version-checked packet disclosures."""
 
 from datetime import date
+from time import monotonic
+from typing import NamedTuple
 from uuid import UUID, uuid4
 
 from django import forms
@@ -9,6 +11,7 @@ from django.core.paginator import InvalidPage, Paginator
 from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.defaultfilters import filesizeformat
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
@@ -28,11 +31,15 @@ from core.evidence.packet import (
 )
 from core.evidence.packet_output import PacketExhibit, packet_context, packet_response
 from core.evidence.quotation import WORDING, quotation_context
-from core.evidence.types import FILE_KINDS, KIND_LABELS
+from core.evidence.types import KIND_LABELS
+from core.parser_contract import MAX_BYTES
 from core.parsers import PREVIEW_BUSY_MESSAGE, preview_slot
+from core.storage import verify_file_contents
 
 from .models import BriefRevision
 from .permissions import case_context, get_case
+
+VERIFICATION_SECONDS = 5
 
 
 class BriefForm(forms.ModelForm):
@@ -86,18 +93,43 @@ def _selection(request, case):
         raise Http404 from None
 
 
-def _brief_sources(case, refs, actor):
-    """Admit file reads once per request. Busy sources still have valid metadata."""
-    busy = ""
-    if actor is not None and any(ref.partition(":")[0] in FILE_KINDS for ref in refs):
-        try:
-            with preview_slot(actor.pk, case.pk):
-                return packet_sources(case, refs, verify_files=True), ""
-        except AnalysisError as error:
-            if error.code != "preview_busy":
-                raise
-            busy = PREVIEW_BUSY_MESSAGE
-    return packet_sources(case, refs, active_only=True), busy
+class VerificationProblem(NamedTuple):
+    message: str
+    status: int
+
+
+def _brief_sources(case, refs, actor, *, removed=()):
+    """Check the entire brief against one interactive read budget."""
+    files = {}
+    selected = packet_sources(case, refs, active_only=True, file_rows=files)
+    sources = {source["ref"]: source for source in selected}
+    for ref, row in files.items():
+        sources[ref]["byte_size"] = row.byte_size
+    for ref in removed:
+        files.pop(ref, None)
+    if actor is None or not files:
+        return sources, None
+    if sum(row.byte_size for row in files.values()) > MAX_BYTES:
+        return sources, VerificationProblem(
+            f"Brief files exceed {filesizeformat(MAX_BYTES)} in total. "
+            "Remove a file or split the brief.",
+            422,
+        )
+    try:
+        with preview_slot(actor.pk, case.pk):
+            deadline = monotonic() + VERIFICATION_SECONDS
+            for ref, row in files.items():
+                try:
+                    verify_file_contents(row, case.pk, deadline=deadline)
+                except AnalysisError as error:
+                    if error.code not in {"source_unavailable", "source_changed"}:
+                        raise
+                    del sources[ref]
+    except AnalysisError as error:
+        if error.code != "preview_busy":
+            raise
+        return sources, VerificationProblem(PREVIEW_BUSY_MESSAGE, 503)
+    return sources, None
 
 
 def _signature(*values):
@@ -156,7 +188,7 @@ def index(request, case_id):
     )
 
 
-def _exhibit_rows(data, sources, refs, previous):
+def _exhibit_rows(data, sources, refs, previous, removed):
     rows = []
     for slot, (ref, version) in enumerate(refs.items(), 1):
         saved = previous.get(ref, {})
@@ -164,7 +196,6 @@ def _exhibit_rows(data, sources, refs, previous):
             saved = {}
         source = sources.get(ref)
         prefix = f"exhibit-{slot}"
-        removed = data is not None and data.get(f"{prefix}-remove") == "1"
         submitted = data is not None and any(
             f"{prefix}-{name}" in data for name in BriefExhibitForm.base_fields
         )
@@ -184,7 +215,7 @@ def _exhibit_rows(data, sources, refs, previous):
                 "source": source,
                 "ref": ref,
                 "prefix": prefix,
-                "removed": removed,
+                "removed": ref in removed,
             }
         )
     return rows
@@ -236,15 +267,12 @@ def _editor(
         return HttpResponseBadRequest(
             f"Choose between 1 and {MAX_EXHIBITS} distinct originals."
         )
-    selected, busy = _brief_sources(case, refs, request.user if saving else None)
-    sources = {s["ref"]: s for s in selected}
     form = BriefForm(
         data,
         initial={name: getattr(parent, name) for name in BriefForm.base_fields}
         if parent
         else {"title": title},
     )
-    rows = _exhibit_rows(data, sources, refs, previous)
     # Preserve the exact source order and fence repeat submissions of new drafts.
     scope = [
         str(case.pk),
@@ -267,8 +295,17 @@ def _editor(
         )
     latest = _revisions(case).filter(brief_id=brief_id).first()
     conflict = latest != parent or (saving and submitted != scope)
-    if busy:
-        form.add_error(None, busy)
+    removed = {
+        ref
+        for slot, ref in enumerate(refs, 1)
+        if saving and data.get(f"exhibit-{slot}-remove") == "1"
+    }
+    sources, problem = _brief_sources(
+        case, refs, request.user if saving and not conflict else None, removed=removed
+    )
+    rows = _exhibit_rows(data, sources, refs, previous, removed)
+    if problem:
+        form.add_error(None, problem.message)
     elif saving and not conflict:
         valid = form.is_valid()
         exhibits = []
@@ -308,21 +345,25 @@ def _editor(
         | {
             "form": form,
             "rows": rows,
+            "file_limit": MAX_BYTES
+            if any("byte_size" in source for source in sources.values())
+            else None,
             "packet_target": target,
             "parent": parent,
             "latest": latest,
             "state": state,
             "conflict": conflict,
         },
-        status=503 if busy else 409 if conflict else 200,
+        status=problem.status if problem else 409 if conflict else 200,
     )
 
 
 def _review_sources(case, items, actor):
     refs = {item["ref"]: item["version"] for item in items}
-    selected, busy = _brief_sources(case, refs, actor)
-    sources = {s["ref"]: s for s in selected}
+    sources, problem = _brief_sources(case, refs, actor)
     quotations = []
+    if problem:
+        return sources, quotations, problem
     for number, item in enumerate(items, 1):
         source = sources.get(item["ref"])
         if source is None or item["wording"] == "paraphrase":
@@ -336,7 +377,7 @@ def _review_sources(case, items, actor):
             continue
         quotations.append((number, quote))
         source["url"] = quote["url"]
-    return sources, quotations, busy
+    return sources, quotations, None
 
 
 def _disclosed_exhibit(item, source):
@@ -377,13 +418,13 @@ def revision(request, case_id, revision_id):
         .defer("exhibits", "questions", "conclusion")
     )
     latest = history.first()
-    sources, quotations, busy = _review_sources(case, current.exhibits, request.user)
+    sources, quotations, problem = _review_sources(case, current.exhibits, request.user)
     # A link may outlive this preview. Recheck the cited version on every open.
     for number, quote in quotations:
         quote["url"] = reverse(
             "cases:brief_original", args=[case.pk, current.pk, number]
         )
-    available = not busy and len(sources) == len(current.exhibits)
+    available = not problem and len(sources) == len(current.exhibits)
     signature = _signature(
         "review",
         str(case.pk),
@@ -429,12 +470,12 @@ def revision(request, case_id, revision_id):
             "preview": preview,
             "quotations": quotations if available else [],
             "choices": _walkthrough_choices(current) if available else {},
-            "busy": busy,
+            "problem": problem,
             "items": [(row, sources.get(row["ref"])) for row in current.exhibits],
             "history": Paginator(history, 20).get_page(request.GET.get("page")),
             "conflict": posting and available,
         },
-        status=503 if busy else 409 if posting else 200,
+        status=problem.status if problem else 409 if posting else 200,
     )
 
 
@@ -447,9 +488,11 @@ def original(request, case_id, revision_id, slot):
     if not 1 <= slot <= len(current.exhibits):
         raise Http404
     exhibit = current.exhibits[slot - 1]
-    sources, _, busy = _review_sources(case, [exhibit], request.user)
-    if busy:
-        return HttpResponse(busy, status=503, content_type="text/plain")
+    sources, _, problem = _review_sources(case, [exhibit], request.user)
+    if problem:
+        return HttpResponse(
+            problem.message, status=problem.status, content_type="text/plain"
+        )
     origin = reverse("cases:brief_revision", args=[case.pk, current.pk])
     if not sources:
         return redirect(origin)
@@ -492,9 +535,11 @@ def walkthrough(request, case_id, revision_id):
         return HttpResponseBadRequest("Choose an excerpt in this walkthrough.")
     number = page[0]
     item = choices[number]
-    sources, _, busy = _review_sources(case, current.exhibits, request.user)
-    if busy:
-        return HttpResponse(busy, status=503, content_type="text/plain")
+    sources, _, problem = _review_sources(case, current.exhibits, request.user)
+    if problem:
+        return HttpResponse(
+            problem.message, status=problem.status, content_type="text/plain"
+        )
     if len(sources) != len(current.exhibits):
         return HttpResponse(
             "An exhibit changed or is unavailable. Review the brief again.",

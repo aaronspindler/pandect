@@ -122,13 +122,17 @@ class EvidencePacketBrowserTests(BrowserTestCase):
                     page.get_by_role("link", name="Open private original").press(
                         "Enter"
                     )
-                    expect(page.locator("#cited-passage")).to_contain_text(
-                        "The east gate was locked."
-                    )
+                    # Fragment focus can move after the reader text appears.
+                    page.wait_for_url("**#cited-passage")
+                    passage = page.locator("#cited-passage")
+                    expect(passage).to_be_focused()
+                    expect(passage).to_contain_text("The east gate was locked.")
                     page.get_by_role("link", name="Back to walkthrough").press("Enter")
+                    page.wait_for_url("**#excerpt-2")
+                    expect(page.locator("#excerpt-2")).to_be_focused()
                     expect(page.locator("h1")).to_have_text("Exhibit 2 · Gate closure")
-                    self.assertTrue(page.url.endswith("#excerpt-2"))
                     page.get_by_role("link", name="Previous excerpt").press("Enter")
+                    expect(page.locator("h1")).to_have_text("Exhibit 1 · Meeting")
                     page.get_by_role("link", name="End walkthrough").press("Enter")
                     expect(page.locator("#walkthrough")).to_be_visible()
 

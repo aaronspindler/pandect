@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
+from django.template.defaultfilters import filesizeformat
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -211,7 +212,7 @@ class CaseBriefTests(EvidenceViewTestMixin, TestCase):
             title="Receipt",
             file=ContentFile(b"Paper receipt", name="receipt.txt"),
         )
-        with patch("core.evidence.packet.verify_file_contents") as verify:
+        with patch("cases.briefs.verify_file_contents") as verify:
             picked = self.client.get(
                 self.index + f"?kind=document&original={document.pk}"
             )
@@ -240,6 +241,97 @@ class CaseBriefTests(EvidenceViewTestMixin, TestCase):
                     response, "Restore the original", status_code=503
                 )
         self.assertIsNone(BriefRevision.objects.get().reviewed_at)
+        self.assertEqual(self.act(url, "issue").status_code, 302)
+
+    def test_file_limit_is_cumulative_and_removed_exhibits_cost_no_reads(self):
+        files = [
+            DocumentEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.users["editor"],
+                title=name,
+                file=ContentFile(b"12345", name=f"{name}.txt"),
+            )
+            for name in ("One", "Two")
+        ]
+        picked = self.client.post(
+            self.url("packet"), {"source": [f"document:{f.pk}" for f in files]}
+        )
+        token = parse_qs(urlsplit(picked.url).query)["selection"][0]
+        start = self.link("brief_new") + "?selection=" + token
+        state = self.client.get(start).context["state"]
+        data = self.payload | {"state": state, "exhibit-1-excerpt": "Keep this text"}
+        with (
+            patch("cases.briefs.MAX_BYTES", 9),
+            patch("core.storage.open_private_file") as opened,
+        ):
+            blocked = self.client.post(start, data)
+            self.assertContains(blocked, "Remove a file", status_code=422)
+            self.assertContains(blocked, "Keep this text", status_code=422)
+            self.assertFalse(BriefRevision.objects.exists())
+            opened.assert_not_called()
+        with patch("cases.briefs.MAX_BYTES", 10):
+            url = self.client.post(start, data).url
+            self.assertEqual(self.act(url, "issue").status_code, 302)
+        saved = BriefRevision.objects.get()
+        edit = self.link("brief_edit", saved.pk)
+        ticket = self.client.get(url).context["review"]
+        tour = self.link("brief_walkthrough", saved.pk) + "?show=1"
+        with patch("cases.briefs.MAX_BYTES", 5):
+            with patch("core.storage.open_private_file") as opened:
+                page = self.client.get(url)
+                self.assertContains(page, "Remove a file", status_code=422)
+                self.assertNotContains(page, "Disclosure preview", status_code=422)
+                denied = self.client.post(url, {"review": ticket, "action": "download"})
+                self.assertEqual(denied.status_code, 422)
+                self.assertNotIn("Content-Disposition", denied)
+                self.assertEqual(self.client.get(tour).status_code, 422)
+                opened.assert_not_called()
+            revised = self.save(edit, **{"exhibit-2-remove": "1"})
+            self.assertContains(self.client.get(revised), "Disclosure preview")
+
+    def test_removing_the_only_file_needs_no_preview_slot(self):
+        document = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["editor"],
+            title="Receipt",
+            file=ContentFile(b"Receipt", name="receipt.txt"),
+        )
+        picked = self.client.post(
+            self.url("packet"),
+            {"source": [f"text:{self.first.pk}", f"document:{document.pk}"]},
+        )
+        token = parse_qs(urlsplit(picked.url).query)["selection"][0]
+        start = self.link("brief_new") + "?selection=" + token
+        editor = self.client.get(start)
+        self.assertContains(editor, filesizeformat(document.byte_size))
+        self.assertContains(editor, "Files can total up to")
+        with patch("core.parsers.PREVIEW_WAITERS.acquire", return_value=False) as slot:
+            url = self.save(start, **{"exhibit-2-remove": "1"})
+            self.assertContains(self.client.get(url), "Disclosure preview")
+            slot.assert_not_called()
+
+    def test_verification_deadline_blocks_an_incomplete_read_and_allows_retry(self):
+        document = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["editor"],
+            title="Receipt",
+            file=ContentFile(b"a" * 65537, name="receipt.txt"),
+        )
+        selected = self.client.get(
+            self.index + f"?kind=document&original={document.pk}"
+        )
+        url = self.save(
+            self.link("brief_new") + "?selection=" + selected.context["selection"]
+        )
+        ticket = self.client.get(url).context["review"]
+        with (
+            patch("cases.briefs.monotonic", return_value=0),
+            patch("core.storage.monotonic", side_effect=[0, 100]),
+        ):
+            timed_out = self.client.post(url, {"review": ticket, "action": "issue"})
+            self.assertContains(timed_out, PREVIEW_BUSY_MESSAGE, status_code=503)
+            self.assertNotContains(timed_out, "Disclosure preview", status_code=503)
+            self.assertIsNone(BriefRevision.objects.get().reviewed_at)
         self.assertEqual(self.act(url, "issue").status_code, 302)
 
     def test_file_integrity_is_checked_at_preview_issue_and_download(self):

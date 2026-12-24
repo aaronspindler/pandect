@@ -16,14 +16,12 @@ from django.views.decorators.http import require_http_methods
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
-from core.analysis.errors import AnalysisError
 from core.evidence.collection import collection_context
 from core.evidence.packet_output import PacketExhibit, packet_context, packet_response
 from core.evidence.queries import active_at_cutoff, scoped_evidence
 from core.evidence.quotation import MAX_TEXT, WORDING, quotation_context
 from core.evidence.types import FILE_KINDS, KIND_LABELS
 from core.important.queries import packet_mark_counts
-from core.storage import verify_file_contents
 
 MAX_EXHIBITS = 12
 EXHIBIT_LIMIT_MESSAGE = (
@@ -136,16 +134,16 @@ def _source_ref(value):
     return kind, UUID(identifier)
 
 
-def packet_sources(case, refs, *, active_only=False, verify_files=False):
-    """Match versions and optionally verify retained file contents in chunks."""
+def packet_sources(case, refs, *, active_only=False, file_rows=None):
+    """Match versions and optionally collect files for a single verification budget."""
     sources = []
     for ref in refs:
         kind, pk = _source_ref(ref)
         rows = scoped_evidence(case, kind).filter(pk=pk, is_archived=False)
         fields = ["title", "sha256", "edited_at", "archive_changed_at"]
-        if active_only or verify_files:
+        if active_only:
             rows = active_at_cutoff(rows, kind, None)
-        if verify_files and kind in FILE_KINDS:
+        if file_rows is not None and kind in FILE_KINDS:
             fields.extend(("case_id", "file", "byte_size"))
         row = rows.only(*fields).first()
         if row is None:
@@ -155,11 +153,8 @@ def packet_sources(case, refs, *, active_only=False, verify_files=False):
         ).hexdigest()
         if refs[ref] and refs[ref] != version:
             continue
-        if verify_files and kind in FILE_KINDS:
-            try:
-                verify_file_contents(row, case.pk)
-            except AnalysisError:
-                continue
+        if file_rows is not None and kind in FILE_KINDS:
+            file_rows[ref] = row
         sources.append(
             {
                 "ref": ref,

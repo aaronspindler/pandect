@@ -9,6 +9,7 @@ from contextvars import ContextVar
 from functools import partial
 from pathlib import PurePosixPath
 from stat import S_ISREG
+from time import monotonic
 from uuid import uuid4
 
 from django.core.exceptions import ValidationError
@@ -139,37 +140,54 @@ def original_exists(original, *, strict=False):
     return False
 
 
-def open_private_file(record, case_id):
+def open_private_file(record, case_id, *, deadline=None):
     try:
         original = private_file(record, case_id)
+        if deadline is not None:
+            from core.r2_storage import PrivateR2Storage
+
+            if isinstance(original.storage, PrivateR2Storage):
+                return original.storage.open_bounded(
+                    original.name, record.byte_size, deadline
+                )
         return original.storage.open(original.name, "rb")
     except OSError:
         _log_file_operation(logging.WARNING, "original_open_failed", record)
         raise
 
 
-def verify_file_contents(record, case_id, *, checksum=None):
+def verify_file_contents(record, case_id, *, checksum=None, deadline=None):
     """Verify an original in bounded chunks without decoding or retaining it."""
     from core.analysis.errors import AnalysisError
 
+    if deadline is not None and monotonic() >= deadline:
+        raise AnalysisError("preview_busy")
     try:
-        with open_private_file(record, case_id) as original:
+        with open_private_file(record, case_id, deadline=deadline) as original:
             verify_open_file_contents(
                 original,
                 record.byte_size,
                 record.sha256 if checksum is None else checksum,
+                deadline=deadline,
             )
     except OSError as error:
+        if deadline is not None and monotonic() >= deadline:
+            raise AnalysisError("preview_busy") from error
         raise AnalysisError("source_unavailable") from error
 
 
-def verify_open_file_contents(original, size, checksum):
+def verify_open_file_contents(original, size, checksum, *, deadline=None):
     """Check the bytes of an open original before serving or processing it."""
     from core.analysis.errors import AnalysisError
 
     digest = hashlib.sha256()
     remaining = size
-    while chunk := original.read(min(remaining + 1, 64 * 1024)):
+    while True:
+        chunk = original.read(min(remaining + 1, 64 * 1024))
+        if deadline is not None and monotonic() >= deadline:
+            raise AnalysisError("preview_busy")
+        if not chunk:
+            break
         remaining -= len(chunk)
         if remaining < 0:
             raise AnalysisError("source_changed")

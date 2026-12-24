@@ -8,6 +8,7 @@
   <header class="page-header"><div>
     <h1>{% if parent %}Revise case brief{% else %}Draft a case brief{% endif %}</h1>
     <p>Write only what you intend to disclose. Check quotations against each original. No notes, generated answers or attribution details are added to the export.</p>
+    {% if file_limit and not form.non_field_errors %}<p>Files can total up to {{ file_limit|filesizeformat }} per brief.</p>{% endif %}
   </div></header>
   {% if conflict %}
     <p role="alert" class="error-summary">This draft or its review changed. Your entries are still here. {% if latest %}<a href="{% url 'cases:brief_revision' case.pk latest.pk %}" target="_blank" rel="noopener">Open the latest revision in a new tab</a> and compare your changes before saving again.{% else %}Reopen your selected originals before saving.{% endif %}</p>
@@ -20,7 +21,7 @@
     <fieldset class="packet-exhibit">
       <legend>Exhibit {{ forloop.counter }}{% if row.source %} · {{ row.source.label }} · {{ row.source.short_id }}{% endif %}</legend>
       {% if row.source %}
-        <p><a class="record-link" href="{{ row.source.url }}" target="_blank" rel="noopener">{{ row.source.title }} (opens in a new tab)</a></p>
+        <p><a class="record-link" href="{{ row.source.url }}" target="_blank" rel="noopener">{{ row.source.title }} (opens in a new tab)</a>{% if row.source.byte_size %} · {{ row.source.byte_size|filesizeformat }}{% endif %}</p>
       {% else %}
         <p class="notice">Unavailable version · {{ row.ref }}. Remove this reference or select the current original again and review the excerpt.</p>
         {% if row.form %}<p class="notice">Copy your entries below before leaving. They cannot be saved against this version.</p>{% endif %}

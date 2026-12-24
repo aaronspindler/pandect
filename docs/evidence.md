@@ -182,10 +182,13 @@ work without JavaScript or external services and require access to the local
 Pandect server. Each step and each private source link rechecks case access
 and the reviewed source versions when opened.
 
-Selecting sources and opening the editor check the active versions. When
-saving, previewing, issuing or downloading, Pandect reads each selected file
-in chunks and checks its recorded size and checksum. Larger files can take
-longer. If verification is busy, retry with the same exhibits.
+Selecting sources and opening the editor check the active versions. Briefs
+can cite up to 16 MiB of files in total. Save, preview, issue, download and
+walkthrough requests share one five-second verification budget across the
+selected files. Pandect checks recorded sizes and checksums in chunks. If
+verification is busy or runs out of time, retry. If the files exceed the
+limit, remove a file or split the selection across briefs. The original
+files remain in the case.
 A changed, archived, missing or deleted exhibit blocks disclosure and the
 walkthrough. A changed quotation or attribution also blocks them. Its reference
 stays in history. If a source becomes unavailable while you edit, copy the
