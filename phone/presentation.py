@@ -28,11 +28,17 @@ def call_party_labels(call, *, reported_only=False):
     if call.import_row_id is None:
         return str(call.sender), str(call.recipient)
     row = call.import_row
-    account = row.batch.source_label
-    other = row.identifier or "Unknown caller"
-    sender, recipient = (
-        (other, account) if row.direction == "incoming" else (account, other)
-    )
+    if "Source number" in row.raw:
+        sender = row.raw.get("Calling number") or "Unknown caller"
+        recipient = row.raw.get("Called number") or "Unknown recipient"
+    else:
+        account = row.batch.source_label
+        other = row.identifier or (
+            "Unknown recipient" if row.direction == "outgoing" else "Unknown caller"
+        )
+        sender, recipient = (
+            (other, account) if row.direction == "incoming" else (account, other)
+        )
     if reported_only:
         return sender, recipient
     return (

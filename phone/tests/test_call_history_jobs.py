@@ -17,7 +17,13 @@ from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from people.models import Person
 from phone import call_history_jobs
-from phone.call_history import HEADERS, MAX_RECORD_CHARS, parse_call_history
+from phone.call_history import (
+    CARRIER_HEADERS,
+    HANDSET_VERSION,
+    HEADERS,
+    MAX_RECORD_CHARS,
+    parse_call_history,
+)
 from phone.call_history_jobs import (
     confirm_call_history,
     process_call_history,
@@ -54,6 +60,20 @@ def csv_bytes(*rows, headers=HEADERS):
 
 
 class CallHistoryParserTests(SimpleTestCase):
+    def test_carrier_header_must_be_complete_and_legacy_jobs_stay_handset_only(self):
+        header = (",".join(reversed(CARRIER_HEADERS)) + "\n").encode()
+        [row] = parse_call_history(b"\xef\xbb\xbf" + header + b"bad,row\n", "UTC")
+        self.assertIn("ten columns", row.issue)
+        with self.assertRaises(ValidationError):
+            list(parse_call_history(header, "UTC", parser_version=HANDSET_VERSION))
+        for content in (
+            header.replace(b"Cell", b"Tower"),
+            header.replace(b"Cell,", b""),
+            header.replace(b"Cell", b"Cell,Extra"),
+        ):
+            with self.assertRaises(ValidationError):
+                list(parse_call_history(content, "UTC"))
+
     def test_raw_values_and_reordered_bom_headers(self):
         service = "FaceTime Video: 31d20d31-1441-4e4c-8f7d-22d2c84d1cc9"
         raw = csv_bytes(

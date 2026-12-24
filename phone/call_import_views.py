@@ -320,10 +320,15 @@ def _row_details(request, rows, batch, case, form):
             batch__source=batch.source,
             batch__document__case=case,
             batch__source_sha256=F("batch__document__sha256"),
-            batch__status=CallHistoryImport.Status.COMPLETED,
-            disposition=CallHistoryRow.Disposition.PUBLISHED,
+            issue="",
         )
-        .exclude(batch=batch)
+        .filter(
+            Q(batch=batch)
+            | Q(
+                batch__status=CallHistoryImport.Status.COMPLETED,
+                disposition=CallHistoryRow.Disposition.PUBLISHED,
+            )
+        )
         .select_related("batch__document")
         .only("number", "batch_id", "batch__document__original_filename")
     )
