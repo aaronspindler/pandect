@@ -44,10 +44,16 @@ class CallHistoryBrowserTests(BrowserTestCase):
                 page.get_by_role("button", name="Continue to source review").press(
                     "Enter"
                 )
+                expect(
+                    page.get_by_role("heading", name="Review call history source")
+                ).to_be_visible()
                 if page.get_by_label("New source label").is_hidden():
-                    page.get_by_text("Use a new source instead").click()
+                    page.get_by_text("Use a new source instead", exact=True).click()
                 page.get_by_label("New source label").fill(f"Cedar line {engine}")
                 page.get_by_role("button", name="Prepare call history").press("Enter")
+                expect(
+                    page.get_by_text("Queued for processing", exact=False)
+                ).to_be_visible()
                 batch_id = UUID(urlsplit(page.url).path.rstrip("/").split("/")[-1])
                 self.assertEqual(self.db(_run_import, batch_id), "review")
                 page.get_by_role("link", name="Refresh status").click()
@@ -62,6 +68,9 @@ class CallHistoryBrowserTests(BrowserTestCase):
                     page.get_by_text("1 with the other party linked", exact=False)
                 ).to_be_visible()
                 page.get_by_role("button", name="Confirm publication").press("Enter")
+                expect(
+                    page.get_by_role("heading", name="Publishing calls", exact=True)
+                ).to_be_visible()
                 self.assertEqual(self.db(_run_import, batch_id), "completed")
                 page.get_by_role("link", name="Refresh status").click()
                 page.locator("summary").filter(has_text="Row 2").press("Enter")
