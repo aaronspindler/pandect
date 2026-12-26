@@ -10,7 +10,7 @@ dependencies = [
     "av==19.1.0",
     "celery[redis]>=5.7.0,<5.8",
     "django>=6.1.4,<6.2",
-    "django-allauth>=65.23.2,<66",
+    "django-allauth>=65.23.3,<66",
     "django-debug-toolbar>=9.0.0,<10",
     "django-storages[s3]>=1.14.6,<2",
     "gunicorn>=27.0.1,<28",
