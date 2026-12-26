@@ -69,9 +69,11 @@ See [background workers](background-tasks.md) for queue routing and recovery.
 - `core/` owns abstract evidence/file models, the evidence workspace, durable
   analysis runs and results, artifacts, shared source resolution, inference
   adapters, and job orchestration. The same Django app owns the `core.evidence`,
-  `core.important`, `core.analysis`, `core.case_search` and `core.evidence_chat`
-  packages. The `SavedSelection` table preserves references from retired
-  selection records.
+  `core.important`, `core.analysis`, `core.case_search`, `core.evidence_chat`
+  and `core.working_sets` packages. `SavedSelection` keeps ordered references
+  for [working sets](cases.md#working-sets). Only rows explicitly marked
+  `working_set` are accessible through that workflow. Retired selections
+  remain separate.
   Operational task records lack case authorization, so Core disables global
   queue administration.
 - `text/`, `image/`, `audio/`, and `document/` own their concrete evidence models,
@@ -83,7 +85,8 @@ See [background workers](background-tasks.md) for queue routing and recovery.
   and screenshots, conversation grouping, and communication analysis.
 - `people/` and `vehicle/` own case-scoped person and vehicle records. These are
   investigator-maintained entities, not evidence subclasses. `socialmedia/` owns
-  reported social accounts linked to people. `video/` is a registered
+  reported social accounts linked to people and the provenance of supplied
+  [public material](evidence.md#public-profiles-and-posts). `video/` is a registered
   placeholder only.
 - `marketing/` owns public routes, templates, styles, and tests. It shares small
   design primitives and brand assets with `ui/`, which owns the product shell,
@@ -157,6 +160,7 @@ stay with its entry point.
 | Instagram thread review and publication | `phone.instagram_imports`, `phone.instagram_publication` |
 | Screenshot message review and publication | `phone.screenshot_imports` |
 | Evidence packet selection, preview and download | `core.evidence.packet` |
+| Case brief drafts, reviewed revisions and offline disclosure | `cases.briefs` and `core.evidence.packet_output` |
 | Writing samples, full-search requests and retained analysis | `text.analysis.writing_samples`, `text.writing_requests`, `text.analysis.writing_runs` |
 | Text claim source review and quotation matching | `text.claim_comparison_requests` |
 

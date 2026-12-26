@@ -13,6 +13,7 @@ from cases.deletion import (
     collected_querysets,
     outside_case,
 )
+from cases.models import BriefRevision
 from core.analysis.operations import OPERATIONS
 from core.evidence.deletion_plan import CASE_CONFLICT, bounded_rows
 from core.evidence.types import KIND_LABELS, KINDS
@@ -337,6 +338,25 @@ def _inventory_retained_references(plan, roots, runs, add_entry):
     evidence_keys = {
         (root_kind, obj.pk) for root_kind, objects in roots.items() for obj in objects
     }
+    refs = {f"{kind}:{pk}" for kind, pk in evidence_keys}
+    revisions = BriefRevision.objects.filter(case_id=item.case_id)
+    collector.check_rows(revisions)
+    for revision in revisions.only(
+        "title", "number", "exhibits", "reviewed_at"
+    ).iterator(chunk_size=8):
+        for exhibit in revision.exhibits:
+            if exhibit["ref"] in refs:
+                add_entry(
+                    {
+                        "action": "Retain unavailable reference",
+                        "type": "Case brief exhibit",
+                        "name": f"{revision.title} · Revision {revision.number}",
+                        "id": str(revision.pk),
+                        "reviewed_at": revision.reviewed_at,
+                        "reference": exhibit["ref"],
+                        "version": exhibit["version"],
+                    }
+                )
     for root_kind, objects in roots.items():
         citations = SherlockReview.objects.filter(
             evidence_kind=root_kind, evidence_id__in=[obj.pk for obj in objects]
@@ -366,7 +386,7 @@ def _inventory_retained_references(plan, roots, runs, add_entry):
         add_entry(
             {
                 "action": "Retain unavailable references",
-                "type": "Shared selection",
+                "type": "Working set" if impact["working_set"] else "Shared selection",
                 "name": impact["name"],
                 "id": impact["id"],
                 "revision": impact["revision"],
@@ -392,14 +412,15 @@ def _selection_deletion_impacts(case_id, evidence_keys, result_ids, *, collector
     result_ids = {str(value) for value in result_ids}
     candidates = SavedSelection.objects.filter(case_id=case_id)
     collector.check_rows(candidates)
-    for selection in candidates.only("pk", "name", "revision", "members").iterator(
-        chunk_size=4
-    ):
+    for selection in candidates.only(
+        "pk", "name", "revision", "members", "working_set"
+    ).iterator(chunk_size=4):
         affected = []
         for index, member in enumerate(selection.members):
-            source = member.get("source", {})
+            source = member.get("source") or member
             if (
-                (source.get("kind"), source.get("evidence_id")) in evidence_keys
+                (source.get("kind"), source.get("evidence_id", source.get("id")))
+                in evidence_keys
                 or source.get("result_id") in result_ids
                 or member.get("result_id") in result_ids
             ):
@@ -407,6 +428,7 @@ def _selection_deletion_impacts(case_id, evidence_keys, result_ids, *, collector
         if affected:
             yield {
                 "id": str(selection.pk),
+                "working_set": selection.working_set,
                 "name": selection.name,
                 "revision": selection.revision,
                 "members": affected,

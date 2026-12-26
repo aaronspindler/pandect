@@ -10,6 +10,7 @@
   <p role="alert">The selection could not be opened, or some evidence is no longer available. Go back to select sources again.</p>
   {% elif preview %}
     {% if error %}<p class="error-summary" role="alert" tabindex="-1" data-error-summary>{{ error }}</p>{% endif %}
+    {% include 'core/evidence/quotation_review.html' with quotations=quotations only %}
     <div class="packet-preview">
       <p>Check the excerpts and citations before downloading. To save a PDF, open the downloaded file, choose Print, and turn off browser headers and footers.</p>
       <h2>{{ preview.title }}</h2>
@@ -21,8 +22,10 @@
       <input type="hidden" name="review" value="{{ review }}">
       {% for field in form %}{{ field.as_hidden }}{% endfor %}
       {% for exhibit,source in forms_with_sources %}{% for field in exhibit %}{{ field.as_hidden }}{% endfor %}{% endfor %}
+      {% if quotations %}{% include 'core/evidence/quotation_review.html#confirm' %}{% endif %}
       <button class="button button-primary" type="submit" name="action" value="download">Download evidence packet</button>
-      <button class="button button-secondary" type="submit" name="action" value="edit">Edit packet</button>
+      <button class="button button-secondary" type="submit" name="action" value="brief">Use reviewed exhibits in a brief</button>
+      <button class="button button-secondary" type="submit" name="action" value="edit" formnovalidate>Edit packet</button>
     </form>
   {% else %}
     {% if removed %}<p role="alert" class="error-summary" data-error-summary tabindex="-1">Removed {{ removed }} unavailable source{{ removed|pluralize }} after a change or removal. Check the remaining exhibits and their numbering, then preview the packet again.</p>{% endif %}
@@ -37,7 +40,7 @@
           <legend>Selected source {{ forloop.counter }} · {{ source.label }} · {{ source.short_id }}</legend>
           <p><a class="record-link" href="{{ source.url }}" target="_blank" rel="noopener">{{ source.title }} (opens in a new tab)</a></p>
           {% include 'ui/components/form_errors.html' with form=exhibit %}
-          {% for field in exhibit %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}
+          {% for field in exhibit %}{% if field.is_hidden %}{{ field }}{% else %}{% include 'ui/components/form_field.html' with field=field only %}{% endif %}{% endfor %}
         </fieldset>
       {% endfor %}
       <div class="actions form-actions"><button class="button button-primary" type="submit" name="action" value="preview">Preview packet</button><button class="button button-secondary" type="submit" formnovalidate formaction="{{ picker_url }}" name="action" value="change">Change sources</button></div>

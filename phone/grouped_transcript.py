@@ -8,9 +8,9 @@ from django.db.models import Case, Count, F, OuterRef, Q, Subquery, Value, When
 from core.evidence.source_clocks import attach_message_dates
 from phone.conversations import (
     conversation_url,
-    imported_contexts,
     matching_copy_groups,
     message_match_position,
+    primary_message_contexts,
     timeline_messages,
 )
 from phone.grouping_models import ConversationPairRevision
@@ -37,9 +37,9 @@ def transcript_revision(case, first, second):
 class GroupedTranscript:
     """Resolve the active display row while retaining exact original identities."""
 
-    def __init__(self, case, pair, messages):
+    def __init__(self, case, messages):
         self.messages = messages
-        self.contexts = imported_contexts(case, pair=pair)
+        self.contexts = primary_message_contexts(case, messages)
         self.members = ConversationMessageMembership.objects.filter(
             group__case=case,
             group__sender__case=case,
@@ -90,6 +90,37 @@ class GroupedTranscript:
                 confirmed_group_id__isnull=True,
             )
         )
+
+    def grouped_originals(self, *, limit):
+        """Return the original-to-display map or None when it exceeds the limit."""
+        targets = {}
+        if self.has_matches:
+            first = {}
+            for group_id, message_id in (
+                order_message_group_members(self.members)
+                .values_list("group_id", "message_id")
+                .iterator()
+            ):
+                targets[message_id] = first.setdefault(group_id, message_id)
+                if len(targets) > limit:
+                    return None
+        copies = dict(
+            self.copies.values_list("native_message_id", "representative")[: limit + 1]
+        )
+        if len(copies) > limit:
+            return None
+        if copies:
+            rows = self.copy_contexts.filter(
+                native_id_unique__isnull=True,
+                native_message_id__in=copies,
+            )
+            for pk, native_id in rows.values_list(
+                "message_id", "native_message_id"
+            ).iterator():
+                targets[pk] = copies[native_id]
+                if len(targets) > limit:
+                    return None
+        return targets
 
     def display_target(self, message_id, *, allow_group=False):
         if self.has_matches:

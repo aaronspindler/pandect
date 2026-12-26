@@ -1,0 +1,85 @@
+{% extends 'core/analysis/graph_groups.html' %}
+{% block title %}Shared originals · Investigation graph · {{ case.name }}{% endblock %}
+{% block graph_content %}
+<div class="graph-workspace">
+  <section class="graph-citations" aria-labelledby="shared-title">
+    <h2 id="shared-title" tabindex="-1">Which originals do these findings share?</h2>
+    {% if oversized or stale %}
+      <p role="alert">{% if oversized %}Choose up to {{ limit }} findings.{% else %}A selected finding or its source is unavailable. Compare current findings again.{% endif %}</p>
+      <a class="button button-secondary" href="?view=shared">Choose findings</a>
+    {% elif groups %}
+      <p><strong>{{ shared }} shared original{{ shared|pluralize }}</strong> · {{ total }} distinct original{{ total|pluralize }} cited by {{ chosen|length }} selected findings</p>
+      <p class="muted">Shared means at least two findings cite the same original. Separate acquisitions can be copies. Counts do not establish independent accounts.</p>
+      <div class="actions">
+        <a class="button button-secondary" href="{% querystring query compare=None %}">Change findings</a>
+        <a class="record-link" href="?view=shared">Clear selection</a>
+      </div>
+      <ul class="graph-groups" role="list">
+        {% for group in groups %}
+        <li class="graph-group">
+          <h3 class="graph-original" id="shared-{{ forloop.counter }}">
+            <small>{{ group.kind }}{% if group.attachment %} · {{ group.attachment }}{% endif %} · {{ group.pk|stringformat:'s'|slice:':8' }}</small>
+            <span>{{ group.title }}</span>
+            <small>{{ group.count }} selected finding{{ group.count|pluralize }}</small>
+            {% if group.copies > 1 %}<small class="analysis-finding-limit">Matching checksum · {{ group.copies }} originals · {{ group.digest|slice:':12' }}</small>{% endif %}
+          </h3>
+          <ul aria-labelledby="shared-{{ forloop.counter }}" role="list">
+            {% for edge in group.edges %}
+            <li>
+              <a id="{{ edge.id }}" href="{{ edge.url }}" data-workspace-anchor-focus>
+                {% if edge.row.ai_suggestion %}<small class="analysis-assistance">AI suggestion</small>{% endif %}
+                <strong>{% firstof edge.row.summary_text edge.row.label %}</strong>
+                <small>Finding {{ edge.row.number }} · {{ edge.finding.run_id|stringformat:'s'|slice:':8' }}{% if edge.row.summary_text %} · {{ edge.row.label }}{% endif %}</small>
+                {% if edge.total > 1 %}<small>Source {{ edge.number }} of {{ edge.total }}</small>{% endif %}
+                {% if edge.row.low_ocr_score %}<small class="analysis-finding-limit">Low OCR score</small>{% endif %}
+                {% if edge.warning %}<small>{{ edge.warning }}</small>{% endif %}
+                <span class="sr-only">Inspect citation to {{ group.title }}</span>
+                {% include 'ui/components/icon.html' with name='chevron-right' only %}
+              </a>
+            </li>
+            {% endfor %}
+          </ul>
+        </li>
+        {% endfor %}
+      </ul>
+      {% include 'ui/components/pagination.html' with page=groups label='Original pages' query=query anchor='shared-title' only %}
+    {% else %}
+      <p class="muted" id="shared-guidance">Select two to {{ limit }} findings. Your choices carry across pages. Pandect checks every cited original in the selection.</p>
+      {% if too_few %}<p role="alert">Select at least two different findings.</p>{% endif %}
+      <form method="get" class="analysis-form" action="#shared-title">
+        <input type="hidden" name="view" value="shared">
+        {% for pk in other_pages %}<input type="hidden" name="chosen" value="{{ pk }}">{% endfor %}
+        <fieldset class="analysis-sources" aria-describedby="shared-guidance">
+          <legend>Findings{% if other_pages %} · {{ other_pages|length }} selected on other pages{% endif %}</legend>
+          {% for row in rows %}
+            <div class="analysis-source-option">
+              <label class="analysis-source-choice">
+                <input type="checkbox" name="chosen" value="{{ row.pk }}"{% if row.pk in chosen %} checked{% endif %}>
+                <span>
+                  {% if row.ai_suggestion %}<span class="analysis-assistance">AI suggestion</span>{% endif %}
+                  <strong>{% firstof row.summary_text row.label %}</strong>
+                  <span class="sighting-meta">{{ row.title }} · Finding {{ row.number }} · {{ row.run_id|stringformat:'s'|slice:':8' }}{% if row.summary_text %} · {{ row.label }}{% endif %}</span>
+                  {% if row.low_ocr_score %}<span class="analysis-finding-limit">Low OCR score</span>{% endif %}
+                  {% if row.warning %}<span>{{ row.warning }}</span>{% endif %}
+                </span>
+              </label>
+            </div>
+          {% empty %}<p>No available findings on this page.</p>{% endfor %}
+          {% if unavailable %}<p role="status">{{ unavailable }} unavailable on this page. A citation could not be verified.</p>{% endif %}
+        </fieldset>
+        {% if page.has_other_pages %}
+        <nav class="pagination" aria-label="Finding pages">
+          {% if page.has_previous %}<button class="button button-secondary" name="page" value="{{ page.previous_page_number }}">Previous</button>{% endif %}
+          <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+          {% if page.has_next %}<button class="button button-secondary" name="page" value="{{ page.next_page_number }}">Next</button>{% endif %}
+        </nav>
+        {% endif %}
+        <div class="actions">
+          <button class="button button-primary" name="compare" value="1">Compare findings</button>
+          {% if chosen %}<a class="record-link" href="?view=shared">Clear selection</a>{% endif %}
+        </div>
+      </form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

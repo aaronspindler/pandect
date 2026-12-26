@@ -39,6 +39,51 @@ def typed_kind(kind):
     return KINDS[kind]._meta.label_lower
 
 
+def _brief_references(revision):
+    from .briefs import MAX_EXHIBITS, BriefExhibitForm, BriefForm
+
+    form = BriefForm(revision)
+    if not form.is_valid() or any(
+        form.cleaned_data[key] != revision[key]
+        for key in ("title", "conclusion", "questions")
+    ):
+        raise GraphError("Invalid case brief text.")
+    exhibits = revision.get("exhibits")
+    if (
+        not isinstance(exhibits, list)
+        or not 1 <= len(exhibits) <= MAX_EXHIBITS
+        or (revision.get("reviewed_at") is None)
+        != (revision.get("reviewed_by_id") is None)
+    ):
+        raise GraphError("Invalid case brief review.")
+    seen = set()
+    for row in exhibits:
+        if (
+            type(row) is not dict
+            or set(row)
+            != set(BriefExhibitForm.base_fields) | {"ref", "version", "context_hash"}
+            or type(row["include_checksum"]) is not bool
+            or any(
+                type(v) is not str for k, v in row.items() if k != "include_checksum"
+            )
+            or not re.fullmatch("[0-9a-f]{64}", row["version"])
+            or row["ref"] in seen
+        ):
+            raise GraphError("Invalid case brief exhibit.")
+        form = BriefExhibitForm(row, source={"ref": row["ref"], "checksum": True})
+        digest = row["context_hash"]
+        if (
+            not form.is_valid()
+            or (bool(digest) != (row["wording"] != "paraphrase"))
+            or (digest and not re.fullmatch("[0-9a-f]{64}", digest))
+            or form.snapshot(row["ref"], row["version"], digest) != row
+        ):
+            raise GraphError("Invalid case brief disclosure.")
+        seen.add(row["ref"])
+        kind, _, identifier = row["ref"].partition(":")
+        yield typed_kind(kind), identifier
+
+
 def _written_references(source):
     writing = source["written"]
     if type(writing) is not dict or type(writing.get("explicit")) is not bool:
@@ -59,7 +104,29 @@ def _written_references(source):
         yield WRITTEN_ATTRIBUTION, writing.get("attribution_id")
 
 
+def _snapshot_references(source):
+    yield typed_kind(source["kind"]), source.get("evidence_id", source.get("id"))
+    for field, model in (
+        ("attachment_id", "phone.callevidenceattachment"),
+        ("result_id", "core.analysisresult"),
+        ("review_id", "core.analysisreview"),
+    ):
+        if source.get(field):
+            yield model, source[field]
+    if "written" in source:
+        yield from _written_references(source)
+    if "call_person_ids" in source:
+        parties = source["call_person_ids"]
+        if type(parties) is not list or len(parties) != 2:
+            raise GraphError("A saved analysis has invalid call participants.")
+        for person in parties:
+            if person is not None:
+                yield "people.person", person
+
+
 def _typed_references(rows):
+    for revision in rows.get("cases.briefrevision", ()):
+        yield from _brief_references(revision)
     for label, kind_field, id_field in (
         ("core.analysisfindingsource", "kind", "evidence_id"),
         ("core.extractedpassage", "kind", "evidence_id"),
@@ -141,34 +208,29 @@ def _typed_references(rows):
             if type(key) is not str or not key or key in source_keys:
                 raise GraphError("A saved analysis has an invalid source identity.")
             source_keys.add(key)
-            yield typed_kind(source["kind"]), source.get("evidence_id", key)
-            for field, model in (
-                ("attachment_id", "phone.callevidenceattachment"),
-                ("result_id", "core.analysisresult"),
-                ("review_id", "core.analysisreview"),
-            ):
-                if source.get(field):
-                    yield model, source[field]
-            if "written" in source:
-                yield from _written_references(source)
-            if "call_person_ids" in source:
-                parties = source["call_person_ids"]
-                if type(parties) is not list or len(parties) != 2:
-                    raise GraphError("A saved analysis has invalid call participants.")
-                for person in parties:
-                    if person is not None:
-                        yield "people.person", person
+            yield from _snapshot_references(source)
 
     for row in rows.get("core.savedselection", ()):
+        if row.get("working_set"):
+            yield from _working_set_references(row["members"])
+            continue
+        # Retired selections stored flat originals as well as typed snapshots.
         for member in row["members"]:
-            if type(member) is not dict or not member.get("kind"):
+            if type(member) is not dict:
+                raise GraphError("A saved selection has an invalid member.")
+            if member.get("type") == "finding":
+                if (
+                    member.keys() != {"type", "result_id", "item_index"}
+                    or type(member["item_index"]) is not int
+                    or member["item_index"] < 0
+                ):
+                    raise GraphError("A saved selection has an invalid finding.")
+                yield "core.analysisresult", member["result_id"]
+                continue
+            source = member.get("source", member)
+            if type(source) is not dict or not source.get("kind"):
                 raise GraphError("A saved selection has an invalid source.")
-            yield (
-                typed_kind(member["kind"]),
-                member.get("evidence_id", member.get("id")),
-            )
-            if member.get("attachment_id"):
-                yield "phone.callevidenceattachment", member["attachment_id"]
+            yield from _snapshot_references(source)
     for row in rows.get("phone.dailyconversationreport", ()):
         for source in row["source_ids"]:
             yield "phone.textmessageevidence", source
@@ -227,6 +289,32 @@ def _typed_references(rows):
                 raise GraphError("A saved reply has invalid history references.")
             for identifier in items:
                 yield model, identifier
+
+
+def _working_set_references(members):
+    from core.models import SavedSelection
+
+    if not isinstance(members, list) or len(members) > SavedSelection.MAX_MEMBERS:
+        raise GraphError("Invalid working set size.")
+    seen = set()
+    for member in members:
+        match member:
+            case {"source": {"kind": kind, "evidence_id": key} as source} if (
+                len(member) == 1 and len(source) == 2
+            ):
+                label = typed_kind(kind)
+                index = None
+            case {"result_id": key, "item_index": index} if (
+                len(member) == 2 and type(index) is int and 0 <= index < 2**31
+            ):
+                label = "core.analysisresult"
+            case _:
+                raise GraphError("Invalid working set reference.")
+        record_uuid(key)
+        if (label, key, index) in seen:
+            raise GraphError("Duplicate working set reference.")
+        seen.add((label, key, index))
+        yield label, key
 
 
 def _locator_references(locator, case_id):

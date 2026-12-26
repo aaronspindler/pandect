@@ -92,6 +92,12 @@ class CaseSearchBrowserTests(BrowserTestCase):
                         summary.press("Enter")
                         expect(links.last).to_be_visible()
                         links.last.press("Enter")
+                        # Let native fragment navigation finish before focusing Back.
+                        page.wait_for_url(f"**#message-{messages[-1].pk}")
+                        panel = page.get_by_role(
+                            "complementary", name="Message details"
+                        )
+                        expect(panel).to_contain_text(messages[-1].body)
                         back = page.get_by_role("link", name="Back to case search")
                         expect(back).to_be_visible()
                         back.press("Enter")

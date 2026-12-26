@@ -92,7 +92,7 @@ class PrivateR2Storage(S3Storage):
         return saved_name
 
     @sensitive_variables("self", "signed_url")
-    def _open_signed_response(self, name):
+    def _open_signed_response(self, name, *, deadline=None):
         name = self._normalize_name(clean_name(name))
         started = monotonic()
         try:
@@ -101,7 +101,12 @@ class PrivateR2Storage(S3Storage):
                 Params={"Bucket": self.bucket_name, "Key": name},
                 ExpiresIn=SIGNED_URL_LIFETIME,
             )
-            response = _read_opener.open(signed_url, timeout=SOCKET_TIMEOUT)
+            timeout = SOCKET_TIMEOUT
+            if deadline is not None:
+                timeout = min(timeout, deadline - monotonic())
+                if timeout <= 0:
+                    raise TimeoutError
+            response = _read_opener.open(signed_url, timeout=timeout)
         except HTTPError as error:
             error.close()
             logger.warning(
@@ -147,7 +152,13 @@ class PrivateR2Storage(S3Storage):
     def _open(self, name, mode="rb"):
         if mode not in {"r", "rb"}:
             raise ValueError("Use storage.save() to store new media.")
-        deadline = monotonic() + DOWNLOAD_DEADLINE
+        return self.open_bounded(
+            name, settings.PANDECT_MAX_FILE_BYTES, monotonic() + DOWNLOAD_DEADLINE
+        )
+
+    def open_bounded(self, name, limit, deadline):
+        """Honor a tighter caller budget while spooling the remote object."""
+        limit = min(limit, settings.PANDECT_MAX_FILE_BYTES)
         with ExitStack() as cleanup:
             with NamedTemporaryFile(prefix="pandect-media-", delete=False) as spool:
                 try:
@@ -155,11 +166,9 @@ class PrivateR2Storage(S3Storage):
                 finally:
                     # Unlink before downloading so an interrupted read leaves no copy.
                     os.unlink(spool.name)
-                with self._open_signed_response(name) as response:
+                with self._open_signed_response(name, deadline=deadline) as response:
                     try:
-                        _copy_response(
-                            response, spool, settings.PANDECT_MAX_FILE_BYTES, deadline
-                        )
+                        _copy_response(response, spool, limit, deadline)
                         spool.flush()
                     except HTTPException, OSError, ValueError:
                         logger.warning("event=storage_failed backend=r2 operation=read")

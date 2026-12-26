@@ -244,3 +244,93 @@ class SherlockBrowserTests(BrowserTestCase):
                     page.get_by_role("heading", name="Review history")
                 ).to_be_visible()
                 self.capture(page, engine, "scan-history-desktop")
+
+    def test_preserve_excerpt_return_and_reopen_without_contact(self):
+        from socialmedia.models import SherlockCandidate, SherlockSiteResult
+
+        person = Person.objects.create(case=self.case, first_name="Cedar")
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
+        for engine in self.engines:
+            scan = SherlockScan.objects.create(
+                person=person,
+                username=engine,
+                requested_by=self.owner,
+                status="complete",
+            )
+            profile = f"https://example.test/cedar/{engine}"
+            candidate = SherlockCandidate.objects.create(
+                person=person, site="Example", username=engine, profile_url=profile
+            )
+            SherlockSiteResult.objects.create(
+                scan=scan, site="Example", status="found", candidate=candidate
+            )
+            url = (
+                self.url(
+                    "socialmedia:sherlock_scan",
+                    case_id=self.case.pk,
+                    person_id=person.pk,
+                    scan_id=scan.pk,
+                )
+                + "?results=all"
+            )
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.authenticate(page)
+                contacted = []
+
+                def block(route, contacted=contacted):
+                    contacted.append(route.request.url)
+                    route.abort()
+
+                page.route("https://example.test/**", block)
+                page.goto(url)
+                preserve = page.get_by_role(
+                    "link", name=f"Preserve public material from Example {engine}"
+                )
+                preserve.press("Enter")
+                page.get_by_role("link", name="Screenshot", exact=True).press("Enter")
+                expect(page.get_by_label("Original file")).to_be_visible()
+                expect(page.get_by_label("Source URL")).to_have_value(profile)
+                page.get_by_role("link", name="Cancel", exact=True).press("Enter")
+                expect(page).to_have_url(url + f"#profile-{candidate.pk}")
+                expect(page.locator(f"#profile-{candidate.pk}")).to_be_focused()
+                expect(page.get_by_text("Undecided", exact=True)).to_be_visible()
+                preserve.press("Enter")
+                expect(page.get_by_label("Source URL")).to_have_value(profile)
+                page.get_by_label("Original text").fill(
+                    f"The {engine} entrance is closed for repairs."
+                )
+                page.get_by_label("Author as shown").fill("Cedar Park")
+                page.locator("#id_collected_at").fill("2026-10-21T12:45")
+                page.locator("#id_published_at").fill("2026-10-19T09:15")
+                page.get_by_role("checkbox", name="I supplied").check()
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+                    self.assert_viewport_reflow(
+                        page, engine, f"public-material-{theme}"
+                    )
+                if engine == "chromium":
+                    page.emulate_media(forced_colors="active")
+                    self.capture(page, engine, "public-material-contrast")
+                page.get_by_role("button", name="Save text").press("Enter")
+                expect(page).to_have_url(url + f"#profile-{candidate.pk}")
+                expect(page.locator(f"#profile-{candidate.pk}")).to_be_focused()
+                expect(page.get_by_text("Undecided", exact=True)).to_be_visible()
+                page.get_by_role(
+                    "link", name=f"View supplied material for Example {engine}"
+                ).press("Enter")
+                expect(page.locator("#public-material")).to_be_focused()
+                page.get_by_role("link", name=f"Example · {engine}", exact=True).press(
+                    "Enter"
+                )
+                expect(page.get_by_text("Cedar Park", exact=True)).to_be_visible()
+                expect(
+                    page.get_by_text("19 Oct 2026, 09:15 UTC", exact=True)
+                ).to_be_visible()
+                page.get_by_role("link", name="Sherlock lead and review history").press(
+                    "Enter"
+                )
+                expect(
+                    page.get_by_role("heading", name="Supplied material")
+                ).to_be_visible()
+                self.assertEqual(contacted, [])

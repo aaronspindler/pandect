@@ -51,6 +51,14 @@
     <p class="screen-only">Use your browser’s Print command to print or save as PDF. Turn off browser headers and footers.</p>
   </header>
   {% partialdef content inline %}
+  {% if brief %}
+  <section aria-labelledby="brief-conclusion">
+    <p>Case brief · Revision {{ brief.number }} · Evidence cutoff {{ brief.cutoff|date:"j M Y" }}</p>
+    <h2 id="brief-conclusion">Investigator interpretation</h2>
+    <p class="packet-citation">{{ brief.conclusion|force_escape }}</p>
+    {% if brief.questions %}<h2>Open questions</h2><p class="packet-citation">{{ brief.questions|force_escape }}</p>{% endif %}
+  </section>
+  {% endif %}
   <nav aria-labelledby="packet-index">
     <h2 id="packet-index">Exhibit index</h2>
     <ol>
@@ -88,6 +96,7 @@
             Undated
           {% endif %}
         </p>
+        {% if exhibit.wording %}<p class="meta">{{ exhibit.wording|force_escape }}</p>{% endif %}
         <p class="packet-excerpt">{{ exhibit.excerpt|force_escape }}</p>
         {% if exhibit.citation %}<p class="packet-citation"><strong>Source reference</strong><br>{{ exhibit.citation|force_escape }}</p>{% endif %}
         {% if exhibit.source_sha256 %}

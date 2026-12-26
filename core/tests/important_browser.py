@@ -334,3 +334,63 @@ class ImportantBrowserTests(BrowserTestCase):
             expect(
                 page.get_by_role("button", name="Add note", exact=True)
             ).to_have_count(0)
+
+    def test_working_set_keyboard_journey(self):
+        for engine in self.engines:
+            case, source, run = self._make_case(f"Reading list {engine}")
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.authenticate(page)
+                page.goto(self.url("core:analysis:index", case_id=case.pk))
+                page.get_by_role("link", name="Working sets", exact=True).press("Enter")
+                page.get_by_label("Working set name").fill("Harbour access")
+                page.get_by_role("button", name="Create working set").press("Enter")
+                expect(
+                    page.get_by_role("heading", name="Harbour access")
+                ).to_be_visible()
+                page.get_by_role("link", name="Browse evidence", exact=True).press(
+                    "Enter"
+                )
+                page.get_by_role("link", name=source.title, exact=True).first.press(
+                    "Enter"
+                )
+                self.open_evidence_panel(page, "more")
+                page.get_by_role("link", name="Add to working set").press("Enter")
+                page.get_by_role("button", name="Add to Harbour access").press("Enter")
+                expect(page.get_by_text("Added to working set.")).to_be_visible()
+                page.goto(self.live_server_url + finding_url(case.pk, run.pk, 0))
+                page.get_by_role("link", name="Add to working set").press("Enter")
+                page.get_by_role("button", name="Add to Harbour access").press("Enter")
+                page.get_by_role("button", name="Move item 2 up").press("Enter")
+                expect(page.get_by_text("Order saved.")).to_be_visible()
+                page.get_by_role("link", name="Back to working sets").press("Enter")
+                page.get_by_role("link", name="Harbour access").press("Enter")
+                members = page.get_by_role(
+                    "list", name="Working set members"
+                ).get_by_role("listitem")
+                expect(members).to_have_count(2)
+                expect(
+                    members.nth(1).get_by_role("link", name=source.title)
+                ).to_be_visible()
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+                    self.assert_viewport_reflow(page, engine, f"working-set-{theme}")
+                if engine == "chromium":
+                    page.emulate_media(forced_colors="active")
+                    self.capture(page, engine, "working-set-forced-colors")
+                for i in (0, 1):
+                    members.nth(i).get_by_role("link").first.press("Enter")
+                    page.get_by_role(
+                        "link", name="Back to working set", exact=True
+                    ).press("Enter")
+                    expect(members).to_have_count(2)
+                page.get_by_role("button", name="Remove item 1 from set").press("Enter")
+                expect(members).to_have_count(1)
+                page.locator("summary", has_text="Remove working set").press("Enter")
+                page.get_by_role(
+                    "checkbox", name=re.compile("Remove .*Harbour access")
+                ).press("Space")
+                page.get_by_role("button", name="Remove working set").press("Enter")
+                expect(page.get_by_text("No working sets yet.")).to_be_visible()

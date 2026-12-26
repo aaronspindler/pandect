@@ -89,6 +89,27 @@ reference. Number each exhibit, enter the disclosure copy, and remove sensitive
 details as needed. Mark it as supporting, contrary or unresolved. The packet
 chronology uses the dates you enter and puts undated exhibits last.
 
+Choose **Investigator paraphrase** for your description of an original.
+For retained text or a written message of up to one million characters,
+choose **Direct quotation** for exact words or **Redacted passage** for
+exact words separated by `[redacted]`. Mark one to eight nonempty gaps.
+The full quoted span, including gaps, can cover up to 12,000 characters.
+The disclosure field accepts 6,000 characters. If words repeat, enter their
+first character number, counting from one in the retained original. Check
+each gap and add wording when a later passage could match more than once.
+Line endings match as a browser text field represents them. The private
+review counts positions in the retained original.
+
+Before confirming a quotation, check **Private quotation review**. It
+identifies the version, selected characters, omitted text and recorded
+sender, source or investigator attribution when available. Highlights show
+included words. Strikethrough shows the withheld gaps. The review shows up
+to 600 surrounding characters on each side. Open the original at the exact
+passage to read further. Check denials, changes of speaker, currencies and
+later corrections. An exact match alone cannot establish faithful meaning.
+If the source, attribution or selected span changes, review it again.
+Only the disclosure fields and selected checksums go into the download.
+
 Preview the complete packet, then download the self-contained HTML. The file
 opens offline. To print or save as PDF, turn off browser headers and footers
 in the print dialog. The text-only packet contains the reviewed titles, roles,
@@ -110,13 +131,82 @@ editor keeps submitted drafts for the remaining unchanged sources.
 Check the numbering and preview again before downloading. Once downloaded, the file is
 outside Pandect's access controls.
 
+### Case briefs
+
+Open **Case overview → Reports → Case briefs**. Owners and editors can choose
+active originals through the packet picker, including **Important originals
+only**. Add selected sources, then choose **Use selected originals in a case
+brief**. To work from a reviewed finding, claim comparison or selected Evidence
+chat answer, choose **Use original in a case brief** beside a resolved citation,
+or open the cited original and choose **More → Use in a case brief**.
+Check the exact wording and its context. The brief never copies a generated
+answer, finding, private note or full original automatically. All these steps
+work with external services disabled. The picker starts in local-only mode.
+Clearing filters keeps that choice. Call attachments have separate checksums
+and cannot be selected as packet originals. A call record covers the call
+itself, excluding its attached recording or transcript.
+
+From a packet preview, **Use reviewed exhibits in a brief** carries over the
+exhibit order, citations, wording choices, redactions and selected checksums.
+Confirm any quotations in context first. This opens an unsaved draft. Check
+the context again before issuing a saved draft. The brief keeps a fingerprint
+of the reviewed passage and attribution. It rebuilds the private context
+from the current original, without saving the surrounding or withheld words
+as part of the exhibit.
+
+Start a new brief or add to an existing one. Enter the date your review covers,
+your interpretation and any open questions. The cutoff is an investigator
+statement about coverage. Verify the dates and gaps yourself. Select up to
+12 different originals. For each, identify a page, message or time, mark
+supporting, contrary or unresolved material, and enter the excerpt with the
+redactions needed for disclosure. A checksum is optional and refers to the
+original. Save a draft before choosing additional originals.
+
+Case members can inspect the saved history. Each save creates an attributed
+revision. If another investigator saves or issues the draft first, compare
+your entries with the latest revision before saving again. Open the private
+references to check source versions. Check the disclosure preview and **Issue
+reviewed revision** to record your review. An owner or editor can open any
+issued revision from history and explicitly download that revision as an
+offline HTML packet. Names of authors and reviewers, private links and review
+times stay in the case. Redact names entered in disclosure fields yourself.
+
+On an issued revision, case members can select supporting and contrary
+exhibits and choose **Start walkthrough**. Only the current selected excerpt
+and its disclosure details appear. **Next excerpt** and **Previous excerpt**
+follow exhibit order. An unknown or disputed date stays unplaced. **Open
+private original** leaves the presentation and can reveal withheld material.
+Stop presenting before following it or ending the walkthrough. **Back to
+walkthrough** returns to the selected step. These keyboard-accessible pages
+work without JavaScript or external services and require access to the local
+Pandect server. Each step and each private source link rechecks case access
+and the reviewed source versions when opened.
+
+Selecting sources and opening the editor check the active versions. Briefs
+can cite up to 16 MiB of files in total. Save, preview, issue, download and
+walkthrough requests share one five-second verification budget across the
+selected files. Pandect checks recorded sizes and checksums in chunks. If
+verification is busy or runs out of time, retry. If the files exceed the
+limit, remove a file or split the selection across briefs. The original
+files remain in the case.
+A changed, archived, missing or deleted exhibit blocks disclosure and the
+walkthrough. A changed quotation or attribution also blocks them. Its reference
+stays in history. If a source becomes unavailable while you edit, copy the
+submitted fields from the form before leaving. They remain unsaved. Restore
+or reselect the source and review fresh wording, or explicitly remove it in a
+new revision. Earlier copies remain unchanged. As with other packets, downloaded
+copies are outside Pandect's access controls. Whole-case transfers include the
+private drafts, review history and unavailable references. Request auditing
+can retain submitted form bodies.
+
 ## Investigator workflow
 
 Owners/editors open **Add evidence** to jump directly to uploads, manual records,
 or imports. **Upload files** accepts documents, images, and audio together.
 **Add a record** offers Text, Location, Person location, Vehicle
-location, Text message, Phone call, and FaceTime. **Import records** offers vehicle
-locations, [call history CSVs](#call-history-csv-import),
+location, Text message, Phone call, FaceTime and
+[Public profile or post](#public-profiles-and-posts).
+**Import records** offers vehicle locations, [call history CSVs](#call-history-csv-import),
 [message CSVs](analysis-communications.md#message-csv-imports),
 [HTML conversations and attachments](analysis-communications.md#message-html-imports),
 [Instagram messages and attachments](analysis-communications.md#instagram-message-imports), and
@@ -194,6 +284,28 @@ evidence state when their source document or screenshot is archived. Restore an
 archived screenshot to approve pending messages that use it.
 Individual deletion requires a superuser with current case access and [confirmation](#permanent-deletion);
 ordinary investigators retain evidence until owner-confirmed whole-case deletion.
+
+### Public profiles and posts
+
+Choose **Add evidence → Add a record → Public profile or post** or start from
+a [Sherlock result](people.md#preserve-public-material). Choose **Excerpt**
+for original text, **Screenshot** for an image or **Document** for a saved
+file such as a PDF. Supply the actual material, the URL and the time you
+collected it. A search snippet or link alone is insufficient. Confirm you can
+retain and share the material. Enter the displayed author and publication time
+only when visible. Use the timezone shown on the form.
+
+Pandect stores the supplied original through its usual private intake and
+[duplicate review](#duplicate-checks). It does not request a preview or visit
+the supplied address. The usual storage, indexing and processing notice still
+applies. **Info → Public material at intake** preserves the reported author,
+publication time, collection time, original address and optional Sherlock lead
+even if an editor later corrects the general source fields. The person reviewing
+the account makes a separate association decision.
+
+A case package with public captures requires a version that supports them.
+Permanent deletion of the original removes its intake record. The Sherlock
+result and its independent review history remain.
 
 ### Duplicate checks
 
@@ -292,6 +404,46 @@ Audio, and FaceTime Video. It keeps source wording, including service
 suffixes. The import accepts up to 20,000 rows and 16 MiB, subject to the
 configured upload limit. Zero duration is retained as zero. The export supplies
 no separate call outcome, and contact labels and numbers are reported information.
+
+#### Carrier call detail
+
+Check the provider's record key and clock conventions before mapping columns,
+as in [SWGDE's historical cell site guidance](https://www.swgde.org/documents/published-complete-listing/17-f-001-5-0/).
+Retain the provider original and key as Documents if preparing a separate CSV.
+Pandect recognizes one normalized voice-call handoff by its header. It makes no
+assumption about a particular provider's native layout or the phone's location.
+
+Use a UTF-8 comma-separated file with these exact headers once each, in any order.
+
+```csv
+Source number,Calling number,Called number,Date,Duration seconds,Direction,Tower,Cell,IMEI,IMSI
++12025550100,202-555-0111,+12025550100,2026-10-07 10:20:30,90,Incoming,T12,,,
+```
+
+- Use one source line per file. The source number must match exactly one of the
+  two parties. Use digits with an optional leading plus and common phone
+  separators. Leave a withheld opposite number empty. Only normalized comparison
+  values group rows. Source wording stays in the CSV and row details.
+- Give a local `YYYY-MM-DD HH:MM:SS` in the reviewed export timezone and
+  0–359999 whole seconds. Use `Incoming` when the source is called, `Outgoing`
+  when calling, or `Unknown` when direction was not reported. The calling and
+  called columns determine party roles even when direction is unknown.
+- Leave missing fields empty. Tower and Cell are reported text. Optional source
+  IMEI and IMSI are digit strings of 1–16 and 1–15 digits respectively, including
+  leading zeroes. They establish neither device ownership nor a location.
+- Both profiles allow an optional UTF-8 BOM, 20,000 data rows, 16 MiB (or the
+  smaller upload limit), 4,096 characters per field and 65,536 per CSV record.
+  Mixed source lines, conflicting nonempty device values for the same instant,
+  inconsistent directions, clock gaps and repeated local times stay in review.
+  A usable clock and device value can flag a conflict even when another field
+  on the row fails validation. Check the line against the selected source.
+  Review duplicate candidates within
+  this file and earlier exports before confirming the totals. The first matching
+  row in this file anchors any later copies. Saved person links remain separate.
+- IP data records require separate qualification of session clocks, addresses,
+  mapping and provenance. This profile covers voice calls only.
+
+#### Review and publication
 
 Pandect retains the exact original at upload. Background preparation builds a
 paginated review. Under **Person matches**, the first section lists numbers with
@@ -658,6 +810,9 @@ Deleting either source of a [date review](chronology.md#review-possible-event-da
 removes the dependent decision. An earlier decision stays historical.
 Passage author assignments follow the source through deletion. A retained
 assignment can block deletion of the person it identifies.
+[Working sets](cases.md#working-sets) keep unavailable references after
+permanent deletion. The inventory includes each affected set and position,
+including those referring to findings on the deleted source.
 The inventory includes Evidence Chat turns that used a deleted source, result,
 review reason or note, plus follow-ups, match rows and related Important marks
 and notes. Pandect follows citations of notes on those replies into other

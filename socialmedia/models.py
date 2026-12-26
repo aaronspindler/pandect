@@ -245,3 +245,51 @@ class SherlockReview(models.Model):
 
     def __str__(self):
         return f"Sherlock review {self.pk}"
+
+
+class PublicCapture(models.Model):
+    """Attribution visible at intake, separate from any profile decision."""
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    case = models.ForeignKey("cases.Case", on_delete=models.CASCADE)
+    hit = models.ForeignKey(
+        SherlockSiteResult,
+        on_delete=models.RESTRICT,
+        null=True,
+        blank=True,
+        related_name="captures",
+    )
+    text = models.OneToOneField(
+        "text.TextEvidence", on_delete=models.CASCADE, null=True
+    )
+    image = models.OneToOneField(
+        "image.ImageEvidence", on_delete=models.CASCADE, null=True
+    )
+    document = models.OneToOneField(
+        "document.DocumentEvidence", on_delete=models.CASCADE, null=True
+    )
+    source_url = models.URLField(max_length=2048)
+    collected_at = models.DateTimeField()
+    claimed_author = models.CharField(max_length=255, blank=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        text__isnull=False, image__isnull=True, document__isnull=True
+                    )
+                    | models.Q(
+                        text__isnull=True, image__isnull=False, document__isnull=True
+                    )
+                    | models.Q(
+                        text__isnull=True, image__isnull=True, document__isnull=False
+                    )
+                ),
+                name="public_capture_one_original",
+            )
+        ]
+
+    def __str__(self):
+        return f"Public capture {self.pk}"

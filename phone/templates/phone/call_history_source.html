@@ -7,6 +7,7 @@
   <header class="page-header"><div>
     <h1>Review call history source</h1>
     <p>{{ source_document.original_filename }}</p>
+    <p>For carrier files, check that the line matches the Source number column and that the timezone matches the carrier's record key.</p>
   </div></header>
   <form method="post" class="form-layout" data-unsaved-form>
     {% csrf_token %}{{ form.submission_id }}

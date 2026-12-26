@@ -5,6 +5,10 @@ FIELDS = {
     "cases.case": (
         "id owner_id created_at name description updated_at reporting_timezone"
     ),
+    "cases.briefrevision": (
+        "id case_id brief_id number author_id created_at reviewed_by_id reviewed_at "
+        "title cutoff conclusion questions exhibits"
+    ),
     "people.person": (
         "id case_id first_name last_name phone_number email address notes "
         "created_at updated_at"
@@ -30,6 +34,10 @@ FIELDS = {
     "socialmedia.sherlockreview": (
         "id candidate_id scan_id reviewed_by_id reviewed_at decision evidence_kind "
         "evidence_id evidence_title evidence_sha256"
+    ),
+    "socialmedia.publiccapture": (
+        "id case_id hit_id text_id image_id document_id source_url collected_at "
+        "claimed_author published_at"
     ),
     "audio.audioevidence": (
         "id case_id uploaded_by_id created_at edited_at title description source "
@@ -174,8 +182,8 @@ FIELDS = {
         "object qualification locator start quote available_at"
     ),
     "core.savedselection": (
-        "id case_id name members revision created_by_id updated_by_id created_at "
-        "updated_at"
+        "id case_id name members working_set revision created_by_id updated_by_id "
+        "created_at updated_at"
     ),
     "phone.communicationcontext": (
         "id case_id message_id primary_message_id linked_existing "

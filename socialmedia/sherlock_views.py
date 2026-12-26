@@ -3,7 +3,7 @@ from collections import defaultdict
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
-from django.db.models import CharField, Prefetch, Value
+from django.db.models import CharField, Exists, OuterRef, Prefetch, Value
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -19,8 +19,14 @@ from config.access import product_login_required
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import KIND_LABELS
 from people.models import Person
+from socialmedia.captures import profile_captures
 from socialmedia.models import SherlockReview
-from socialmedia.navigation import scan_params, scan_url
+from socialmedia.navigation import (
+    RESULTS_PER_PAGE,
+    profile_review_url,
+    scan_params,
+    scan_url,
+)
 from socialmedia.sherlock_forms import SherlockEvidenceForm, SherlockScanForm
 from socialmedia.sherlock_jobs import (
     queue_scan,
@@ -47,7 +53,6 @@ SITE_LABELS = {
     "blocked": "Blocked",
     "failed": "Failed",
 }
-RESULTS_PER_PAGE = 25
 
 
 def _scope(request, case_id, person_id, scan_id=None, *, edit=False):
@@ -145,6 +150,13 @@ def _results_context(request, case, person, scan):
         (hits if show_all else pending)
         .order_by("site", "pk")
         .select_related("candidate")
+        .annotate(
+            has_material=Exists(
+                profile_captures(case).filter(
+                    hit__candidate_id=OuterRef("candidate_id")
+                )
+            )
+        )
     )
     rows = rows.prefetch_related(
         Prefetch(
@@ -227,25 +239,19 @@ def _candidate(person, scan, candidate_id):
 
 
 def _next_profile(request, person, scan, candidate):
-    params = scan_params(request, review_filters=True)
-    hits = scan.site_results.filter(status="found", candidate__person=person)
-    pending = hits.filter(candidate__status="pending").order_by("site", "pk")
+    pending = (
+        scan.site_results.filter(
+            status="found", candidate__person=person, candidate__status="pending"
+        )
+        .select_related("candidate")
+        .order_by("site", "pk")
+    )
     following = pending.filter(site__gt=candidate.site).first() or pending.first()
     if following is None:
         return redirect(
             scan_url(request, person, scan, review_filters=True) + "#profiles"
         )
-    visible = hits if params.get("results") == "all" else pending
-    page = visible.filter(site__lt=following.site).count() // RESULTS_PER_PAGE + 1
-    params["result_page"] = page
-    return redirect(
-        reverse(
-            "socialmedia:sherlock_scan",
-            args=[person.case_id, person.pk, scan.pk],
-            query=params,
-            fragment=f"profile-{following.candidate_id}",
-        )
-    )
+    return redirect(profile_review_url(request, person, scan, following.candidate))
 
 
 @product_login_required
@@ -314,17 +320,7 @@ def _evidence_picker(case, request):
 
 def _changed_attachment(request, person, scan, candidate):
     messages.error(request, "Review the newer decision before making another change.")
-    earlier = scan.site_results.filter(
-        status="found", candidate__person=person, site__lt=candidate.site
-    ).count()
-    page = earlier // RESULTS_PER_PAGE + 1
-    url = reverse(
-        "socialmedia:sherlock_scan",
-        args=[person.case_id, person.pk, scan.pk],
-        query=scan_params(request) | {"results": "all", "result_page": page},
-        fragment=f"profile-{candidate.pk}",
-    )
-    return redirect(url)
+    return redirect(profile_review_url(request, person, scan, candidate, show_all=True))
 
 
 @product_login_required
@@ -390,6 +386,19 @@ def candidate_history(request, case_id, person_id, scan_id, candidate_id):
         25,
     ).get_page(request.GET.get("review_page"))
     _link_citations(case, list(reviews))
+    captures = Paginator(
+        profile_captures(case)
+        .filter(hit__candidate=candidate)
+        .select_related("image", "text", "document")
+        .defer("text__body")
+        .order_by("-collected_at", "pk"),
+        25,
+    ).get_page(request.GET.get("material_page"))
+    for capture in captures:
+        capture.kind = (
+            "text" if capture.text_id else "image" if capture.image_id else "document"
+        )
+        capture.original = getattr(capture, capture.kind)
     return render(
         request,
         "socialmedia/sherlock_history.html",
@@ -398,6 +407,7 @@ def candidate_history(request, case_id, person_id, scan_id, candidate_id):
             "candidate": candidate,
             "profile_url": safe_profile_url(candidate.profile_url),
             "reviews": reviews,
+            "captures": captures,
             "scan_url": scan_url(request, person, scan, review_filters=True)
             + "#profiles",
         },

@@ -119,7 +119,13 @@ def deletion_inventory(salt, target, groups):
 
 def case_deletion_review(case):
     from core.evidence.types import KINDS
-    from core.models import ChatTurn, EvidenceChat, ImportantItem, ImportantNote
+    from core.models import (
+        ChatTurn,
+        EvidenceChat,
+        ImportantItem,
+        ImportantNote,
+        SavedSelection,
+    )
     from geo.models import PointOfInterest
     from phone.instagram_models import InstagramReview, InstagramStagedFile
     from socialmedia.models import SocialAccount
@@ -153,6 +159,7 @@ def case_deletion_review(case):
         "cases.deletion",
         (case.pk, case.owner_id, case.name, case.description, counts, versions),
         (
+            ("brief_revision_count", case.brief_revisions, ("reviewed_at",)),
             ("collaborator_count", case.memberships, ("user_id", "role")),
             ("pending_invitation_count", pending, ("role", "expires_at")),
             (
@@ -161,6 +168,11 @@ def case_deletion_review(case):
                 ("updated_at",),
             ),
             ("chat_count", EvidenceChat.objects.filter(case=case), ()),
+            (
+                "working_set_count",
+                SavedSelection.objects.filter(case=case, working_set=True),
+                ("revision",),
+            ),
             ("turn_count", ChatTurn.objects.filter(case=case), ("status",)),
             (
                 "import_review_count",
@@ -358,6 +370,19 @@ def outside_case(rows, case_id):
             .exclude(**{f"{kind}__case_id": case_id})
             .exists()
             for kind in ("image", "audio", "document")
+        )
+    if label == "socialmedia.publiccapture":
+        return any(
+            rows.filter(**{f"{relation}__isnull": False})
+            .exclude(**{f"{relation}__case_id": case_id})
+            .exists()
+            for relation in (
+                "image",
+                "text",
+                "document",
+                "hit__scan__person",
+                "hit__candidate__person",
+            )
         )
     if label == "socialmedia.sherlockcandidate":
         return (

@@ -22,6 +22,7 @@
 <dd>{{ archived_evidence_count }}</dd>
 </div>
 {% if chat_count %}<div><dt>Evidence chats with their questions and replies</dt><dd>{{ chat_count }} · {{ turn_count }} question{{ turn_count|pluralize }}</dd></div>{% endif %}
+{% if working_set_count %}<div><dt>Working sets</dt><dd>{{ working_set_count }}</dd></div>{% endif %}
 {% if important_item_count %}
 <div><dt>Important item histories</dt><dd>{{ important_item_count }}</dd></div>
 <div><dt>Important item notes</dt><dd>{{ important_note_count }}</dd></div>
@@ -30,6 +31,7 @@
 <dt>Collaborators</dt>
 <dd>{{ collaborator_count }}</dd>
 </div>
+{% if brief_revision_count %}<div><dt>Case brief drafts and reviewed revisions</dt><dd>{{ brief_revision_count }}</dd></div>{% endif %}
 <div>
 <dt>Pending invitations</dt>
 <dd>{{ pending_invitation_count }}</dd>

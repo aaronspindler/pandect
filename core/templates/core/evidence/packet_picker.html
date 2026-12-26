@@ -91,6 +91,7 @@
     {% if draft %}<p>Removing a source discards its exhibit. Check numbering and preview again after changing sources.</p>
     <button class="button button-primary" type="submit" name="action" value="resume" formaction="{{ review_url }}">Return to exhibits</button>
     {% else %}<p><button class="button button-primary" name="action" value="prepare">Prepare exhibits</button></p>{% endif %}
+      {% if not draft and not checked_token %}<p><a class="record-link" href="{% url 'cases:briefs' case.pk %}?selection={{ selection|urlencode }}">Use selected originals in a case brief</a></p>{% endif %}
       <ol class="packet-selected-list">
         {% for source in selected_sources %}
         <li><div><a class="record-link" href="{{ source.url }}" target="_blank" rel="noopener">{{ source.title }} (opens in a new tab)</a><small class="muted">{{ source.label }} · {{ source.short_id }}</small></div><button class="button button-secondary" type="submit" name="remove" value="{{ source.ref }}" aria-label="Remove {{ source.title }} from packet · {{ source.short_id }}">Remove</button></li>

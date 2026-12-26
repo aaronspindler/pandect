@@ -12,6 +12,9 @@
   <header class="page-header"><div>
     <h1>{% if completed %}Call history imported{% elif review_ready %}Review call history{% else %}Call history import{% endif %}</h1>
     <p>{{ batch.source_label }} · Export timezone {{ batch.timezone }}</p>
+    {% if batch.selection.carrier_number %}
+      <p>Carrier line <strong>{{ batch.selection.carrier_number }}</strong> · Check the selected source before publishing. Calling and called numbers set party roles even when direction is unknown.</p>
+    {% endif %}
   </div></header>
   <p><a class="record-link" href="{% url 'core:evidence:detail' case.pk 'document' batch.document_id %}">View source CSV</a></p>
 
@@ -63,7 +66,10 @@
     <section class="content-section" id="call-review-choices" aria-labelledby="call-review-heading">
       {% if confirming %}
         <h2 id="call-review-heading">Confirm publication</h2>
-        <p>Across all pages, {{ counts.linked }} call{{ counts.linked|pluralize }} with a linked participant · {{ counts.unlinked }} with an unlinked participant · {{ counts.skipped }} skipped · {{ counts.held }} held for review.</p>
+        <p>Across all pages, {{ counts.linked }} with the other party linked · {{ counts.unlinked }} with the other party unlinked · {{ counts.skipped }} skipped · {{ counts.held }} held for review.</p>
+        {% if batch.selection.carrier_number %}
+          <p>Reported tower, cell and device values stay with the original row. They do not assign a location or owner.</p>
+        {% endif %}
         <p>The source line is {% if batch.selection.source_person %}linked to a case person{% else %}unlinked{% endif %}. Only saved choices are applied.</p>
         {% processing_notice case 'phone-call' 'facetime' %}
         {% if not overlaps_need_confirmation and counts.ready %}
@@ -103,7 +109,7 @@
         {% if view == "held" %}
           <p>These rows stay in review with their original values and a reason. Calls that are ready can publish.</p>
         {% elif view == "overlaps" %}
-          <p>These calls match rows in earlier exports from the same source. Each original CSV stays available. You can choose a different action for individual rows.</p>
+          <p>These calls match rows in {% if batch.selection.carrier_number %}this CSV or {% endif %}earlier exports from the same source. Each original CSV stays available. You can choose a different action for individual rows.</p>
           {% if form and counts.overlaps %}{% include 'ui/components/form_field.html' with field=form.overlap_keep only %}{% endif %}
         {% else %}
           <p class="muted">Interpreted times use {{ display_timezone }}. The Date field keeps the timestamp as reported in the CSV.</p>
@@ -119,10 +125,17 @@
               {% if row.disposition == "skipped" %}<p>Skipped as a possible overlap.</p>{% endif %}
             {% endif %}
             <dl class="metadata-grid">
+              {% if batch.selection.carrier_number and not row.issue %}
+                <div><dt>Other party for comparison</dt><dd>{{ row.identifier|default:"Unknown" }}</dd></div>
+              {% endif %}
               {% for label,value in row.raw.items %}<div><dt>{{ label }}</dt><dd>{{ value|default:"Not supplied"|linebreaksbr }}</dd></div>{% endfor %}
             </dl>
             {% if row.overlap_candidates %}
-              <p>{{ entry.incoming_count }} matching row{{ entry.incoming_count|pluralize }} in this export and {{ row.overlap_candidates|length }} in earlier exports.</p>
+              {% if batch.selection.carrier_number %}
+                <p>{{ entry.incoming_count }} matching row{{ entry.incoming_count|pluralize }} in this export. Check the first occurrence and any earlier exports below.</p>
+              {% else %}
+                <p>{{ entry.incoming_count }} matching row{{ entry.incoming_count|pluralize }} in this export and {{ row.overlap_candidates|length }} in earlier exports.</p>
+              {% endif %}
               <ul>
                 {% for candidate in entry.candidates %}
                   <li><a href="{% url 'phone:call_history_review' case.pk candidate.batch_id %}?view=rows&amp;row={{ candidate.number }}#call-review-choices">{{ candidate.batch.document.original_filename }} · Row {{ candidate.number }}</a></li>

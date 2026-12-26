@@ -138,6 +138,8 @@ class ClaimComparisonViewTests(EvidenceViewTestMixin, TestCase):
             self.notice.body[anchor["start"] : anchor["end"]], self.response_quote
         )
         gateway.assert_called_once()
+        editor = self.client.get(queued.url, {"finding": 1})
+        self.assertContains(editor, "Use original in a case brief")
         self.login("viewer")
         reading = self.client.get(queued.url)
         self.assertContains(reading, "Potentially supporting")

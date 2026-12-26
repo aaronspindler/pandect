@@ -4,7 +4,19 @@
 {% block content %}
 <div class="page-content">
   <a class="back-link" href="{% if editing %}{{ cancel_url }}{% else %}{{ intake_url }}{% endif %}">{% if editing %}Back to evidence{% else %}{{ intake_back_label|default:'Back to add evidence' }}{% endif %}</a>
+  {% if public_material %}
+    <header class="page-header"><div><h1>Preserve a public profile or post</h1>
+      {% if hit %}<p>Sherlock lead · {{ hit.site }} · {{ hit.candidate.username }}. Saving keeps the profile decision unchanged.</p>{% endif %}
+      <p>Supply the excerpt or snapshot you collected. A URL or search snippet alone is insufficient. Record the author and publication time only if shown.</p>
+    </div></header>
+    <nav class="actions" aria-label="Supplied material">
+      {% for value,label in kind_choices %}
+        <a class="nav-link" href="{% querystring intake_params kind=value %}"{% if value == kind %} aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+  {% else %}
   <header class="page-header"><div><h1>{% if editing %}Edit evidence details{% else %}Add {{ kind_label|lower }}{% endif %}</h1>{% if not editing and kind == 'text' %}<p>Paste the source text as received, such as an email or interview transcript. Add where it came from under Source details.</p>{% endif %}</div></header>
+  {% endif %}
   {% partialdef dialog inline %}
   {% if saved_submission %}
   <section class="notice" tabindex="-1" data-error-summary role="alert" aria-labelledby="saved-submission-heading">
@@ -44,7 +56,7 @@
   </form>
   {% endif %}
   {% endpartialdef %}
-  {% if not editing %}
+  {% if not editing and not public_material %}
   <div class="form-layout">
     <details class="disclosure">
       <summary>Change type</summary>

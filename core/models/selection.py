@@ -1,7 +1,4 @@
-"""Retained collections from the removed Selections tool; no product entry points.
-
-Keep stored references and case-deletion behavior without dropping runtime data.
-"""
+"""Ordered case references. Only new working sets have product entry points."""
 
 import json
 from uuid import uuid4
@@ -12,9 +9,11 @@ from django.db import models
 
 
 class SavedSelection(models.Model):
+    MAX_MEMBERS = 500
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     case = models.ForeignKey("cases.Case", on_delete=models.CASCADE)
     name = models.CharField(max_length=160)
+    working_set = models.BooleanField(default=False, db_default=False)
     members = models.JSONField(default=list, blank=True)
     revision = models.PositiveIntegerField(default=1)
     created_by = models.ForeignKey(
@@ -33,6 +32,12 @@ class SavedSelection(models.Model):
     class Meta:
         ordering = ("name", "pk")
         constraints = [
+            models.UniqueConstraint(
+                models.functions.Lower("name"),
+                "case",
+                condition=models.Q(working_set=True),
+                name="working_set_case_name",
+            ),
             models.CheckConstraint(
                 condition=models.Q(name__regex=r"\S"), name="selection_name_present"
             ),
@@ -46,7 +51,7 @@ class SavedSelection(models.Model):
 
     def clean(self):
         super().clean()
-        if not isinstance(self.members, list) or len(self.members) > 500:
+        if not isinstance(self.members, list) or len(self.members) > self.MAX_MEMBERS:
             raise ValidationError("A selection supports at most 500 items.")
         if len(json.dumps(self.members).encode()) > 262144:
             raise ValidationError(

@@ -1,4 +1,4 @@
-"""Interpret the seven-column phone and FaceTime call history CSV profile."""
+"""Interpret handset call histories and single-line carrier call details."""
 
 import csv
 import hashlib
@@ -16,7 +16,21 @@ from core.csv_import import BoundedCSVRecords, CSVRecordLimitExceeded, utc_candi
 from core.storage import canonical_bytes
 
 HEADERS = ("Call type", "Date", "Duration", "Number", "Contact", "Location", "Service")
-PARSER_VERSION = "call-history-csv.v1"
+CARRIER_HEADERS = (
+    "Source number",
+    "Calling number",
+    "Called number",
+    "Date",
+    "Duration seconds",
+    "Direction",
+    "Tower",
+    "Cell",
+    "IMEI",
+    "IMSI",
+)
+DEVICE_FIELDS = {"IMEI": re.compile(r"[0-9]{1,16}"), "IMSI": re.compile(r"[0-9]{1,15}")}
+HANDSET_VERSION = "call-history-csv.v1"
+PARSER_VERSION = "call-history-csv.v2"
 MAX_ROWS = 20_000
 MAX_BYTES = 16 * 1024 * 1024
 MAX_FIELD_CHARS = 4096
@@ -110,13 +124,111 @@ def phone_matches(people):
     return matches
 
 
-def _parse_row(number, header, cells, zone):
+def source_is_caller(row):
+    """Use actual carrier parties even when the reported direction is unknown."""
+    if "Source number" in row.raw:
+        return phone_match_key(row.raw["Source number"]) == phone_match_key(
+            row.raw["Calling number"]
+        )
+    return row.direction == "outgoing"
+
+
+def _carrier_call(row, zone):
+    raw = row.raw
+    source, caller, called = (phone_match_key(raw[key]) for key in CARRIER_HEADERS[:3])
+    if not source or any(
+        raw[key].strip() and not key_value
+        for key, key_value in (("Calling number", caller), ("Called number", called))
+    ):
+        row.issue = "Check the source and party numbers."
+    elif (source == caller) == (source == called):
+        row.issue = "The source must match exactly one party."
+    elif raw["Direction"] not in (
+        "Unknown",
+        "Outgoing" if source == caller else "Incoming",
+    ):
+        row.issue = "Check the reported direction against the source number."
+    elif (
+        not re.fullmatch(r"[0-9]{1,6}", raw["Duration seconds"])
+        or int(raw["Duration seconds"]) > 359999
+    ):
+        row.issue = "Use 0 to 359999 whole seconds for duration."
+    elif any(
+        raw[key] and not pattern.fullmatch(raw[key])
+        for key, pattern in DEVICE_FIELDS.items()
+    ):
+        row.issue = "Check the source IMEI or IMSI digit string."
+    # A valid clock and device still matter to other rows when this call is held.
+    try:
+        row.occurred_at = _timestamp(raw["Date"], zone)
+    except ValueError as error:
+        row.issue = row.issue or str(error)
+    if not row.issue:
+        seconds = int(raw["Duration seconds"])
+        row.duration = timedelta(seconds=seconds)
+        row.kind = "phone-call"
+        row.direction = raw["Direction"].lower()
+        row.identifier = called if source == caller else caller
+        # Incomplete parties can still be potential duplicates, never confirmed copies.
+        row.fingerprint = hashlib.sha256(
+            canonical_bytes(
+                [
+                    "carrier",
+                    source,
+                    caller,
+                    called,
+                    row.occurred_at.isoformat(),
+                    seconds,
+                ]
+            )
+        ).hexdigest()
+    return row
+
+
+def check_carrier_rows(rows):
+    """Hold all sides of a conflict, including the first reported value."""
+    sources = set()
+    values = {}
+    conflicts = set()
+    for row in rows:
+        source = phone_match_key(row.raw.get("Source number", ""))
+        if source:
+            sources.add(source)
+        if not source or row.occurred_at is None:
+            continue
+        for field, pattern in DEVICE_FIELDS.items():
+            value = row.raw[field]
+            if (
+                pattern.fullmatch(value)
+                and values.setdefault((row.occurred_at, field), value) != value
+            ):
+                conflicts.add(row.occurred_at)
+    for row in rows:
+        if row.issue:
+            continue
+        if len(sources) != 1:
+            row.issue = "This export contains more than one source line."
+        elif row.occurred_at in conflicts:
+            row.issue = "Conflicting source IMEI or IMSI values at the same instant."
+        if row.issue:
+            row.fingerprint = ""
+            row.disposition = "held"
+    return sources.pop() if len(sources) == 1 else ""
+
+
+def _parse_row(number, header, cells, zone, carrier):
     row = ParsedCall(number, dict(zip(header, cells, strict=False)))
     if len(cells) != len(header):
         if len(cells) > len(header):
             row.raw["Extra columns"] = cells[len(header) :]
-        row.issue = "This row must contain seven columns."
+        row.issue = (
+            "This row must contain ten columns."
+            if carrier
+            else "This row must contain seven columns."
+        )
         return row
+    if carrier:
+        return _carrier_call(row, zone)
     direction = row.raw["Call type"]
     service = SERVICE_PATTERN.fullmatch(row.raw["Service"])
     duration = DURATION_PATTERN.fullmatch(row.raw["Duration"])
@@ -153,7 +265,7 @@ def _parse_row(number, header, cells, zone):
     return row
 
 
-def parse_call_history(content, timezone_name):
+def parse_call_history(content, timezone_name, *, parser_version=PARSER_VERSION):
     """Read an already byte-bounded original and give held rows their source ordinal."""
     zone = export_zone(timezone_name)
     if not 0 < len(content) <= import_file_limit():
@@ -162,8 +274,14 @@ def parse_call_history(content, timezone_name):
         with io.StringIO(content.decode("utf-8-sig"), newline="") as stream:
             records = iter(BoundedCSVRecords(stream, record_limit=MAX_RECORD_CHARS))
             header = next(records, [])
-            if len(header) != len(HEADERS) or set(header) != set(HEADERS):
-                raise ValidationError("Use the seven-column call history CSV export.")
+            carrier = parser_version == PARSER_VERSION and set(header) == set(
+                CARRIER_HEADERS
+            )
+            expected = CARRIER_HEADERS if carrier else HEADERS
+            if len(header) != len(expected) or set(header) != set(expected):
+                raise ValidationError(
+                    "Use the handset or carrier call history CSV columns."
+                )
             for number, cells in enumerate(records, 2):
                 if number > MAX_ROWS + 1:
                     raise ValidationError(
@@ -177,7 +295,7 @@ def parse_call_history(content, timezone_name):
                     raise ValidationError(
                         "The CSV contains an oversized field or null character."
                     )
-                yield _parse_row(number, header, cells, zone)
+                yield _parse_row(number, header, cells, zone, carrier)
     except CSVRecordLimitExceeded:
         raise ValidationError("The CSV contains an oversized record.") from None
     except UnicodeDecodeError, csv.Error:

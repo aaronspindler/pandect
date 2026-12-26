@@ -212,7 +212,7 @@ def _comparison_day_form(case, current_pair_ids, requested_pair, current_days):
     messages = pair_messages(case, *pair)
     if not messages.exists():
         return None
-    timeline = GroupedTranscript(case, pair, messages).timeline()
+    timeline = GroupedTranscript(case, messages).timeline()
     form = ConversationDayForm(auto_id="compare_%s")
     form.set_days(
         sorted(
@@ -271,7 +271,7 @@ def conversation_compare_pane(request, case_id, first_person_id, second_person_i
         return HttpResponseBadRequest("Invalid comparison position.")
 
     messages = pair_messages(case, first, second)
-    display = GroupedTranscript(case, (first, second), messages)
+    display = GroupedTranscript(case, messages)
     timeline = display.timeline()
     transcript = transcript_messages(timeline, case)
     anchor = None
@@ -670,7 +670,7 @@ def _conversation_transcript(request, case, first, second, day_form, day):
     pair = (first, second)
     revision = transcript_revision(case, *pair)
     messages = pair_messages(case, *pair)
-    display = GroupedTranscript(case, pair, messages)
+    display = GroupedTranscript(case, messages)
     timeline = transcript_messages(display.timeline(), case)
     page_context = _transcript_page(request, case, display, timeline, query, day)
     selected = page_context["selected_message"]

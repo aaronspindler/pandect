@@ -231,7 +231,10 @@ def person_delete(request, case_id, person_id):
             .order_by("-updated_at", "pk")
         )
         writing = Paginator(assignments, 25).get_page(request.GET.get("writing_page"))
-        blocked = bool(related["rows"] or writing)
+        from socialmedia.captures import profile_captures
+
+        captures = profile_captures(case).filter(hit__scan__person=person).exists()
+        blocked = bool(related["rows"] or writing or captures)
         form = (
             None
             if blocked
@@ -266,6 +269,7 @@ def person_delete(request, case_id, person_id):
             "form": form,
             "related": related,
             "writing": writing,
+            "captures": captures,
             "list_query": list_query(request),
         },
         status=409 if form and form.stale else 400 if request.method == "POST" else 200,

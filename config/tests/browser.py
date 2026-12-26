@@ -250,6 +250,7 @@ class WorkspaceLayoutBrowserTests(CaseBrowserTestCase):
                     "Add text message",
                     "Add phone call",
                     "Add FaceTime call",
+                    "Public profile or post",
                     "Import message CSV",
                     "Import message screenshots",
                     "Import vehicle locations",
@@ -334,6 +335,19 @@ class WorkspaceLayoutBrowserTests(CaseBrowserTestCase):
                         page.evaluate("document.documentElement.scrollWidth"), 321
                     )
                     self.capture(page, engine, f"refined-create-{kind}-320x844")
+
+                page.goto(self.url("core:evidence:create", case_id=self.case.pk))
+                page.get_by_role("link", name="Public profile or post").press("Enter")
+                expect(
+                    page.get_by_role(
+                        "heading", name="Preserve a public profile or post"
+                    )
+                ).to_be_visible()
+                expect(page.get_by_label("Source URL")).to_have_value("")
+                page.get_by_role("link", name="Cancel", exact=True).press("Enter")
+                expect(page).to_have_url(
+                    self.url("core:evidence:list", case_id=self.case.pk)
+                )
 
     def test_dense_responsive_workspace_keyboard_and_appearance(self):
         records = [self.make_text_record(f"Source {i:02d}") for i in range(1, 25)]

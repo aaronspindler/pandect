@@ -100,6 +100,7 @@ class AdminInspectionTests(TestCase):
     def test_project_models_have_an_admin_or_an_intentional_workflow(self):
         without_standalone_admin = {
             "accounts.HistoricalActor",  # Attribution in case readers
+            "cases.BriefRevision",  # Case disclosure preview and history
             "cases.CaseMembership",  # Case inline
             "cases.CaseTransfer",  # Private transfer status
             "cases.CaseTransferDeletion",  # Temporary deletion fence
@@ -148,6 +149,7 @@ class AdminInspectionTests(TestCase):
             "phone.ScreenshotImportReview",  # Case screenshot review
             "phone.ScreenshotMessageContext",  # Conversation source and time details
             "phone.ScreenshotMessageSource",  # Private linked image regions
+            "socialmedia.PublicCapture",  # Supplied material in the evidence reader
             "socialmedia.SherlockScan",  # Person scan history and Processing
             "socialmedia.SherlockCandidate",  # Person profile review
             "socialmedia.SherlockSiteResult",  # Scoped scan coverage

@@ -10,7 +10,10 @@
   <details class="disclosure">
     <summary>Supported CSV format</summary>
     <div class="disclosure-body">
-      <p>Use a UTF-8 CSV with Call type, Date, Duration, Number, Contact, Location, and Service columns.</p>
+      <p>Use UTF-8. The column names identify the format.</p>
+      <p><strong>Handset</strong> · Call type, Date, Duration, Number, Contact, Location, and Service.</p>
+      <p><strong>Carrier</strong> · Source number, Calling number, Called number, Date, Duration seconds, Direction, Tower, Cell, IMEI, and IMSI.</p>
+      <p>Use one source line per carrier file. Give local times such as 2026-10-07 10:20:30 and whole seconds. Use Incoming, Outgoing or Unknown. Leave missing identifiers empty.</p>
       <p>Up to {{ max_csv_rows }} rows and {{ max_csv_bytes|filesizeformat }} per file.</p>
     </div>
   </details>
