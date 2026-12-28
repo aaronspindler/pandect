@@ -197,6 +197,8 @@ def source_readiness(case, operation, choices):
         fields = ["pk", "sha256", "is_archived"]
         if kind == "audio":
             fields.append("byte_size")
+        elif operation == "bagit_receipt" and kind == "document":
+            fields += ["byte_size", "original_filename"]
         queryset = scoped_evidence(case, kind)
         if kind in {"text", "text-message"}:
             queryset = queryset.annotate(has_text=Q(body__regex=r"\S"))
@@ -371,6 +373,11 @@ def source_readiness(case, operation, choices):
                         )
                     )
                     url = _prepare_url(case, action, original)
+        elif operation == "bagit_receipt":
+            from document.analysis.bagit import delivery_problem
+
+            problem = delivery_problem(item)
+            state, blocking = problem or "ZIP document", bool(problem)
         elif operation in COORDINATE_OPERATIONS and kind in LOCATION_KINDS:
             if item.latitude is None and entry.get("geocode_candidate") is None:
                 state, blocking = "Needs accepted location", True

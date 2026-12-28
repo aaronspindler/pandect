@@ -11,6 +11,7 @@ calls have nothing to decode/transcribe; supplied transcripts remain independent
 | Extract document text | UTF-8 with optional BOM, individual `.eml` files, or unencrypted PDF | Line/page anchors. UTF-8 BOM removal is recorded. PDF pages with usable text retain native text. Pages without native text are flagged for the separate OCR operation. Office formats are unsupported. |
 | Inspect image metadata | JPEG and single-frame PNG | Decoded dimensions, raw EXIF/XMP, orientation, device/software claims, capture-time and GPS candidates. An absent timezone is left absent. Raw values stay available alongside interpretations. Multi-picture JPEGs inspect only the primary image with explicitly partial coverage. |
 | [Compare two images](#comparing-two-images) | Two retained JPEG or single-frame PNG originals | Exact byte match, possible visual reuse with outlined regions, or an inconclusive comparison. |
+| [Check a BagIt delivery](#check-a-bagit-delivery) | One self-contained BagIt 0.97 or 1.0 ZIP document | Local SHA-256 receipt for payload files and named metadata. |
 | Inspect audio metadata | [Supported WAV or AAC-in-M4A recording](original-previews.md#recordings) | Decoded duration, sample rate, channels and codec. Includes numerical RMS and one-second digital-zero/full-scale sample observations. Supplied values remain separate, with discrepancies disclosed. |
 | Read text in images | JPEG/PNG source or scanned PDF page, printed English | Candidate transcription with an exact source or one-based page reference. The model can miss or misread characters. |
 | Read QR codes | One retained JPEG or single-frame PNG | Local decoding of up to eight QR regions. [Check the value against the marked source](#qr-exhibit-labels). |
@@ -21,6 +22,74 @@ Uploads queue applicable deterministic file checks. Configured model checks
 also run when external services are on. Follow-up analysis and hosted search
 use the exact saved extraction.
 Verify uncertain material against the original.
+
+## Check a BagIt delivery
+
+Keep each supplied ZIP as a separate **Document** and record its source. An
+owner or editor can choose **Analyze evidence → Check a BagIt delivery** and
+select one original. Search in this picker and verification both run locally.
+This manual check never retrieves remote files or treats package members as
+new evidence. It is separate from [evidence packets](evidence.md#evidence-packets)
+and [case transfer](cases.md#transfer-a-case). It cannot tell whether the
+supplier listed every requested exhibit or authenticate the sender.
+
+**Delivery details** records the reported source at processing time, ZIP
+checksum and size, package root, BagIt version, supported algorithm and
+Pandect validator version. Review differences first. Each entry links to the
+retained ZIP and shows its relative path and manifest line when listed.
+From an entry’s source link, use **Download original** to inspect the ZIP or
+**Back to receipt** to return to that entry. The receipt’s **Details** shows
+the expected and measured SHA-256 values where available.
+**Download results** includes both the original UTF-8 manifest text (including
+line endings) and the exact archive member names where present.
+
+| Result | Meaning |
+| --- | --- |
+| Missing | Listed, with no file at that exact path. No received size is inferred. |
+| Changed | The file is present but its bytes disagree with the listed checksum. |
+| Unlisted | The delivery contains an extra payload file. A rename can produce both a missing file and an unlisted one. |
+| Unchecked | Metadata outside the tag manifest, including the tag manifest itself. The measured digest alone establishes no match. |
+| Verified | Every byte of this file was read and its SHA-256 matches its own manifest entry. |
+
+Totals separate received payload and metadata sizes. Status counts span
+both. A partial receipt flags discrepancies, an empty list, missing payload
+directory, inconsistent `Payload-Oxum` count or `fetch.txt`. Without a tag
+manifest, metadata remains unchecked even when all listed payload files
+match. A count alone never verifies a file.
+
+### Supported delivery profile
+
+- One ZIP with the bag at the root or inside one folder. Use regular stored
+  or deflated entries, ASCII or explicitly marked UTF-8 names and no encryption,
+  descriptors, alternate paths, comments, ZIP64 extensions or links. Only
+  timestamp and Unix UID/GID extra fields are accepted. Nested files stay opaque.
+- The UTF-8 declaration in `bagit.txt`, `data/`, `manifest-sha256.txt` and an
+  optional `tagmanifest-sha256.txt` follow the
+  [BagIt manifest format](https://datatracker.ietf.org/doc/html/rfc8493#section-2.1.3).
+  Use LF or CRLF, encode `%` as `%25` and list the payload manifest in any tag
+  manifest. Other checksum algorithms, unsafe paths, duplicate entries and
+  case or Unicode normalization collisions are rejected.
+- Up to 16 MiB for the ZIP (or a lower analysis limit), 256 entries including
+  directories, a 256 KiB central directory, 240 UTF-8 bytes per path, 16 MiB
+  per file and 32 MiB expanded. Each declaration, manifest and `bag-info.txt`
+  can occupy up to 128 KiB. Each manifest can list up to 256 files.
+
+Malformed or unsupported inputs, resource limits and interrupted work produce
+no receipt. Check **Processing** and use **Run again** to make a separate
+attempt against the same original. Keep a corrected delivery as another
+document. Archived, missing or changed originals withhold dependent receipts.
+The check adds no extracted text, findings, hosted search material or Evidence
+chat context. Coverage is limited to this delivery at the time of the check.
+The receipt stays with the case under its ordinary retention rules. No
+provider account, quota, fee or additional configuration is required.
+
+The [synthetic controls](../document/tests/test_bagit.py) use two files.
+In both versions, the [Library of Congress validator 1.9.0](https://pypi.org/project/bagit/1.9.0/)
+in full mode, independent line-by-line reconciliation and Pandect found a
+missing file, an extra file, a same-size CAD 420 to CAD 480 edit, a rename and
+changed covered metadata on separate copies. The quick count passed the last
+three changes. This measures those examples only. Pandect uses a bounded
+in-memory reader so the worker never expands an untrusted ZIP onto disk.
 
 ## Native PDF statement rows
 

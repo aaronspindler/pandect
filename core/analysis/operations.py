@@ -16,6 +16,8 @@ from core.evidence.types import KINDS
 from core.evidence.types import LOCATION_KINDS as LOCATIONS
 from document.analysis import comparison as pdf_comparison
 from document.analysis import deterministic as documents
+from document.analysis.bagit import VERSION as BAGIT_VERSION
+from document.analysis.bagit import verify as verify_delivery
 from geo.analysis.deterministic import journey_claims, locations, movement
 from geo.analysis.external import geocoding, geographic_context
 from image.analysis import ai as image_ai
@@ -114,6 +116,11 @@ INPUT_GUIDANCE = {
     "image_similarity": (
         "Choose two JPEG or single-frame PNG originals, up to 16 MiB together. "
         "Only the primary picture of a multi-picture JPEG is compared."
+    ),
+    "bagit_receipt": (
+        "Choose one self-contained BagIt 0.97 or 1.0 .zip document with UTF-8 "
+        "SHA-256 manifests. Up to 16 MiB compressed, 32 MiB expanded and 256 entries. "
+        "The check runs locally and never fetches missing files."
     ),
     "audio_metadata": (
         "Uncompressed 16-bit PCM WAV or AAC M4A, including retained call additions. "
@@ -228,6 +235,13 @@ OPERATIONS = {
         similarity.compare,
         ("image",),
         version="2",
+        context_required=True,
+    ),
+    "bagit_receipt": Operation(
+        "Check a BagIt delivery",
+        verify_delivery,
+        ("document",),
+        version=BAGIT_VERSION,
         context_required=True,
     ),
     "audio_metadata": Operation(
@@ -506,6 +520,9 @@ OPERATION_GROUPS = {
         ),
         "image_similarity": (
             "Check two originals locally for identical bytes or possible visual reuse."
+        ),
+        "bagit_receipt": (
+            "Compare received files and covered metadata with their SHA-256 lists."
         ),
         "audio_metadata": (
             "Inspect recording properties and numerical signal intervals."

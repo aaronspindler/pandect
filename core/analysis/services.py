@@ -228,6 +228,7 @@ def start_run(
             in {
                 "claim_comparison",
                 "journey_claims",
+                "bagit_receipt",
                 "sighting_group",
                 "source_dependence",
             }

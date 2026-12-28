@@ -443,6 +443,80 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
                     gap.get_by_role("link", name="Page without native text")
                 ).to_be_focused()
 
+    def test_bagit_delivery_receipt_and_original(self):
+        from document.tests.test_bagit import INVOICE, delivery, package
+
+        files = delivery()
+        del files[INVOICE]
+        files["data/read me.txt"] = b"Edited"
+        files["data/added.txt"] = b"New"
+        source = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Invoice delivery",
+            file=ContentFile(package(files), name="delivery.zip"),
+        )
+        chooser = self.url("core:analysis:create", case_id=self.case.pk)
+        for engine, javascript in product(self.engines, (True, False)):
+            with (
+                self.subTest(engine=engine, javascript=javascript),
+                self.browser_page(engine, java_script_enabled=javascript) as (_, page),
+            ):
+                self.authenticate(page)
+                capture = engine if javascript else f"{engine}-no-js"
+                page.goto(f"{chooser}?source=document:{source.pk}")
+                page.get_by_role(
+                    "link", name="Check a BagIt delivery", exact=True
+                ).press("Enter")
+                expect(
+                    page.get_by_role("checkbox", name="Invoice delivery")
+                ).to_be_checked()
+                self.capture(page, capture, "bagit-chooser")
+                page.get_by_role("button", name="Start analysis").press("Enter")
+                expect(
+                    page.get_by_role("button", name="Cancel processing")
+                ).to_be_visible()
+                self.db(process_run, urlsplit(page.url).path.rstrip("/").split("/")[-1])
+                if not javascript:
+                    page.get_by_role("link", name="Refresh status").press("Enter")
+                missing = page.get_by_role("article", name="Missing")
+                expect(missing).to_be_visible(timeout=15000)
+                expect(missing).to_contain_text("data/invoice.txt")
+                expect(
+                    missing.get_by_text("manifest-sha256.txt · line 1")
+                ).to_be_visible()
+                changed = page.get_by_role("article", name="Changed")
+                expect(changed).to_contain_text("data/read me.txt")
+                expect(page.get_by_role("article", name="Unlisted")).to_contain_text(
+                    "data/added.txt"
+                )
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+                    missing.scroll_into_view_if_needed()
+                    self.assert_viewport_reflow(page, capture, f"bagit-{theme}")
+                page.emulate_media(forced_colors="active")
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+                self.capture(page, capture, "bagit-forced-zoom")
+                changed.get_by_role("link", name="Invoice delivery", exact=True).press(
+                    "Enter"
+                )
+                page.get_by_role("link", name="Back to receipt").press("Enter")
+                expect(changed.get_by_role("link", name="Changed")).to_be_focused()
+                changed.get_by_role("link", name="Changed").press("Enter")
+                expect(page.get_by_role("heading", level=1)).to_contain_text("Changed")
+                self.capture(page, capture, "bagit-focused")
+                page.get_by_role(
+                    "link", name="Invoice delivery", exact=True
+                ).first.press("Enter")
+                expect(page.get_by_role("heading", level=1)).to_contain_text(
+                    "Invoice delivery"
+                )
+                page.get_by_role("link", name="Back to finding").press("Enter")
+                expect(page.get_by_role("heading", level=1)).to_contain_text("Changed")
+
     def test_viewer_loses_subsequent_preview_access(self):
         viewer = self.make_user("original-preview-viewer")
         CaseMembership.objects.create(case=self.case, user=viewer)

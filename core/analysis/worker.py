@@ -254,13 +254,15 @@ def _publish_result(
         activity = CaseActivity.objects.filter(case_id=run.case_id)
         writing_revision = activity.values_list("evidence", "people").get()
         verify_membership(case, writing, run.inputs)
-    from core.storage import retain_uploaded_originals
+    from core.storage import retain_uploaded_originals, verify_file_contents
 
     with retain_uploaded_originals() as originals:
         case = authorize_run(run, lock=True, check_sources=not writing)
         current = AnalysisRun.objects.select_for_update().get(pk=run.pk)
         if current.status != "running":
             return current.status
+        if run.operation == "bagit_receipt":
+            verify_file_contents(sources[0].item, case.pk)
         if writing:
             # Every evidence write advances this row in the same transaction.
             # Lock it only for publication, after the streaming byte checks.

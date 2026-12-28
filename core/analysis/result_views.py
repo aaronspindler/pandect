@@ -33,6 +33,7 @@ RESULT_VIEWS = {
         ("image_metadata", "ocr", "plate_ocr", "qr_codes"),
         (image.present, "image/analysis/results.html"),
     ),
+    "bagit_receipt": (document.present, GROUPED_RESULTS),
     "native_text": (document.present, GROUPED_RESULTS),
     "document_comparison": (pdf_comparison.present, GROUPED_RESULTS),
     **dict.fromkeys(

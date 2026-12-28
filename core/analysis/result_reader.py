@@ -47,6 +47,11 @@ from image.previews import marked_preview_region
 from phone.analysis import presentation as phone_presentation
 from phone.models import CommunicationContext
 
+SOURCE_RETURN_LABELS = {
+    "document_comparison": "Back to comparison",
+    "bagit_receipt": "Back to receipt",
+}
+
 
 @dataclass(frozen=True)
 class _FindingSelection:
@@ -445,12 +450,13 @@ class ResultReader:
             if source_id in self.source_map
         ]
         item["sources"] = links
-        if self.run.operation == "document_comparison" and not self.selection.focused:
+        back_label = SOURCE_RETURN_LABELS.get(self.run.operation)
+        if back_label and not self.selection.focused:
             origin = f"{self.request.get_full_path()}#finding-link-{item['number']}"
             for link in links:
                 for key in ("url", "original_url"):
                     link[key] = citation_link(
-                        link[key], origin, self.case.pk, "Back to comparison"
+                        link[key], origin, self.case.pk, back_label
                     )
         if self.selection.focused:
             context_links = citation_context_links(

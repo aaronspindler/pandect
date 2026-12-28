@@ -90,6 +90,13 @@ def check_operation_source_limits(case, operation, parameters, selections):
         if len(selections) != 1:
             raise ValidationError("A document brief section requires one original.")
         return
+    if operation == "bagit_receipt" and (
+        len(selections) != 1
+        or selections[0]["kind"] != "document"
+        or selections[0].get("result_id")
+        or selections[0].get("attachment_id")
+    ):
+        raise ValidationError("Choose one original BagIt ZIP document.")
     if operation == "qr_codes" and (
         len(selections) != 1
         or selections[0]["kind"] != "image"

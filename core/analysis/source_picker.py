@@ -458,6 +458,7 @@ def source_choices(
         "qr_codes",
         "image_similarity",
         "audio_metadata",
+        "bagit_receipt",
         "transcription",
     }:
         extractions_by_kind = {}

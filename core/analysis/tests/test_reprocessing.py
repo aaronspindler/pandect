@@ -41,6 +41,7 @@ class ReprocessingTests(EvidenceViewTestMixin, TestCase):
                 "sighting_group",
                 "source_dependence",
                 "style_change",
+                "bagit_receipt",
                 "image_similarity",
                 "proximity",
                 "location_conflicts",

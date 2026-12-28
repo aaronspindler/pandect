@@ -286,6 +286,10 @@ ERROR_MESSAGES = {
         "The requesting account no longer has permission to process these "
         "sources. A current owner or editor can start a new run."
     ),
+    "unsupported_bagit_delivery": (
+        "This ZIP or its BagIt manifests are malformed or unsupported. Check the "
+        "paths, UTF-8 declaration and SHA-256 lists. No receipt was saved."
+    ),
     "processing_version_unavailable": (
         "The queued method version is no longer available. Start a new run to "
         "record the current method."

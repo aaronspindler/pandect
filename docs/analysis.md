@@ -568,6 +568,10 @@ opens a separate tab for records outside the picker’s scope. Paging, clearing 
 query and changing selections stay local. The same search choices apply when comparing plans with
 locations or selecting observations and supporting records for sighting groups.
 
+For a supplier’s ZIP, [Check a BagIt delivery](analysis-extraction.md#check-a-bagit-delivery)
+always uses local search. Review the separate receipt for each acquisition in
+**Processing**, including files that are missing, changed or outside the list.
+
 Assign a writing sample or session boundary directly beside each source. A missing
 page returns you to the first page. If a selected source becomes unavailable,
 review the remaining choices and explicitly remove it before starting. Wait for

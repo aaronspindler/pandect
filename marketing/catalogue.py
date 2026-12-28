@@ -265,6 +265,22 @@ ANALYSES = {
             "cannot establish origin or alteration."
         ),
     },
+    "bagit_receipt": {
+        "label": "Check a BagIt delivery",
+        "description": (
+            "Compare each received file with the supplier’s SHA-256 list. "
+            "Keep a separate receipt for each acquisition."
+        ),
+        "example": (
+            "The supplier lists 124 files and sends 123. See which file is "
+            "missing and whether the received files match their checksums."
+        ),
+        "setup": "Included for a self-contained BagIt ZIP up to 16 MiB.",
+        "limit": (
+            "A match cannot authenticate the sender or show whether the supplier "
+            "listed everything requested. Only listed metadata is compared."
+        ),
+    },
     "audio_metadata": {
         "label": "Inspect a recording",
         "description": (

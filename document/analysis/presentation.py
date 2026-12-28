@@ -96,6 +96,14 @@ def verify_statement_reviews(items, saved):
 def present(operation, items, formatter):
     for item in items:
         prioritize_measurements(item, "Coverage", "Status", "Reason")
+        if operation == "bagit_receipt":
+            prioritize_measurements(
+                item,
+                "Manifest line",
+                "Received bytes",
+                "Reported source",
+                "BagIt version",
+            )
         if layout := item.get("statement"):
             if not _statement_cells(layout):
                 item.pop("statement")

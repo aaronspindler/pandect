@@ -19,7 +19,7 @@ from core.evidence.queries import active_at_cutoff, scoped_evidence, text_sha256
 from core.evidence.source_clocks import message_event_clock
 from core.evidence.types import CALL_KINDS, KINDS
 from core.models import AnalysisResult
-from core.storage import original_exists, private_file
+from core.storage import original_exists, private_file, verify_file_contents
 from phone.models import CallEvidenceAttachment
 
 
@@ -233,6 +233,18 @@ def resolve_inputs(
             if run._state.adding:
                 raise
             raise AnalysisError(preparation_error_code(error)) from error
+    if run.operation == "bagit_receipt" and cache.with_content:
+        from document.analysis.bagit import delivery_problem
+
+        if problem := delivery_problem(sources[0].item):
+            if run._state.adding:
+                raise ValidationError(problem)
+            raise AnalysisError("unsupported_bagit_delivery")
+        if (run._state.adding and run.previous_run_id) or run.status in {
+            "complete",
+            "partial",
+        }:
+            verify_file_contents(sources[0].item, case.pk)
     if run.operation == "content_events" and cache.with_content:
         _check_claim_extractions(case, sources, cache.prior_results)
     if run.operation in PAIR_MESSAGE_OPERATIONS and any(
