@@ -109,7 +109,9 @@ window.PandectGraph = function (region, options) {
       const before = rows(region);
       const after = rows(fresh);
       const moved = before.length && (before.length !== after.length || before.some((key, i) => key !== after[i]));
-      const reviewing = region.querySelector("form:focus-within, .graph-reader:focus-within, a:focus:not([id])") ||
+      const link = region.querySelector("a:focus");
+      const reviewing = document.activeElement === notice || (link && (!link.id || !page.getElementById(link.id))) ||
+        region.querySelector("form:focus-within, .graph-reader:focus-within") ||
         [...region.querySelectorAll('input[type="checkbox"]')].some(input => input.checked !== input.defaultChecked) ||
         !document.getSelection()?.isCollapsed || document.querySelector("dialog[open]");
       if (!removed && !apply && (moved || reviewing)) {
@@ -122,7 +124,7 @@ window.PandectGraph = function (region, options) {
         const tab = page.querySelector(views + ' [aria-current="page"]');
         url.search = new URL(tab.getAttribute("href"), url).search;
       }
-      url.hash = removed ? "" : location.hash;
+      if (!removed && page.getElementById(location.hash.slice(1))) url.hash = location.hash;
       const number = fresh.querySelector("[data-graph-page]")?.dataset.graphPage;
       if (number && (number !== "1" || url.searchParams.has("page"))) url.searchParams.set("page", number);
       if (replace(fresh, page, url, removed)) {

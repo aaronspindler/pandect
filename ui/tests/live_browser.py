@@ -1470,6 +1470,50 @@ class LiveGraphBrowserTests(BrowserTestCase):
                 expect(page.locator("body")).not_to_contain_text(case.name)
                 expect(graph).to_have_count(0)
 
+    def test_replacing_a_focused_citation_waits_for_confirmation(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                case = self.db(
+                    Case.objects.create, owner=self.owner, name="Revised analysis"
+                )
+                self.authenticate(page, self.owner)
+                note = self.note(case, "One original")
+                self.db(publish_graph_result, case, note)
+                page.goto(
+                    self.url("core:analysis:graph", case_id=case.pk),
+                    wait_until="networkidle",
+                )
+                graph = page.locator(".graph-workspace")
+                update = page.get_by_role("link", name="Show updated results")
+                link_id = graph.locator(".graph-group a").get_attribute("id")
+                citation = graph.locator(f"#{link_id}")
+                citation.press("Enter")
+                expect(graph.locator("#citation")).to_be_focused()
+                graph.get_by_role("link", name="Close citation").press("Enter")
+                expect(citation).to_be_focused()
+                self.assertIn(f"#{link_id}", page.url)
+                refresh = "document.dispatchEvent(new Event('pandect:refresh'))"
+                self.db(publish_graph_result, case, note, additional=True)
+                page.evaluate(refresh)
+                expect(graph).to_contain_text("2 citations on this page")
+                expect(citation).to_be_focused()
+                self.assertIn(f"#{link_id}", page.url)
+                expect(update).to_be_hidden()
+
+                self.db(publish_graph_result, case, note, count=2)
+                page.evaluate(refresh)
+                expect(update).to_be_visible()
+                expect(citation).to_be_focused()
+                expect(graph).to_contain_text("2 citations on this page")
+                update.press("Enter")
+                expect(graph).to_contain_text("3 citations on this page")
+                expect(citation).to_have_count(0)
+                self.assertNotIn(f"#{link_id}", page.url)
+                expect(update).to_be_hidden()
+                expect(
+                    graph.get_by_role("heading", name="Originals and findings")
+                ).to_be_focused()
+
     def test_late_reset_keeps_the_new_comparison_choice(self):
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
