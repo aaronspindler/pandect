@@ -77,6 +77,86 @@ bounds. Cross-case entity or biometric matching is out of scope.
 Advanced road-route inference and broad semantic linking need evaluation beyond
 observation grouping.
 
+## Reporting gaps in one vehicle export
+
+Defer automatic shared-gap alerts for
+[#396](https://github.com/aaronspindler/pandect/issues/396). Comparing the
+rows together helped distinguish a common gap from a single quiet stream.
+An error of two minutes on one clock could still hide the only observation
+inside the hour. Keep the comparison in
+[offline tests](../geo/tests/test_reporting_gaps.py) until independent
+clock checks, collection records and representative exports are available.
+
+### Reading the six histories
+
+The trial asks whether all six streams missed every expected report **inside**
+14:10–15:10 UTC on 16 September 2026. Select S7 and five peers from one
+[completed import](vehicle-location-imports.md#import-workflow). In the
+resumed example, CSV rows 3 and 4 bracket the hour for S7. Rows 7–8, 11–12,
+15–16, 19–20 and 23–24 bracket it for the other five. Each row retains the
+vehicle, reported serial, checksum and source number. Use **Created Time**
+in the export timezone. Keep **Received Time** separate. In the Toronto
+example, 10:10 local is 14:10 UTC and the receipt arrives at 15:45 UTC.
+
+`reporting-gap.v1` uses six distinct assignments and at most 96 active
+observations. An unfinished import, possible copies or missing active rows
+stop the comparison. It reads the whole selected batch regardless of display
+filters. An identical acquisition or another feed with matching times
+contributes no peers. A synthetic recorder log identifies the batch, file
+digest and timezone, and supplies the window, expected intervals, clock
+exceptions and any documented outage independently of the observations.
+
+For each stream, keep the last row at or before the start, all rows inside
+and the first at or after the end. Require both endpoints at the selected
+times for S7. Compare exact endpoints for peers with a second rule allowing
+up to one minute **outside** either boundary. Never drop an interior row.
+All six clocks must be usable and the expected interval must be known,
+positive and at most 20 minutes. Show the reason for each exclusion. A
+missing boundary or uncertain clock leaves the shared comparison open.
+
+Zero retained rows alone leaves coverage unknown. A log ending at 14:10 and
+six matching last rows support an export cutoff. An explicit outage entry
+for the hour supports a reported outage unless a row contradicts it. Neither
+the endpoint pair nor the absence of records establishes continuous coverage,
+a stop, a route, concealment or recorder failure.
+
+### Comparing the decisions
+
+The eight labelled exports include three shared gaps. All six streams resume
+after a gap, the log also reports an outage, or one peer brackets the gap by
+an extra minute on each side. Controls cover one quiet stream, three quiet
+streams, the export ending, a report halfway through the hour on every stream
+and hourly reporting with no interior row due.
+
+| Review rule | Shared gaps found | False alerts | Shared gaps missed |
+| --- | ---: | ---: | ---: |
+| Every [vehicle report](analysis.md#reports-and-search) has an interval of at least 30 minutes | 3/3 | 2/5 | 0 |
+| Inspect each report for a bracketed hour with no interior observations | 3/3 | 1/5 | 0 |
+| Align rows with the recorder log and require exact boundaries | 2/3 | 0/5 | 1 |
+| Allow one minute for peers | 3/3 | 0/5 | 0 |
+
+The first two rules simulate reviewing separate reports. Pandect currently
+flags individual intervals. In a local replay after warm-up, the median
+scripted review took 95 ms for six reports, 9.6 ms for exact alignment and
+9.0 ms with one minute allowed. Each path ran eight times per export, alternating
+order. These times cover database reads and scripted decisions. Human review
+time and field accuracy remain unmeasured.
+
+A separate sweep shifted both endpoints outward by one minute for each
+subset of the five peers. The exact rule detected 1 of 32 shared gaps.
+The wider rule detected all 32 and raised no alert in 32 repeats with a peer
+report at 14:11. With S12 two minutes fast, however, a 15:09 report read
+15:11. Trusting the clock produced a false alert. Marking it uncertain left
+five eligible streams and withheld the alert. Preserve both clocks and check
+the recorder before interpreting the gap.
+
+Run the eight scenarios, clock counterexample and access checks in a
+[disposable test environment](validation.md#local-checks).
+
+```sh
+uv run --locked --env-file .env python manage.py test --settings=config.tests.settings geo.tests.test_reporting_gaps
+```
+
 ## Delivery requirements
 
 Follow [AGENTS.md](../AGENTS.md) for integrity, access, provenance, inference and
