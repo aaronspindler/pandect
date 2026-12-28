@@ -130,8 +130,22 @@ Open **Investigation graph** in the case navigation to see which findings cite
 the same original. Each page checks up to six current findings and shows up to three
 citations per finding at a time. An original or call attachment appears once
 on the page even when several findings cite it. Matching names or checksums
-alone do not combine records. Narrative relationships stay in their own review
-screen.
+alone do not combine records.
+
+Turn on **Show suggested leads** to include unreviewed AI suggestions and
+unresolved [narrative relationships](#narrative-relationships). Accepted
+relationships appear with either setting. Rejected ones stay out of the graph.
+The same rule applies before pagination, shared-original comparisons and group
+counts. Changing the setting clears the current selection. A replay of the same
+suggestion at the same passage keeps its review and counts once.
+
+Read the quotation and qualification beside the review status. Accepting a
+lead about “Morgan denied meeting Robin” keeps the denial. Acceptance does
+not establish a meeting or identify either person. Only separately saved
+links count toward a case person’s group. Use **Review relationship** to
+check or change the decision, or **View relationship** with viewer access.
+**Back to graph** returns to the filtered findings. A changed or unavailable
+passage cannot contribute a link.
 
 Select a finding to highlight its displayed sources and inspect the citation.
 Both the finding link and the citation flag **Low OCR score** when a saved
@@ -287,7 +301,8 @@ Open **Findings → Narrative relationships** or follow the link from
 [suggested relationship](analysis-communications.md#suggest-narrative-relationships)
 against its quotation. Choose **Open source** to read the surrounding passage.
 Owners and editors can accept, reject or mark a lead unresolved. Saving a
-decision returns you to that row.
+decision returns you to that row. From a graph citation, the reader opens
+just that relationship. Choose **All relationships** to see the full list.
 
 Check the latest reviewer and time before changing a decision. If another
 review arrives first, Pandect keeps it and asks you to review it again.

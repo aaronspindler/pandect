@@ -613,7 +613,7 @@ class GraphGroupTests(EvidenceViewTestMixin, TestCase):
 
     def test_group_work_is_gated_before_citation_resolution(self):
         params = {"view": "groups"}
-        with patch("core.analysis.graph._case_citations") as resolve:
+        with patch("core.analysis.graph.case_citations") as resolve:
             self.assertEqual(self.client.head(self.url_graph, params).status_code, 200)
             bad = self.client.get(self.url_graph, params | {"section": "other"})
             self.assertEqual(bad.status_code, 404)
@@ -640,7 +640,7 @@ class GraphGroupTests(EvidenceViewTestMixin, TestCase):
             stalled = self.client.get(self.url_graph, params)
         self.assertContains(stalled, "Finding citations", status_code=503)
         self.assertNotContains(stalled, "active original", status_code=503)
-        with patch("core.analysis.graph._case_citations") as resolve:
+        with patch("core.analysis.graph.case_citations") as resolve:
             retry = self.client.get(self.url_graph, {"view": "list"})
             self.assertEqual(retry.status_code, 429)
             resolve.assert_not_called()

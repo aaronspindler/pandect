@@ -1,3 +1,5 @@
+.graph-visibility { margin-bottom:1rem; }
+.graph-visibility [aria-checked="true"] { background:var(--selected); border-color:var(--accent); }
 .graph-workspace {
   display:grid;
   gap:1.5rem;

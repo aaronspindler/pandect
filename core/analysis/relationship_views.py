@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import transaction
@@ -9,7 +11,7 @@ from django.views.decorators.http import require_POST, require_safe
 from cases.permissions import case_context, get_case, require_verified_email
 from config.access import product_login_required
 from core.analysis.navigation import finding_url
-from core.evidence.citation_navigation import citation_link
+from core.evidence.citation_navigation import citation_link, citation_navigation_context
 from core.models import AnalysisReview
 from core.relationships import open_edge, reviewed_edges
 
@@ -18,10 +20,19 @@ from core.relationships import open_edge, reviewed_edges
 @require_safe
 def index(request, case_id):
     case = get_case(request.user, case_id)
-    page = Paginator(
-        reviewed_edges(case).select_related("result").order_by("-available_at", "pk"),
-        25,
-    ).get_page(request.GET.get("page"))
+    edges = (
+        reviewed_edges(case).select_related("result").order_by("-available_at", "pk")
+    )
+    navigation = citation_navigation_context(request)
+    lead = request.GET.get("lead")
+    if lead is not None:
+        try:
+            edges = edges.filter(pk=UUID(lead))
+        except ValueError:
+            raise Http404 from None
+    page = Paginator(edges, 25).get_page(request.GET.get("page"))
+    if lead is not None and not page:
+        raise Http404
     reviews = (
         AnalysisReview.objects.filter(case=case)
         .select_related("reviewed_by__historical_attribution")
@@ -31,7 +42,11 @@ def index(request, case_id):
         edge.current_review = reviews.get(edge.review_id)
         material = open_edge(case, edge, None)
         if material:
-            origin = f"{request.path}?page={page.number}#relationship-{edge.pk}"
+            origin = (
+                request.get_full_path()
+                if lead
+                else f"{request.path}?page={page.number}"
+            ) + f"#relationship-{edge.pk}"
             edge.source_url = citation_link(
                 material.url, origin, case.pk, "Back to relationships"
             )
@@ -45,7 +60,8 @@ def index(request, case_id):
         request,
         "core/analysis/relationships.html",
         case_context(case, request.user)
-        | {"page_obj": page, "nav_section": "connections"},
+        | navigation
+        | {"page_obj": page, "nav_section": "connections", "focused": bool(lead)},
     )
 
 
@@ -74,6 +90,11 @@ def review(request, case_id, edge_id):
             reviewed_by=request.user,
             decision=decision,
         )
+    navigation = citation_navigation_context(
+        request, reader_path=reverse("core:analysis:relationships", args=[case.pk])
+    )
+    if navigation:
+        return redirect(navigation["citation_reader_url"])
     page = request.POST.get("page", "")
     return redirect(
         reverse(

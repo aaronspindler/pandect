@@ -7,12 +7,7 @@
   <h1>Investigation graph</h1>
   <a class="button button-secondary" href="{% url 'core:analysis:browse' case.pk %}">Browse findings</a>
 </header>
-<nav class="section-nav" aria-label="Graph views">
-  <a href="{% url 'core:analysis:graph' case.pk %}">Finding citations</a>
-  <a href="{% if view == 'shared' %}?view=groups{% else %}{% querystring view='groups' %}{% endif %}"{% if view == 'groups' %} aria-current="page"{% endif %}>Case groups</a>
-  <a href="{% if view == 'shared' %}?view=list{% else %}{% querystring view='list' %}{% endif %}"{% if view == 'list' %} aria-current="page"{% endif %}>Group list</a>
-  <a href="?view=shared"{% if view == 'shared' %} aria-current="page"{% endif %}>Shared originals</a>
-</nav>
+{% include 'core/analysis/graph_navigation.html' %}
 {% block graph_content %}
 {% if unavailable %}
   <section class="empty-state">
@@ -30,7 +25,7 @@
     <p><strong>{{ original_count }} active original{{ original_count|pluralize }} · {{ cited_count }} cited</strong></p>
     <p class="muted">Each original counts once across the case. Groups can overlap. Only citations from current, visible findings count.</p>
     <nav class="section-nav" aria-label="Group by">
-      {% for name,label in sections.items %}<a class="record-link" href="?view={{ view }}&amp;section={{ name }}#group-heading"{% if name == section %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+      {% for name,label in sections.items %}<a class="record-link" href="?view={{ view }}&amp;section={{ name }}{% if request.GET.leads == '1' %}&amp;leads=1{% endif %}#group-heading"{% if name == section %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
     </nav>
   </div>
   <section class="graph-branches{% if view == 'list' %} graph-as-list{% endif %}" aria-labelledby="group-heading">
@@ -84,6 +79,9 @@
               <small>{{ row.label }} · {{ row.id|stringformat:"s"|slice:":8" }}{% if row.estimated %} · Estimated{% elif row.day_only %} · Reported date only{% elif row.clock_precision == "Hour" %} · Reported hour{% elif row.when %} · Reported{% endif %}{% if row.when %} · {% if row.estimated or row.clock_precision == "Minute" %}{{ row.when|date:"j M Y, H:i T" }}{% elif row.clock_precision == "Hour" %}{{ row.when|date:"j M Y, H T" }}{% else %}{{ row.when|date:"j M Y, H:i:s T" }}{% endif %}{% endif %}</small>
               {% if row.clock_note %}<span>{{ row.clock_note }}</span>{% endif %}
               <a class="record-link" href="{% citation_link row.url row.origin case.pk 'Back to graph' %}">{{ row.title }}</a>
+              {% if row.suggestion %}
+                <small class="analysis-assistance">AI suggestion{% if row.relationship %} · {{ row.relationship.qualification|capfirst }} · {{ row.relationship.decision|default:"Awaiting review"|capfirst }}{% endif %}</small>
+              {% endif %}
               {% if row.address %}<span>Reported address · {{ row.address }}</span>{% endif %}
               {% if row.coordinates %}<span>Reported coordinates · {{ row.coordinates.0 }}, {{ row.coordinates.1 }}</span>{% endif %}
               {% if row.gps %}<span>Reported miTrail GPS · {{ row.gps.latitude }}, {{ row.gps.longitude }}</span>{% endif %}

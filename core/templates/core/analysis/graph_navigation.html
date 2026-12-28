@@ -1,0 +1,14 @@
+<nav class="section-nav" aria-label="Graph views">
+  <a href="{% url 'core:analysis:graph' case.pk %}{% if request.GET.leads == '1' %}?leads=1{% endif %}"{% if not view %} aria-current="page"{% endif %}>Finding citations</a>
+  <a href="{% if section %}{% querystring view='groups' %}{% else %}?view=groups{% if request.GET.leads == '1' %}&amp;leads=1{% endif %}{% endif %}"{% if view == 'groups' %} aria-current="page"{% endif %}>Case groups</a>
+  <a href="{% if section %}{% querystring view='list' %}{% else %}?view=list{% if request.GET.leads == '1' %}&amp;leads=1{% endif %}{% endif %}"{% if view == 'list' %} aria-current="page"{% endif %}>Group list</a>
+  <a href="?view=shared{% if request.GET.leads == '1' %}&amp;leads=1{% endif %}"{% if view == 'shared' %} aria-current="page"{% endif %}>Shared originals</a>
+</nav>
+<form method="get" class="actions graph-visibility">
+  {% if view %}<input type="hidden" name="view" value="{{ view }}">{% endif %}
+  {% if section %}<input type="hidden" name="section" value="{{ section }}">{% endif %}
+  <button type="submit" role="switch" class="button button-secondary"{% if request.GET.leads == '1' %} aria-checked="true"{% else %} aria-checked="false" name="leads" value="1"{% endif %} aria-describedby="lead-guidance">
+    Show suggested leads <span aria-hidden="true" class="badge">{% if request.GET.leads == '1' %}On{% else %}Off{% endif %}</span>
+  </button>
+  <small class="muted" id="lead-guidance">Accepted leads stay visible. Rejected leads stay hidden.{% if view == 'shared' %} Changing this setting clears your selection.{% endif %}</small>
+</form>

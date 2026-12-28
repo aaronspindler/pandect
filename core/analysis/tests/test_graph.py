@@ -506,9 +506,11 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
                 }
             ],
         )
-        (group,) = self.groups()
+        self.assertEqual(self.groups(), [])
+        (group,) = self.groups(leads=1)
         edge = group["edges"][0]
         reader = self.client.get(edge["url"])
+        self.assertContains(reader, "AI suggestion")
         self.assertContains(reader, recording.audio_sha256)
         self.assertContains(reader, recording.sha256)
         self.assertIn(str(recording.pk), reader.context["reader"]["source_url"])
@@ -679,7 +681,9 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
         result = self.publish(
             operation="message_leads", inputs=inputs, items=[item, single]
         )
+        self.assertEqual(self.groups(), [])
         query = {
+            "leads": "1",
             "view": "shared",
             "compare": "1",
             "chosen": list(result.findings.values_list("pk", flat=True)),

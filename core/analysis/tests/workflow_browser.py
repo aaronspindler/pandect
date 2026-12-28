@@ -21,6 +21,7 @@ from core.analysis.services import start_run
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.sources import source_id
 from core.analysis.tests.test_gateway import CONFIG
+from core.analysis.tests.test_graph_leads import relationship
 from core.analysis.tests.testing import external_grant_kwargs, graph_photo
 from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
@@ -287,6 +288,75 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     self.assertEqual(urlsplit(page.url).fragment, link_id)
                     page.get_by_role("link", name="Change findings").press("Enter")
                     expect(choices.first).to_be_checked()
+
+    def test_graph_lead_keyboard_review_and_source_return(self):
+        quote = "Morgan denied meeting Robin"
+        for engine in self.engines:
+            for scripts in (True, False):
+                with (
+                    self.subTest(engine=engine, scripts=scripts),
+                    self.browser_page(engine, java_script_enabled=scripts) as (_, page),
+                ):
+                    record = self.db(
+                        TextEvidence.objects.create,
+                        case=self.case,
+                        uploaded_by=self.owner,
+                        title="Retained account",
+                        body=f"Earlier. {quote}. Later.",
+                    )
+                    self.db(relationship, self.case, record, quote)
+                    self.authenticate(page, self.owner)
+                    if not scripts:
+                        page.set_viewport_size({"width": 390, "height": 844})
+                    graph = self.url("core:analysis:graph", case_id=self.case.pk)
+                    page.goto(graph)
+                    toggle = page.get_by_role("switch", name="Show suggested leads")
+                    lead = page.locator(".graph-group a").filter(has_text=quote)
+                    expect(toggle).not_to_be_checked()
+                    expect(lead).to_have_count(0)
+                    toggle.press("Space")
+                    expect(toggle).to_be_checked()
+                    expect(lead).to_contain_text("Denied · Awaiting review")
+                    if scripts:
+                        self.capture_layouts(page, engine, "graph-lead")
+                    lead.press("Enter")
+                    reader = page.locator(".graph-reader")
+                    expect(reader).to_contain_text("Denied · Awaiting review")
+                    expect(reader.locator("blockquote")).to_have_text(quote)
+                    if scripts:
+                        page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                        self.capture_layouts(
+                            page, engine, "graph-lead-reader", section=reader
+                        )
+                    reader.get_by_role("link", name="Open original").press("Enter")
+                    expect(page.locator("mark#cited-passage")).to_have_text(quote)
+                    page.get_by_role("link", name="Back to graph").press("Enter")
+                    expect(lead).to_be_focused()
+                    review = page.get_by_role("link", name="Review relationship")
+                    review.press("Enter")
+                    expect(page.locator(".relationship-list blockquote")).to_have_text(
+                        quote
+                    )
+                    page.get_by_role("button", name="Accept lead").press("Enter")
+                    expect(page.locator(".relationship-list")).to_contain_text(
+                        "Denied · Accepted"
+                    )
+                    page.get_by_role("link", name="Back to graph").press("Enter")
+                    expect(toggle).to_be_checked()
+                    toggle.press("Enter")
+                    expect(toggle).not_to_be_checked()
+                    expect(lead).to_contain_text("Denied · Accepted")
+                    lead.press("Enter")
+                    review.press("Enter")
+                    page.get_by_role("button", name="Reject lead").press("Enter")
+                    expect(page.locator(".relationship-list")).to_contain_text(
+                        "Denied · Rejected"
+                    )
+                    page.get_by_role("link", name="Back to graph").press("Enter")
+                    expect(toggle).not_to_be_checked()
+                    toggle.press("Space")
+                    expect(toggle).to_be_checked()
+                    expect(lead).to_have_count(0)
 
     def test_graph_shared_photo_keyboard_and_return(self):
         photo, inputs, items = graph_photo(self.case)

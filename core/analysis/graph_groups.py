@@ -475,6 +475,8 @@ def _originals(case, kind, rows, citations, targets):
         }
         if key in citations:
             item["address_estimate"] = citations[key]["estimate"]
+            item["suggestion"] = citations[key]["suggestion"]
+            item["relationship"] = citations[key]["relationship"]
             item["citation"] = reverse(
                 "core:analysis:graph",
                 args=[case.pk],
@@ -557,7 +559,8 @@ def bounded_graph(request, case, render_page):
 
 
 def group_page(request, case, *, section, get_citations):
-    cited = get_citations(case)
+    show_leads = request.GET.get("leads") == "1"
+    cited = get_citations(case, show_leads=show_leads)
     key = request.GET.get("group", "")
     selected = request.GET.get("day", "")
     active = {
@@ -657,6 +660,7 @@ def group_page(request, case, *, section, get_citations):
             "core:analysis:graph",
             args=[case.pk],
             query={
+                **({"leads": "1"} if show_leads else {}),
                 "view": context["view"],
                 "section": section,
                 "group": key,
