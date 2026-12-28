@@ -323,7 +323,7 @@ def _checked_citations(case, findings, cache):
         yield finding, run, sources, warning, by_id
 
 
-def _case_citations(case):
+def case_citations(case):
     """Check the size before resolving sources. Keep one route per original."""
     findings = _graph_findings(case)
     if findings[MAX_GRAPH_ITEMS:].exists():
@@ -510,7 +510,7 @@ def investigation_graph(request, case_id):
         return bounded_graph(
             request,
             case,
-            partial(group_page, section=section, get_citations=_case_citations),
+            partial(group_page, section=section, get_citations=case_citations),
         )
     if view == "shared":
         return bounded_graph(request, case, _shared_originals)

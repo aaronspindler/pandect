@@ -16,7 +16,8 @@ A conversation or trip spanning both intervals appears once on that date.
 
 On narrow screens, **Unplaced evidence** also includes time claims and
 **Date references** opens extracted dates.
-Use the Chronology views links to switch between the daily timeline, recorded
+Use the Chronology views links to switch between the daily timeline,
+[activity calendar](#activity-calendar), recorded
 chronology, unplaced evidence and time claims, and extracted date references.
 Opening **Recorded chronology** from a day sets both date filters to that day.
 While scrolling, use **Recorded events** beside a date to open that exact day.
@@ -51,6 +52,72 @@ Only timed originals and their saved [conversation
 sessions](evidence.md#sessions-and-summaries) or [possible
 trips](analysis-locations.md#automatic-vehicle-trips) place events on the timeline.
 Upload times and extracted date strings cannot establish when an event occurred.
+
+## Activity calendar
+
+Choose **Chronology → Activity calendar**, select a conversation, a vehicle
+or both, and choose **Show week**. The week runs Monday through Sunday.
+Select a date to keep it highlighted. **Previous week** and **Next week**
+keep the weekday and both sources. The calendar uses the local timezone
+shown above the counts. Day links keep that timezone, even if the browser
+timezone changes. **Show UTC times** adds UTC clock readings to the local
+hours without moving anything to another day.
+
+- Use the source labels to distinguish same-name groups. Conversations,
+  vehicles and citations follow the [Investigation graph](analysis.md#case-groups-and-group-list).
+  The calendar counts messages and observations, including records outside
+  sessions and trips. Open a count to inspect **all** originals for that
+  source and date, including copies, estimates and exact citations.
+  **Back to activity calendar** returns to the selection. These links
+  use the same UTC boundaries as the Daily timeline, including a clock
+  change across midnight or a zone name such as `CET` in summer.
+- A grouped message counts once on each day with a recorded member. The
+  earliest recorded instant on that day supplies its hour. A date without
+  a time stays on the reported date and adds no hourly activity.
+  Investigator estimates count separately, once per grouped message per
+  estimated day. Use the **unknown dates** links for originals that cannot
+  be placed.
+- **Cited** counts distinct originals cited by eligible current findings
+  across all pages. Several findings can cite the same original. A single
+  grouped message can include several cited originals.
+- The hourly tables use the actual clock. On 8 March 2026 in
+  `America/Toronto`, the 02 column shows a skipped hour. On 1 November,
+  two readings of 01 appear with their separate UTC offsets. Shortened
+  hours show their local start and duration. Move through the table with
+  the arrow keys after focusing its scroll region.
+
+The calendar works locally with external services disabled. It shares the
+graph's request and grouping limits and checks up to 50,000 active originals
+per selected source per week. If a limit stops the comparison, no partial
+totals appear. Use **Daily timeline** to inspect available records.
+
+### What coverage means
+
+Zero retained records can coexist with unknown collection coverage. A
+completed import, filters, a trip, and the earliest and latest records
+cannot establish continuous reporting. **Reported** means a source claims
+collection throughout the displayed interval. **Partial** means the claim
+covers only part of it. Outside the interval, coverage stays **Unknown**.
+Even a covered hour with zero records cannot prove inactivity.
+
+The calendar recognizes one explicit collector statement retained as a
+[Text original](evidence.md#investigator-workflow). It must describe the
+entire export and identify its exact bytes by the lowercase SHA-256 digest.
+The two lines below show the supported wording. The UTC start is inclusive
+and the end exclusive.
+
+```text
+Continuous collection for export SHA-256 <64 lowercase hexadecimal characters>
+From 2026-11-02T05:00:00Z until 2026-11-04T07:30:00Z
+```
+
+Retain the supplied statement unchanged with its source. Never construct
+one from the dates on the export. The calendar requires a single matching
+active statement and a single unambiguous active export for the selected
+source. Manual records, mixed exports, ambiguous copies and unsupported
+wording leave coverage unknown. Open both originals under **Collection
+coverage** to assess the claim. The checksum identifies the file. It
+cannot establish whether the collector's statement is true.
 
 ## Recorded chronology and date references
 

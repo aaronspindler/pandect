@@ -35,7 +35,8 @@
   </div>
   <section class="graph-branches{% if view == 'list' %} graph-as-list{% endif %}" aria-labelledby="group-heading">
     {% if group %}
-      <a class="back-link" href="{% querystring group=None day=None page=group_page %}#group-heading">Back to groups</a>
+      {% if citation_back_url %}<a class="back-link" href="{{ citation_back_url }}">{{ citation_back_label }}</a>{% endif %}
+      <a class="back-link" href="{% querystring group=None day=None page=group_page zone=None source_return=None %}#group-heading">Back to groups</a>
       <h2 id="group-heading" tabindex="-1" data-workspace-anchor-focus>{{ group.title }}</h2>
       <p>{{ group.label }} · {% if group.key == 'poi' %}{{ group.total }} assertion{{ group.total|pluralize }}{% else %}{{ group.total }} original{{ group.total|pluralize }} · {{ group.cited }} cited{% if message_group %} · {{ message_count }} grouped message{{ message_count|pluralize }}{% endif %}{% endif %}</p>
       {% if section == 'vehicles' and not group.total %}<p>No active observations for this vehicle.</p>{% endif %}
@@ -69,7 +70,7 @@
       {% include 'ui/components/pagination.html' with page=days label='Dates' query=request.GET anchor='group-heading' only %}
     {% endif %}
     {% if day %}
-      <a class="back-link" href="{% querystring day=None page=date_page %}#group-heading">Back to dates</a>
+      {% if date_page %}<a class="back-link" href="{% querystring day=None page=date_page %}#group-heading">Back to dates</a>{% endif %}
       <h3 id="day-heading" tabindex="-1" data-workspace-anchor-focus>{% if day.day %}{{ day.day|date:"j M Y" }}{% else %}Unknown date{% endif %}</h3>
       <p>{{ day.total }} original{{ day.total|pluralize }} · {{ day.cited }} cited{% if message_group %} · {{ day.messages }} grouped message{{ day.messages|pluralize }}{% endif %} · {{ zone }}</p>
     {% endif %}

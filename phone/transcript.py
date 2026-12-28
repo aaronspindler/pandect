@@ -37,12 +37,13 @@ def transcript_messages(timeline, case):
                 When(occurred_at__isnull=True, then=F("screenshot__position")),
             ),
         )
+        .alias(
+            transcript_date=Coalesce(
+                "estimated_date", message_source_calendar_day(case)
+            )
+        )
         .annotate(
-            transcript_day=Coalesce(
-                "estimated_date",
-                message_source_calendar_day(case),
-                TruncDate("transcript_at"),
-            ),
+            transcript_day=Coalesce("transcript_date", TruncDate("transcript_at")),
         )
         .order_by(*(F(field).asc(nulls_last=True) for field in TRANSCRIPT_ORDER))
     )

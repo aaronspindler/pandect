@@ -7,10 +7,11 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from itertools import islice
 from uuid import uuid5
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.core.cache import cache
 from django.core.paginator import Paginator
-from django.db.models import Count, F, Q, Window
+from django.db.models import Count, DateField, F, Q, Value, Window
 from django.db.models.functions import (
     Coalesce,
     Collate,
@@ -27,7 +28,13 @@ from django.utils import timezone
 
 from cases.permissions import case_context
 from core.analysis.errors import AnalysisError
-from core.evidence.queries import active_at_cutoff, scoped_evidence, text_sha256
+from core.evidence.citation_navigation import citation_navigation_context
+from core.evidence.queries import (
+    active_at_cutoff,
+    local_date_range,
+    scoped_evidence,
+    text_sha256,
+)
 from core.evidence.source_clocks import attach_daily_message_clocks
 from core.evidence.types import CALL_KINDS, KIND_LABELS, KINDS, LOCATION_KINDS
 from core.evidence_chat.search_budget import timed_query
@@ -339,7 +346,14 @@ def _unlinked(case, active, cited):
         yield kind, rows
 
 
-def _timeline(case, group, active):
+def activity_groups(case, section, active, cited, selected):
+    """Use the same bounded identities for graph drill-downs and the calendar."""
+    if section == "conversations":
+        return _bounded(_conversations(case, active[MESSAGE], cited[MESSAGE], selected))
+    return _bounded(_vehicles(case, active[VEHICLE], cited[VEHICLE]))
+
+
+def activity_timeline(case, group, active):
     if group.pair:
         rows = active_at_cutoff(pair_messages(case, *group.pair), MESSAGE, None)
         targets = GroupedTranscript(case, rows).grouped_originals(limit=MAX_GRAPH_ITEMS)
@@ -372,7 +386,23 @@ def _timeline(case, group, active):
     return MESSAGE, transcript_messages(rows, case), targets
 
 
-def _calendar(rows, targets, cited, selected, page_no):
+def activity_window(rows, kind, start, end):
+    """Use the Daily timeline's UTC bounds even for timezone aliases such as CET."""
+    if kind == MESSAGE:
+        stamp = "transcript_at"
+        rows = rows.annotate(transcript_day=F("transcript_date"))
+    else:
+        stamp = "observed_at"
+        rows = rows.annotate(transcript_day=Value(None, output_field=DateField()))
+    if start is None:
+        return rows.filter(transcript_day=None, **{stamp: None})
+    return rows.filter(
+        Q(transcript_day__range=(start, end))
+        | local_date_range(stamp, start=start, end=end)
+    )
+
+
+def _calendar(rows, targets, cited, selected, page_no, *, calendar_kind=None):
     """Aggregate dates in PostgreSQL. Inspect only grouped members locally."""
     days = _counts(rows.order_by().values("transcript_day"), cited).order_by(
         F("transcript_day").asc(nulls_last=True)
@@ -383,15 +413,27 @@ def _calendar(rows, targets, cited, selected, page_no):
             day = None if selected == "unknown" else date.fromisoformat(selected)
         except ValueError:
             raise Http404 from None
-        entry = days.filter(transcript_day=day).first()
-        if not entry or day and day.isoformat() != selected:
+        if day and day.isoformat() != selected:
             raise Http404
-        earlier = (
-            days.filter(transcript_day__lt=day)
-            if day
-            else days.exclude(transcript_day=None)
-        )
-        result["date_page"] = earlier.count() // PAGE_SIZE + 1
+        if calendar_kind:
+            rows = activity_window(rows, calendar_kind, day, day).annotate(
+                transcript_day=Value(day, output_field=DateField())
+            )
+            entry = rows.aggregate(
+                total=Count("pk"), cited=Count("pk", filter=Q(pk__in=cited))
+            )
+            entry["transcript_day"] = day
+        else:
+            entry = days.filter(transcript_day=day).first()
+            earlier = (
+                days.filter(transcript_day__lt=day)
+                if day
+                else days.exclude(transcript_day=None)
+            )
+            result["date_page"] = earlier.count() // PAGE_SIZE + 1
+            rows = rows.filter(transcript_day=day)
+        if not entry or not entry["total"]:
+            raise Http404
         result["day"] = entry
         visible = [entry]
     else:
@@ -416,7 +458,7 @@ def _calendar(rows, targets, cited, selected, page_no):
                 if key in seen:
                     by_day[day]["messages"] -= 1
                 seen.add(key)
-    return result
+    return result, rows
 
 
 def _exports(case, records):
@@ -519,6 +561,19 @@ def bounded_graph(request, case, render_page):
     if request.method == "HEAD":
         return HttpResponse()
 
+    # Preserve the local day on links from the calendar across device zones.
+    zone = timezone.get_current_timezone()
+    if "zone" in request.GET and (
+        request.GET["view"] == "calendar" or request.GET.get("day")
+    ):
+        name = request.GET["zone"]
+        if len(name) > 100:
+            raise Http404
+        try:
+            zone = ZoneInfo(name)
+        except ZoneInfoNotFoundError, ValueError:
+            raise Http404 from None
+
     # Charge all grouping views together, even when the query
     # times out and its transaction rolls back. Never cache evidence or counts.
     cooldown = f"graph-groups:{case.pk}:{request.user.pk}"
@@ -533,19 +588,25 @@ def bounded_graph(request, case, render_page):
     )
     if not limited:
         try:
-            with timed_query(error_code="graph_budget_exhausted"):
+            with (
+                timezone.override(zone),
+                timed_query(error_code="graph_budget_exhausted"),
+            ):
                 return render_page(request, case)
         except AnalysisError as error:
             if error.code != "graph_budget_exhausted":
                 raise
             cache.set(cooldown, True, timeout=60)
 
+    calendar = request.GET["view"] == "calendar"
     response = render(
         request,
-        "core/analysis/graph_groups.html",
+        "core/evidence/activity_calendar.html"
+        if calendar
+        else "core/analysis/graph_groups.html",
         case_context(case, request.user)
         | {
-            "nav_section": "connections",
+            "nav_section": "chronology" if calendar else "connections",
             "view": request.GET["view"],
             "unavailable": True,
             "limited": limited,
@@ -574,10 +635,8 @@ def group_page(request, case, *, section, get_citations):
         "cited_count": sum(map(len, cited.values())),
         "zone": timezone.get_current_timezone_name(),
     }
-    if section == "conversations":
-        groups = _bounded(_conversations(case, active[MESSAGE], cited[MESSAGE], key))
-    elif section == "vehicles":
-        groups = _bounded(_vehicles(case, active[VEHICLE], cited[VEHICLE]))
+    if section in ("conversations", "vehicles"):
+        groups = activity_groups(case, section, active, cited, key)
     elif section == "people":
         groups = _bounded(_people(case, active, cited))
     else:
@@ -620,13 +679,21 @@ def group_page(request, case, *, section, get_citations):
         context["group"] = group
         context["group_page"] = groups.index(group) // PAGE_SIZE + 1
         if section in ("conversations", "vehicles"):
-            kind, rows, targets = _timeline(case, group, active)
+            context.update(citation_navigation_context(request))
+            kind, rows, targets = activity_timeline(case, group, active)
             context["message_group"] = kind == MESSAGE
             sizes = Counter(targets.values())
             context["message_count"] = group.total - len(targets) + len(sizes)
-            context.update(_calendar(rows, targets, cited[kind], selected, page_no))
+            summary, rows = _calendar(
+                rows,
+                targets,
+                cited[kind],
+                selected,
+                page_no,
+                calendar_kind=kind if "zone" in request.GET else None,
+            )
+            context.update(summary)
             if selected:
-                rows = rows.filter(transcript_day=context["day"]["day"])
                 if kind == MESSAGE:
                     rows = rows.defer("body")
                 page = Paginator(rows, PAGE_SIZE).get_page(page_no)
@@ -662,7 +729,13 @@ def group_page(request, case, *, section, get_citations):
                 "group": key,
                 "page": page.number,
             }
-            | ({"day": selected} if "day" in context else {}),
+            | ({"day": selected} if "day" in context else {})
+            | ({"zone": context["zone"]} if "zone" in request.GET else {})
+            | (
+                {"source_return": request.GET["source_return"]}
+                if context.get("citation_back_url")
+                else {}
+            ),
         )
         for row in page:
             row["origin"] = f"{origin}#record-{row['id']}"

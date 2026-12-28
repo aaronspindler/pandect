@@ -150,6 +150,96 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 )
                 expect(page.locator(".graph-groups")).to_be_visible()
 
+    @override_settings(PANDECT_AIRGAP=True)
+    def test_activity_calendar_week_sources_and_keyboard_return(self):
+        vehicle = Vehicle.objects.create(case=self.case, model="Station van")
+        for hour in (5, 6):
+            VehicleLocationEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title="Station entrance",
+                vehicle=vehicle,
+                address="Synthetic station",
+                observed_at=datetime(2026, 11, 1, hour, 30, tzinfo=UTC),
+            )
+        url = self.url("core:evidence:chronology", case_id=self.case.pk)
+        for engine in self.engines:
+            for scripts in (True, False):
+                with (
+                    self.subTest(engine=engine, scripts=scripts),
+                    self.browser_page(
+                        engine, java_script_enabled=scripts, timezone_id="Asia/Tokyo"
+                    ) as (_, page),
+                ):
+                    self.authenticate(page, self.viewer)
+                    if not scripts:
+                        page.set_viewport_size({"width": 390, "height": 844})
+                    page.goto(url + "?view=day&day=2026-11-01")
+                    page.get_by_role("link", name="Activity calendar").press("Enter")
+                    picker = page.get_by_role("form", name="Choose activity sources")
+                    expect(picker.get_by_label("Date", exact=True)).to_have_value(
+                        "2026-11-01"
+                    )
+                    picker.get_by_label("Conversation").select_option(index=1)
+                    picker.get_by_label("Vehicle").select_option(str(vehicle.pk))
+                    picker.get_by_role("button", name="Show week").press("Enter")
+                    week = page.locator("#activity-week")
+                    expect(week).to_contain_text("America/Toronto")
+                    expect(page.locator(".activity-matrix").last).to_contain_text(
+                        "UTC−04:00"
+                    )
+                    expect(page.locator(".activity-matrix").last).to_contain_text(
+                        "UTC−05:00"
+                    )
+                    if scripts:
+                        self.capture_layouts(page, engine, "calendar")
+                        page.locator(".activity-matrix").first.focus()
+                        self.capture(page, engine, "calendar-hours")
+                        page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                        self.capture_layouts(
+                            page, engine, "calendar-dark", section=week
+                        )
+                        if engine == "chromium":
+                            page.emulate_media(forced_colors="active")
+                            self.capture(page, engine, "calendar-forced")
+                            page.emulate_media(forced_colors="none")
+                            page.evaluate("document.documentElement.style.zoom='4'")
+                            self.assertLessEqual(
+                                page.evaluate("document.documentElement.scrollWidth"),
+                                1441,
+                            )
+                            page.evaluate("document.documentElement.style.zoom=''")
+                    week.get_by_role("link", name="Show UTC times").press("Enter")
+                    expect(page.locator(".activity-matrix").last).to_contain_text(
+                        "1 Nov 06:00 UTC"
+                    )
+                    week.get_by_role("link", name="Next week").press("Enter")
+                    expect(page.locator("[aria-current=date]")).to_contain_text("8 Nov")
+                    expect(picker.get_by_label("Vehicle")).to_have_value(
+                        str(vehicle.pk)
+                    )
+                    week.get_by_role("link", name="Previous week").press("Enter")
+                    week.get_by_role("link", name=re.compile("2 observations")).press(
+                        "Enter"
+                    )
+                    expect(
+                        page.get_by_role("link", name="Station entrance")
+                    ).to_have_count(2)
+                    page.get_by_role("link", name="Station entrance").first.press(
+                        "Enter"
+                    )
+                    page.get_by_role("link", name="Back to graph", exact=True).press(
+                        "Enter"
+                    )
+                    page.get_by_role("link", name="Back to activity calendar").press(
+                        "Enter"
+                    )
+                    expect(page.locator("[aria-current=date]")).to_contain_text("1 Nov")
+                    expect(picker.get_by_label("Vehicle")).to_have_value(
+                        str(vehicle.pk)
+                    )
+                    expect(picker.get_by_label("Conversation")).not_to_have_value("")
+
     def test_grouped_graph_keyboard_opens_exact_cited_message_and_returns(self):
         for engine in self.engines:
             for scripts in (True, False):
@@ -1271,6 +1361,11 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("link", name="Recorded chronology")
                 ).to_have_attribute("href", target)
+                expect(
+                    page.get_by_role("link", name="Activity calendar")
+                ).to_have_attribute(
+                    "href", re.compile(r"view=calendar&day=2026-11-16&clock=utc")
+                )
                 earlier_day.get_by_role(
                     "link", name="Recorded events for 16 November 2026"
                 ).click()

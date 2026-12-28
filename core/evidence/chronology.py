@@ -10,6 +10,8 @@ from django.views.decorators.http import require_safe
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
+from core.analysis.graph_groups import bounded_graph
+from core.evidence.activity_calendar import activity_calendar
 from core.evidence.citation_navigation import citation_link
 from core.evidence.daily_chronology import daily_chronology
 from core.evidence.queries import local_date_range, person_evidence, scoped_evidence
@@ -216,6 +218,8 @@ def chronology(request, case_id):
     view = request.GET.get("view")
     if view == "day":
         return daily_chronology(request, case)
+    if view == "calendar":
+        return bounded_graph(request, case, activity_calendar)
     if view in {"references", "unplaced"}:
         return _unplaced(request, case, references=view == "references")
     account_timezone = timezone.get_current_timezone_name()

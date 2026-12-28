@@ -143,6 +143,18 @@ def text_sha256(field):
     )
 
 
+def offset_change(early, late, zone):
+    """Find the first second with a new UTC offset across one clock change."""
+    before = early.astimezone(zone).utcoffset()
+    while (seconds := (late - early) // timedelta(seconds=1)) > 1:
+        middle = early + timedelta(seconds=seconds // 2)
+        if middle.astimezone(zone).utcoffset() == before:
+            early = middle
+        else:
+            late = middle
+    return late
+
+
 def _date_intervals(start, stop, zone):
     """UTC intervals for local dates in [start, stop), with optional open ends."""
     cuts = set()
@@ -157,14 +169,7 @@ def _date_intervals(start, stop, zone):
         if early != late:
             # A clock change skipped or repeated midnight. The date can also
             # change at the transition itself, between the two UTC candidates.
-            before = early.astimezone(zone).utcoffset()
-            while (seconds := (late - early) // timedelta(seconds=1)) > 1:
-                middle = early + timedelta(seconds=seconds // 2)
-                if middle.astimezone(zone).utcoffset() == before:
-                    early = middle
-                else:
-                    late = middle
-            cuts.add(late)
+            cuts.add(offset_change(early, late, zone))
     if start is None:
         yield None, min(cuts)
     for left, right in pairwise(sorted(cuts)):
