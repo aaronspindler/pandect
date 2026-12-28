@@ -50,6 +50,63 @@ need exact source anchors and reviewable comparisons.
 errors, alternatives and source anchors. Evaluate negatives and resource limits
 before making quality claims.
 
+## Renewed contact in a call history
+
+Keep [#227](https://github.com/aaronspindler/pandect/issues/227) in
+[offline tests](../phone/tests/test_renewed_contact.py). A missing week can
+produce the same apparent break as a genuine change. The
+[call history import](evidence.md#call-history-csv-import) preserves records,
+but the first and last calls cannot establish continuous reporting. Before
+adding a check to Findings, require independent evidence of coverage, a
+reviewable basis for identifying copies and tests on representative exports.
+
+### Trial rule
+
+`renewed-contact.v1` asks one question per reported number on one source line.
+Use the importer's phone comparison key across both directions. Require calls
+on at least three distinct UTC dates in 1–7 June 2026. Compare the last of
+those calls with the **first** call for that number in 8–28 June. Break time
+ties by original CSV row. Flag an elapsed interval of at least 14 full days.
+No return means no candidate. The check describes recorded calls. It cannot
+establish who used a number, whether a call connected or whether anyone
+communicated another way.
+
+The synthetic fixture declares the reporting days, expected row count and any
+verified copies independently of the call times. Require all 28 days, an
+unsampled export and 1–256 published, active telephone records from that
+completed import. A missing or unusable row, unknown number, out-of-window
+time or invalid copy reference makes coverage insufficient for the whole
+comparison. Omit a copy only when the fixture points directly to an earlier
+original and both raw rows agree. Keep every original.
+
+### What the trial found
+
+- Replaying the same saved import twice returned identical calculations,
+  checksums and source links. Rows 3, 4 and 2 cover three baseline days.
+  Row 5 copies row 4. Row 6 at noon on 21 June is exactly 14 days after
+  row 2. A separate 15-day run returned no candidate.
+- Keeping every other row removed the 14 June call and turned a seven-day
+  interval into 14 days. Declared sampling, two missing reporting days,
+  unknown coverage and an incomplete row count each stopped the comparison.
+  Incorrectly declaring that sample complete produced a false lead.
+- In a separate sensitivity check, we imported each of the 70 four-row
+  subsets of the calls at noon on 1, 2, 4, 5, 7, 14, 21 and 25 June.
+  The rule returned 20 false leads when told each subset was complete.
+  Declaring sampling or supplying the original count of eight stopped all
+  70 comparisons in each trial.
+- Among 100 numbers, 96 lacked enough baseline days and three returned too
+  soon, including one a second below the threshold. Only the intended
+  candidate remained. These examples do not estimate field accuracy.
+
+Run the checked-in scenarios with model routes disabled in the
+[disposable test environment](validation.md#local-checks). The command
+checks the alternating sample. The separate 70-subset trial above used
+every four-row combination in its place.
+
+```sh
+uv run --locked --env-file .env python manage.py test --settings=config.tests.settings phone.tests.test_renewed_contact
+```
+
 ## Conditional research backlog
 
 Population-specific calibration of [pairwise authorship comparisons](pair-authorship.md),
