@@ -563,6 +563,9 @@ def _review_target(request, case_id, run_id, index):
     history = result_navigation(request.GET, case_id)
     if citation_navigation_context(request, reader_path=run_url(case_id, run_id)):
         history["source_return"] = request.GET["source_return"]
+    page = request.GET.get("difference_page", "")
+    if len(page) <= 4 and page.isdecimal() and int(page) > 1:
+        history["difference_page"] = int(page)
     return finding_url(case_id, run_id, index, history=history)
 
 

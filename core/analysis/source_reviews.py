@@ -3,6 +3,7 @@
 from django import forms
 from django.core.paginator import Paginator
 from django.db.models import F
+from django.urls import reverse
 from django.utils.dateparse import parse_datetime
 
 from core.analysis.catalogue import raw_finding_item
@@ -32,13 +33,109 @@ class SourceReviewForm(forms.Form):
     )
 
 
-def current_comparisons(case):
+def current_comparisons(case, *, include_history=False):
+    versions = [OPERATIONS["source_dependence"].version]
+    if include_history:
+        # A rules upgrade must not erase a reviewer's earlier warning.
+        versions.append("1")
     return successful_results(case).filter(
         run__operation="source_dependence",
-        run__method_version=OPERATIONS["source_dependence"].version,
+        run__method_version__in=versions,
         run__status="complete",
         run_id=latest_successful_run_id(case, "run__equivalence_key"),
     )
+
+
+def _difference_side(source, start, end):
+    text = source.text
+    if (
+        type(start) is not int
+        or type(end) is not int
+        or not 0 <= start <= end <= len(text)
+    ):
+        return None
+    # When one version has no text here, open the surrounding words instead.
+    low, high = (
+        (start, end) if start < end else (max(0, start - 30), min(len(text), end + 30))
+    )
+    links = []
+    if source.derived_run_id:
+        # Offsets in the concatenated extraction include a separator between
+        # passages. Cite the adjacent entries if only that separator differs.
+        ranges = source.anchor(start=low, end=high)["extraction_ranges"]
+        if not ranges:
+            ranges = source.anchor(start=max(0, low - 1), end=min(len(text), high + 1))[
+                "extraction_ranges"
+            ]
+        for entry in ranges:
+            index = entry["finding_index"]
+            page = next(
+                (a["page"] for a in entry["original_anchors"] if a.get("page")), None
+            )
+            label = f"Page {page}" if page else f"Entry {index + 1}"
+            url = finding_url(source.item.case_id, source.derived_run_id, index)
+            links.append((label, url))
+    else:
+        query = {"passage": f"{low}-{high}"}
+        if source.attachment:
+            query["audio_attachment"] = source.attachment.pk
+        url = reverse(
+            "core:evidence:detail",
+            args=[source.item.case_id, source.kind, source.item.pk],
+            query=query,
+            fragment="cited-passage",
+        )
+        links.append(("Open passage" if start < end else "Open context", url))
+    before = text[max(0, start - 81) : start].rsplit("\n", 1)[-1]
+    after = text[end : end + 81].split("\n", 1)[0]
+    return {
+        "title": source.item.title,
+        "start": start,
+        "end": end,
+        "before": "…" + before[-80:] if len(before) > 80 else before,
+        "changed": text[start:end],
+        "after": after[:80] + "…" if len(after) > 80 else after,
+        "links": links,
+    }
+
+
+def _add_differences(request, context, item, sources):
+    differences = item.get("differences")
+    if not differences:
+        return
+    if not isinstance(differences, list) or len(item["source_ids"]) != 2:
+        context["unavailable_differences"] = True
+        return
+    left, right = (sources[key] for key in item["source_ids"])
+    page = Paginator(differences, 10).get_page(request.GET.get("difference_page"))
+    history = context["review_query"].copy()
+    if page.number > 1:
+        history["difference_page"] = page.number
+    reader = finding_url(
+        context["case"].pk, context["run"].pk, item["index"], history=history
+    ).partition("#")[0]
+    rows = []
+    for number, offsets in enumerate(page, page.start_index()):
+        if not isinstance(offsets, list) or len(offsets) != 4:
+            break
+        pair = [
+            _difference_side(left, *offsets[:2]),
+            _difference_side(right, *offsets[2:]),
+        ]
+        if not all(pair):
+            break
+        rows.append(
+            {
+                "number": number,
+                "sides": pair,
+                "origin": f"{reader}#difference-{number}",
+            }
+        )
+    if len(rows) != len(page):
+        context["unavailable_differences"] = True
+        return
+    context["differences"] = rows
+    context["difference_page"] = page
 
 
 def add_reviews(request, context):
@@ -75,6 +172,7 @@ def add_reviews(request, context):
                 link["imported"] = imported
     if not context["focused_finding"]:
         return
+    _add_differences(request, context, items[0], sources)
     context["historical_comparison"] = (
         not current_comparisons(case).filter(pk=result.pk).exists()
     )
@@ -101,7 +199,9 @@ def add_claim_warnings(case, result, items):
         return
     # At most six claim inputs. Fetch only the latest review for each ordered pair.
     decisions = (
-        AnalysisReview.objects.filter(case=case, result__in=current_comparisons(case))
+        AnalysisReview.objects.filter(
+            case=case, result__in=current_comparisons(case, include_history=True)
+        )
         .annotate(pair=raw_finding_item())
         .annotate(pair_ids=F("pair__source_ids"))
         .filter(pair_ids__contained_by=list(citations))
@@ -132,7 +232,8 @@ def add_claim_warnings(case, result, items):
             continue
         run = review.result.run
         if any(
-            entry not in result.run.inputs
+            {key: value for key, value in entry.items() if key != "extraction_sha256"}
+            not in result.run.inputs
             for entry in run.inputs
             if entry["id"] in pair
         ):

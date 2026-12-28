@@ -68,7 +68,8 @@ alignment of at least 85% can suggest lightly edited wording when both sources
 have at most 1,000 tokens. Pandect keeps up to 200 matched pairs in stable
 source order and marks the result partial if that limit leaves any eligible
 pairs unchecked. Quotations, templates and copied exports can explain matches.
-Review the passages before excluding them from style comparisons.
+Review the passages before excluding them from style comparisons. For
+longer pairs, [check source independence](analysis.md#check-source-independence).
 
 **Inspect keywords and topics** (`text_topics`) counts keywords locally when
 `include_summary` is false. Otherwise it also requests cited topics and short
@@ -92,6 +93,50 @@ Topic and claim requests allow up to 128,000 selected characters. These checks
 use a [configured Cloudflare route](analysis.md#external-ai-configuration)
 when the case allows external services. Empty text yields insufficient evidence. See
 [citation validation](#conversation-sessions-and-interaction).
+
+### Long documents and literal differences
+
+[Check source independence](analysis.md#check-source-independence) version 2
+uses `passage-rules-v3`. It checks all eligible pairs among two to eight
+chosen originals. The ordinary **Find repeated wording** limit still applies
+to that separate, larger selection.
+
+The ordered check retains one bit per token pair for the current alignment,
+up to 5,000 × 5,000 bits (about 3 MiB before object overhead). It traces one
+longest common subsequence. A repeated phrase may fit several positions.
+Within that alignment, unchanged literal words and numbers separate the
+differences. The check keeps original case, spaces, punctuation, currency
+and units. It shows an insertion or deletion with an empty range on one
+side. The highlighted text can include adjacent edits.
+
+- At 85% alignment or higher, compare both whole texts. The source citation
+  marks the longest continuous match, which may be shorter than eight words.
+- Below 85%, compare only the longest shared run of at least eight tokens
+  and its adjacent punctuation. The difference count says nothing about the
+  rest of the two texts.
+- Each pair can have up to 5,001 ranges of differences. The review shows ten
+  at a time. The worker checks a ten-second budget during the comparison
+  and withholds the report if the check times out.
+
+In a local trial, eleven invented pairs shared an account and six did not.
+Replacing every seventh token left about 86% in order. The earlier checks
+found the 700-token pair and missed the 1,400- and 5,000-token pairs.
+The new comparison found all three and showed 100, 200 and 714 changes
+respectively. All methods surfaced a shared template and a stock phrase.
+Both deserve passage review, and either would mislead a reviewer who
+counted it as whole-account reuse. None surfaced the reversed or unrelated
+controls. The number of pairs to inspect rose from eleven to thirteen.
+These counts measure review volume on the fixtures, not human review time
+or accuracy on case records.
+
+Across 28 pairs of 5,000-token sources, four synthetic workloads took
+0.3–1.5 seconds each in local median runs. Changing punctuation after every
+word produced 140,000 differences and about 40 MiB of peak Python allocations
+during comparison. These measurements exclude database and export overhead.
+At this selection size every pair can be checked directly. An approximate
+index could omit pairs and would need separate access and deletion checks.
+See the [generated comparisons](../core/analysis/tests/test_long_wording.py)
+and [review and retry checks](../core/analysis/tests/test_source_dependence.py).
 
 ### Suggest narrative relationships
 

@@ -3,40 +3,13 @@
 from itertools import pairwise
 from os.path import commonprefix
 
-from django.db.models.fields.json import KeyTextTransform
-
 from audio.analysis.comparison import MAX_TARGET_SECONDS, valid_interval
 from audio.analysis.metadata import inspect_original
 from audio.analysis.sources import _audio_input
 from core.analysis.errors import AnalysisError
 from core.analysis.sources import output
-from core.evidence.queries import text_sha256
-from core.models import AnalysisResult
 
 MAX_DIFFERENCES = 500
-
-
-def with_transcript_digest(results):
-    # Keep item order, anchors and exact text together, even on metadata-only reads.
-    return results.alias(transcript_items=KeyTextTransform("items", "data")).annotate(
-        transcript_sha256=text_sha256("transcript_items")
-    )
-
-
-def pin_transcripts(case, inputs):
-    versions = [entry["result_id"] for entry in inputs if entry.get("result_id")]
-    if not versions:
-        return
-    results = AnalysisResult.objects.filter(case=case, run__case=case, pk__in=versions)
-    digests = {
-        str(pk): digest
-        for pk, digest in with_transcript_digest(results).values_list(
-            "pk", "transcript_sha256"
-        )
-    }
-    for entry in inputs:
-        if entry.get("result_id"):
-            entry["transcript_sha256"] = digests.get(entry["result_id"])
 
 
 def prepare_recordings(sources, prior_results):

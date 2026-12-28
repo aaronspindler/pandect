@@ -303,7 +303,11 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
     query = literal_query(navigation.get("q", "")) if allow_search else ""
     local_only = navigation.get("local_only") == "1"
     related = None
-    if browse == "search" and query and not local_only:
+    context = {}
+    if operation == "source_dependence":
+        local_only = True
+        context["search_permitted"] = False
+    elif browse == "search" and query and not local_only:
         related = related_sources(case, request.user, query)
     form, reset_source_page = _source_form(
         posted,
@@ -325,7 +329,7 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
     )
     if reset_source_page and not source_update:
         messages.info(request, "The source list changed. Showing the first page.")
-    context = {
+    context |= {
         "form": form,
         "query": query,
         "local_only": local_only,

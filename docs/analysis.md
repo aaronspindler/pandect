@@ -461,11 +461,32 @@ transcription. Choose only one version of each original or call addition.
 
 The local check shows matching file groups first, then shared passages and
 the remaining pairs. File matches use the same SHA-256 checksums as the
-exact-byte report, including recording bytes for call additions. Wording
-uses [Find repeated wording](analysis-communications.md#supported-text-operations)
-with an eight-word minimum, up to 5,000 words or numbers per source and
-100,000 characters total. Check both quotations in context. A template or
-quoted passage can explain a match. Partial extractions can omit material.
+exact-byte report, including recording bytes for call additions. This
+comparison and its source search run locally. New comparison reports stay
+out of hosted search and Evidence chat.
+
+Each text needs 8–5,000 words or numbers. The selection can contain up to
+100,000 characters. Check the counts of compared and skipped pairs. A file
+without a selected extraction still participates in the byte comparison.
+Partial extractions can omit material.
+
+Version 2 also checks for edits throughout a long account. For example,
+replacing every seventh word can leave no eight-word passage intact.
+**Ordered token alignment** measures how much of the two texts occurs in
+the same order. At 85% or above, **Whole texts** compares the full selected
+texts. Below 85%, **Shared passage only** compares the longest run of at
+least eight matching words or numbers and its adjoining punctuation.
+A template or quotation can explain that match. See the
+[comparison rules and test cases](analysis-communications.md#long-documents-and-literal-differences).
+
+Open **View differences** on a pair. Read both versions of each change,
+including punctuation, amounts, units and missing words. **No text at
+offset** marks an empty position in that version. Open the adjacent
+context, original passage or selected extraction entry. **Back to
+difference** returns to that row. The download lists each difference as
+the first source’s start and end followed by the second source’s start
+and end. These character offsets count from zero and exclude the end.
+For an extraction, each successive entry starts after a joining newline.
 
 Open a pair to inspect its originals, collection details and any available
 primary message export row. The comparison keeps the reported source and
@@ -477,8 +498,12 @@ match, chain or cycle never establishes independent support.
 
 Decisions apply to the selected pair in that result. A newer equivalent
 comparison closes review on the earlier version and starts with no decisions.
-Archiving or losing an input withholds the result and download. The download
-contains the original comparison. Open the saved result for review history.
+Version 1 decisions and reasons remain readable. An accepted earlier review
+can still warn about a matching claim. A new decision applies to its own
+comparison. Archiving or losing an input withholds the result and download.
+Version 2 checks the selected extraction’s text, order and anchors again
+at processing, retry and review. The download contains the original
+comparison. Open the saved result for review history.
 
 ## Retained processing
 

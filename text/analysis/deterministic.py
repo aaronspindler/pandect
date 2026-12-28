@@ -6,10 +6,12 @@ from collections import Counter, defaultdict
 from hashlib import sha256
 from heapq import nsmallest
 from itertools import combinations
+from time import monotonic
 from urllib.parse import urlsplit
 
 from django.core.exceptions import ValidationError
 
+from core.analysis.errors import AnalysisError
 from core.analysis.sources import output
 from core.evidence.source_clocks import date_only_message_dates
 from text.analysis import event_dates, passages
@@ -1068,7 +1070,7 @@ def style_changes(sources, parameters, *, case=None):
     )
 
 
-def copied_text(sources, parameters):
+def copied_text(sources, parameters, *, compare_edits=False):
     sources = bounded_sources(sources)
     if len(sources) > passages.MAX_SOURCES:
         raise ValidationError(
@@ -1091,7 +1093,7 @@ def copied_text(sources, parameters):
     prepared = []
     for source in sources:
         words = list(passages.TOKEN.finditer(source.text))
-        if len(words) > 5000:
+        if len(words) > passages.MAX_TOKENS:
             raise ValidationError(
                 "Select sources with no more than 5,000 words or numbers each."
             )
@@ -1103,7 +1105,7 @@ def copied_text(sources, parameters):
         "eligible_pairs": eligible,
         "pairs_compared": 0,
         "minimum_words": minimum,
-        "method": "passage-rules-v2",
+        "method": "passage-rules-v3" if compare_edits else "passage-rules-v2",
     }
     if not eligible:
         return output(
@@ -1119,35 +1121,65 @@ def copied_text(sources, parameters):
         key=lambda i: (prepared[i][0].text, str(prepared[i][0].id)),
     )
     items = []
+    deadline = monotonic() + 10 if compare_edits else None
     for i, j in combinations(order, 2):
         left, left_words, a = prepared[i]
         right, right_words, b = prepared[j]
         metrics["pairs_compared"] += 1
         block = passages.longest_run(a, b, minimum)
+        if block is None and not compare_edits and max(len(a), len(b)) > 1000:
+            continue
+        rows = [] if compare_edits else None
+        ratio = passages.alignment_ratio(a, b, rows=rows)
+        if deadline is not None and monotonic() >= deadline:
+            raise AnalysisError("wording_time_limit")
+        whole = [(0, len(left.text)), (0, len(right.text))]
         if block is None:
-            if max(len(a), len(b)) > 1000:
+            if ratio < passages.MIN_ALIGNMENT:
                 continue
-            ratio = passages.alignment_ratio(a, b)
-            if ratio < 0.85:
-                continue
-            spans = [(0, len(left.text)), (0, len(right.text))]
             basis = "Whole-text alignment of at least 85% of word and number tokens"
+            if compare_edits:
+                # Cite words in common. A changed claim elsewhere in these texts
+                # should not inherit a warning from a reviewed shared passage.
+                block = passages.longest_run(a, b, 1)
         else:
+            basis = (
+                f"Exact run of {block[2]} word and number tokens, ignoring case, "
+                "whitespace and punctuation"
+            )
+        spans = whole
+        if block:
             first, second, size = block
             spans = [
                 (left_words[first].start(), left_words[first + size - 1].end()),
                 (right_words[second].start(), right_words[second + size - 1].end()),
             ]
-            ratio = passages.alignment_ratio(a, b)
-            basis = (
-                f"Exact run of {size} word and number tokens, ignoring case, "
-                "whitespace and punctuation"
+        edits = {}
+        if compare_edits:
+            full = ratio >= passages.MIN_ALIGNMENT
+            if full:
+                matched = passages.aligned_words(left_words, right_words, rows)
+            else:
+                matched = zip(
+                    left_words[first : first + size],
+                    right_words[second : second + size],
+                    strict=True,
+                )
+            changes = passages.literal_differences(
+                left.text, right.text, whole if full else spans, matched
             )
+            if i > j:
+                changes = [span[2:] + span[:2] for span in changes]
+            edits = {
+                "differences": changes,
+                "difference_scope": "Whole texts" if full else "Shared passage only",
+            }
         if i > j:
             left, right = right, left
             spans.reverse()
         items.append(
             {
+                **edits,
                 "label": "Candidate reused wording",
                 "text": left.text[slice(*spans[0])],
                 "source_ids": [str(left.id), str(right.id)],
@@ -1157,7 +1189,9 @@ def copied_text(sources, parameters):
                 ],
                 "values": {
                     "basis": basis,
-                    "token_alignment_ratio": round(ratio, 4),
+                    "token_alignment_ratio": ratio
+                    if compare_edits
+                    else round(ratio, 4),
                     "minimum_words": minimum,
                     "right_passage": right.text[slice(*spans[1])],
                     "exclusion_candidate": {

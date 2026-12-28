@@ -740,6 +740,8 @@
   max-width: 38rem;
 }
 
+#difference-page { width: 5.5rem; }
+
 .analysis-source-excerpt {
   margin: .25rem 0 .5rem;
   padding-inline-start: .75rem;

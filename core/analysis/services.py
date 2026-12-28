@@ -25,6 +25,7 @@ from core.analysis.operations import PAIR_MESSAGE_OPERATIONS, get_operation
 from core.analysis.source_limits import check_operation_source_limits
 from core.analysis.source_resolution import (
     SourceResolutionCache,
+    pin_extractions,
     resolve_processing_inputs,
     resolve_snapshots,
 )
@@ -215,10 +216,21 @@ def start_run(
             direct_messages=operation in PAIR_MESSAGE_OPERATIONS,
         )
         if operation == "recording_comparison":
-            from audio.analysis.recordings import pin_transcripts
-
-            pin_transcripts(case, snapshots)
+            pin_extractions(case, snapshots, "transcript_sha256")
             require_retained_inputs = True
+        if operation == "source_dependence":
+            pin_extractions(case, snapshots, "extraction_sha256")
+    expected = snapshots
+    if (
+        operation == "source_dependence"
+        and previous_run
+        and previous_run.method_version == "1"
+    ):
+        # Earlier runs pinned the extraction ID and original but had no item digest.
+        expected = [
+            {k: v for k, v in entry.items() if k != "extraction_sha256"}
+            for entry in snapshots
+        ]
     if (
         previous_run
         and (
@@ -232,7 +244,7 @@ def start_run(
                 "source_dependence",
             }
         )
-        and (previous_run.operation != operation or previous_run.inputs != snapshots)
+        and (previous_run.operation != operation or previous_run.inputs != expected)
     ):
         raise AnalysisError("source_changed")
     run = AnalysisRun(

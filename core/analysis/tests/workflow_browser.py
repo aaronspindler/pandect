@@ -1541,6 +1541,106 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 retried = self.db(AnalysisRun.objects.get, previous_run=prior)
                 self.assertEqual(retried.batch_id, self.batch.pk)
 
+    def test_inspect_literal_wording_differences_and_return_to_the_same_page(self):
+        records = []
+        for title, opening, unit in (
+            (
+                "Dispatch ledger",
+                "The duty officer did not approve the transfer of $600 on 12 April.",
+                "kg",
+            ),
+            (
+                "Harbour report",
+                "The duty officer did approve the transfer of €900 on 14 April.",
+                "g",
+            ),
+        ):
+            lines = [opening] + [
+                f"The receiving clerk counted {n + 10} crates at the loading bay "
+                "before the afternoon shift."
+                for n in range(90)
+            ]
+            lines.extend(
+                f"Batch {n} has a recorded weight of 50 {unit}." for n in range(10)
+            )
+            records.append(
+                TextEvidence.objects.create(
+                    case=self.case,
+                    uploaded_by=self.owner,
+                    title=title,
+                    body="\n".join(lines),
+                )
+            )
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "source_dependence",
+            [{"kind": "text", "id": str(record.pk)} for record in records],
+        )
+        process_run(run.pk)
+        url = self.url("core:analysis:detail", case_id=self.case.pk, run_id=run.pk)
+        for engine in self.engines:
+            for javascript in (True, False):
+                with (
+                    self.subTest(engine=engine, javascript=javascript),
+                    self.browser_page(engine, java_script_enabled=javascript) as (
+                        _,
+                        page,
+                    ),
+                ):
+                    self.authenticate(page, self.viewer)
+                    page.goto(url)
+                    expect(
+                        page.get_by_role("heading", name="Shared wording", exact=True)
+                    ).to_be_visible()
+                    expect(
+                        page.get_by_role("button", name="Save decision")
+                    ).to_have_count(0)
+                    heading = page.locator("#differences-heading")
+                    expect(heading).to_be_visible()
+                    expect(page.locator("#difference-1 mark")).to_have_text("not")
+                    expect(page.locator("#difference-2 mark")).to_have_text(
+                        ["$600", "€900"]
+                    )
+                    if javascript:
+                        self.capture(page, engine, "wording-report")
+                    page.get_by_role("link", name="View differences (13)").press(
+                        "Enter"
+                    )
+                    expect(heading).to_be_focused()
+                    if javascript:
+                        for theme in ("light", "dark"):
+                            page.emulate_media(
+                                color_scheme=theme, reduced_motion="reduce"
+                            )
+                            self.capture_layouts(
+                                page, engine, f"wording-{theme}", section=heading
+                            )
+                        page.emulate_media(forced_colors="active")
+                        heading.evaluate("element => element.scrollIntoView()")
+                        self.capture(page, engine, "wording-forced")
+                        page.emulate_media(forced_colors="none")
+                    else:
+                        page.set_viewport_size({"width": 390, "height": 844})
+                    if javascript:
+                        page.get_by_role("link", name="Next differences").press("Enter")
+                    else:
+                        page.locator("#difference-page").fill("2")
+                        page.get_by_role("button", name="Go to page").press("Enter")
+                    row = page.locator("#difference-13")
+                    expect(row).to_be_visible()
+                    expect(row.locator("mark")).to_have_text(["kg", "g"])
+                    for name, unit in (
+                        ("Dispatch ledger", "kg"),
+                        ("Harbour report", "g"),
+                    ):
+                        row.get_by_role("link", name=re.compile(name)).press("Enter")
+                        expect(page.locator("#cited-passage")).to_have_text(unit)
+                        page.get_by_role("link", name="Back to difference").press(
+                            "Enter"
+                        )
+                        expect(row).to_be_focused()
+
     def test_review_source_independence_with_keyboard_and_no_javascript(self):
         passage = "The night ferry was diverted to the west dock"
         for name in ("Wire release", "Morning edition"):

@@ -251,6 +251,9 @@ ERROR_MESSAGES = {
     "writing_evidence_changed": (
         "Case evidence changed while this result was being verified."
     ),
+    "wording_time_limit": (
+        "Wording comparison reached its time limit. Choose fewer or shorter sources."
+    ),
     "source_material_limit": (
         "The retained material exceeds this analysis's input limit. "
         "Choose fewer or shorter sources and start a new run."

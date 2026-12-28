@@ -12,6 +12,7 @@
   {% if focused_finding %}
     <div class="actions analysis-finding-actions">
       {% if has_cited_evidence %}<a class="button button-primary" href="#finding-evidence-{{ item.number }}">View cited evidence</a>{% endif %}
+      {% if differences %}<a class="button button-secondary" href="#differences-heading">View differences ({{ difference_page.paginator.count }})</a>{% endif %}
       {% if important_action_url %}{% include 'core/important/reader_actions.html' %}{% endif %}
     </div>
   {% endif %}

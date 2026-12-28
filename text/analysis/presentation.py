@@ -11,7 +11,11 @@ def present(operation, items, formatter):
         if operation == "source_dependence":
             item["comparison_sources"] = item["sources"]
             prioritize_measurements(
-                item, "File group" if "File group" in values else "Wording"
+                item,
+                "File group" if "File group" in values else "Wording",
+                "Ordered token alignment",
+                "Difference scope",
+                "Literal differences",
             )
         elif operation == "copied_text":
             item["comparison_sources"] = [

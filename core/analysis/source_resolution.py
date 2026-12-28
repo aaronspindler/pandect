@@ -6,6 +6,7 @@ from itertools import batched
 
 from django.core.exceptions import ValidationError
 from django.db.models import Q
+from django.db.models.fields.json import KeyTextTransform
 from django.http import Http404
 
 from core.analysis.batch_progress import preparation_error_code
@@ -21,6 +22,29 @@ from core.evidence.types import CALL_KINDS, KINDS
 from core.models import AnalysisResult
 from core.storage import original_exists, private_file
 from phone.models import CallEvidenceAttachment
+
+
+def _with_extraction_digest(results):
+    # Preserve item order, source anchors and exact text, even on metadata reads.
+    return results.alias(extraction_items=KeyTextTransform("items", "data")).annotate(
+        extraction_sha256=text_sha256("extraction_items")
+    )
+
+
+def pin_extractions(case, inputs, key):
+    versions = [entry["result_id"] for entry in inputs if entry.get("result_id")]
+    if not versions:
+        return
+    results = AnalysisResult.objects.filter(case=case, run__case=case, pk__in=versions)
+    digests = {
+        str(pk): digest
+        for pk, digest in _with_extraction_digest(results).values_list(
+            "pk", "extraction_sha256"
+        )
+    }
+    for entry in inputs:
+        if entry.get("result_id"):
+            entry[key] = digests.get(entry["result_id"])
 
 
 class SourceResolutionCache:
@@ -216,13 +240,18 @@ def resolve_inputs(
             if run._state.adding:
                 raise
             raise AnalysisError(preparation_error_code(error)) from error
+    digest_key = None
+    if run.operation == "recording_comparison":
+        digest_key = "transcript_sha256"
+    elif run.operation == "source_dependence" and run.method_version != "1":
+        digest_key = "extraction_sha256"
     sources = resolve_snapshots(
         run.inputs,
         case,
         run_id=run.pk,
         require_current_review=require_current_review,
         cache=cache,
-        check_transcripts=run.operation == "recording_comparison",
+        digest_key=digest_key,
     )
     if run.operation == "document_comparison" and cache.with_content:
         from document.analysis.comparison import validate_selection
@@ -303,7 +332,7 @@ def resolve_snapshots(
     run_id=None,
     require_current_review=True,
     cache=None,
-    check_transcripts=False,
+    digest_key=None,
 ):
     """Resolve exact retained references without constructing a fictitious run."""
     sources = []
@@ -391,17 +420,15 @@ def resolve_snapshots(
         if selected.get("result_id"):
             result_id = selected["result_id"]
             if result_id not in prior_results or (
-                check_transcripts
-                and not hasattr(prior_results[result_id], "transcript_sha256")
+                digest_key
+                and not hasattr(prior_results[result_id], "extraction_sha256")
             ):
                 try:
                     results = AnalysisResult.objects.select_related("run").defer(
                         "provenance", *(["data"] if not cache.with_content else [])
                     )
-                    if check_transcripts:
-                        from audio.analysis.recordings import with_transcript_digest
-
-                        results = with_transcript_digest(results)
+                    if digest_key:
+                        results = _with_extraction_digest(results)
                     prior = results.get(
                         pk=result_id,
                         case=case,
@@ -429,9 +456,9 @@ def resolve_snapshots(
                     raise AnalysisError("source_unavailable") from None
                 prior_results[result_id] = prior
             prior = prior_results[result_id]
-            if check_transcripts and (
-                not prior.transcript_sha256
-                or prior.transcript_sha256 != selected.get("transcript_sha256")
+            if digest_key and (
+                not prior.extraction_sha256
+                or prior.extraction_sha256 != selected.get(digest_key)
             ):
                 raise AnalysisError("source_changed")
             if prior.run.pk == run_id:

@@ -72,7 +72,8 @@ INPUT_GUIDANCE = {
     "source_dependence": (
         f"Choose 2–{MAX_ORIGINALS} different originals. Choose a saved extraction "
         "instead of the file to check both wording and file bytes. Wording checks "
-        "need 8–5,000 words or numbers per source and up to 100,000 characters total."
+        "need 8–5,000 words or numbers per source and up to 100,000 characters total. "
+        "Inspect differences in either version. Search and comparison stay local."
     ),
     "copied_text": (
         "Choose at least two sources with eight or more words or numbers each. "
@@ -315,6 +316,7 @@ OPERATIONS = {
         "Check source independence",
         compare_sources,
         TEXT,
+        version="2",
         context_required=True,
         max_text_characters=passages.MAX_CHARACTERS,
     ),
