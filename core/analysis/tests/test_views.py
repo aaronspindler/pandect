@@ -625,7 +625,7 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertEqual(retry.status_code, 302)
         next_run = AnalysisRun.objects.get(previous_run=run)
-        self.assertEqual(next_run.method_version, "5")
+        self.assertEqual(next_run.method_version, "6")
         process_run(next_run.pk)
         run.refresh_from_db()
         self.assertEqual(run.method_version, "3")

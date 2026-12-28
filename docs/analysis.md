@@ -263,6 +263,12 @@ If the list has shortened, it opens the last available page.
 Extraction can stop at 2,000 occurrences. A match establishes shared wording
 and leaves identity, ownership and source independence open.
 
+Earlier extractions could read the digits in a CVE as a phone number. If a
+saved phone starts at the first digit of a CVE in the same source and result,
+Pandect excludes it from comparisons, ranking boosts and link review. The
+original finding remains in history. [Run the current check](analysis-communications.md#supported-text-operations)
+to recover numbers missed beside a CVE.
+
 **Possible links** compares each cited phone or email with reported contact
 details in [People](people.md). Explicit identifiers match whole, case-sensitive
 [vehicle plates or VINs](vehicles.md) and [reported usernames](people.md#social-accounts).

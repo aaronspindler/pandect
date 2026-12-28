@@ -7,6 +7,7 @@ from core.evidence.queries import inactive_at_cutoff, scoped_evidence
 from core.evidence.types import KINDS
 from core.models import AnalysisFinding, AnalysisResult, ExtractedPassage
 from image.analysis import PLATE_LINE
+from text.analysis.deterministic import CVE_IDENTIFIER
 
 SUCCESSFUL = ("complete", "partial", "empty")
 PASSAGE_OPERATIONS = ("native_text", "ocr", "plate_ocr", "transcription")
@@ -47,8 +48,53 @@ def earlier_identifier_rules(run):
     )
 
 
+def _phones_inside_cves(case):
+    # Earlier method versions stay visible after reruns. Expand each affected
+    # result once, matching the first digit after "CVE-" in the same source.
+    results = AnalysisFinding.objects.filter(
+        case=case,
+        result__case=case,
+        result__run__case=case,
+        result__run__operation="entities",
+        result__run__method_version__in=("1", "2", "3", "4", "5"),
+        match_kind="identifier",
+        preview__iregex=rf"^{CVE_IDENTIFIER.pattern}$",
+    ).values("result_id")
+    sql, params = results.query.sql_with_params()
+    return RawSQL(
+        f"""
+        WITH cve_digits AS (
+            SELECT result.id AS result_id,
+                   min(n - 1) FILTER (WHERE label = 'Phone candidate') AS phone_index
+              FROM core_analysisresult result
+             CROSS JOIN LATERAL jsonb_array_elements(
+                 CASE WHEN jsonb_typeof(result.data->'items') = 'array'
+                      THEN result.data->'items' END
+             ) WITH ORDINALITY AS occurrence(item, n)
+             CROSS JOIN LATERAL (
+                 SELECT item->'anchors'->0 AS anchor, item->>'label' AS label
+             ) citation
+             WHERE result.id IN ({sql})
+               AND anchor->>'source_id' IS NOT NULL
+               AND anchor->>'start' ~ '^[0-9]{{1,7}}$'
+               AND (label = 'Phone candidate'
+                    OR (label = 'Identifier candidate' AND item->>'text' ~* %s))
+             GROUP BY result.id, anchor->>'source_id',
+                      (anchor->>'start')::int + CASE WHEN label = 'Phone candidate'
+                                                     THEN 0 ELSE 4 END
+            HAVING bool_or(label = 'Identifier candidate')
+        )
+        SELECT saved.id FROM cve_digits
+          JOIN core_analysisfinding saved
+            ON saved.result_id = cve_digits.result_id AND saved.item_index = phone_index
+        """,
+        (*params, rf"^{CVE_IDENTIFIER.pattern}$"),
+        output_field=UUIDField(),
+    )
+
+
 def unqualified_identifiers(case):
-    """Exclude ineligible plate readings and identifiers citing those readings."""
+    """Exclude earlier CVE phone matches and ineligible plate-derived readings."""
     plates = AnalysisFinding.objects.filter(
         case=case,
         result__case=case,
@@ -122,7 +168,7 @@ def unqualified_identifiers(case):
         (*params, case.pk, case.pk, case.pk),
         output_field=UUIDField(),
     )
-    return UNQUALIFIED_PLATES | Q(pk__in=derived)
+    return UNQUALIFIED_PLATES | Q(pk__in=derived) | Q(pk__in=_phones_inside_cves(case))
 
 
 def archived_result_ids(

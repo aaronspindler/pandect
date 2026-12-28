@@ -249,6 +249,7 @@ OPERATIONS = {
         qr_codes,
         ("image",),
         additional_on_evidence=True,
+        version="2",
         context_required=True,
     ),
     "plate_ocr": Operation(
@@ -285,7 +286,7 @@ OPERATIONS = {
         "Extract identifiers and dates",
         text.extract_entities,
         TEXT,
-        version="5",
+        version="6",
         max_text_characters=MAX_TEXT_CHARS,
     ),
     "pair_authorship": Operation(

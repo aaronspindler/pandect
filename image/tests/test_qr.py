@@ -75,6 +75,24 @@ class QRParserTests(SimpleTestCase):
             ],
         )
 
+    def test_decoded_cve_is_one_identifier_without_a_phone(self):
+        original = qr_image(qr_label("CVE-2099-00000"))
+        result = qr_codes([file_source(original, "image")], {})
+        (item,) = result["items"]
+        self.assertEqual(
+            item["values"][
+                "Candidate spans in decoded text (zero-based, end excluded)"
+            ],
+            [
+                {
+                    "Type": "Identifier candidate",
+                    "Start": 0,
+                    "End": 14,
+                    "Method": "entity-rules-v6",
+                }
+            ],
+        )
+
     def test_simulated_camera_perspective_blur_and_jpeg_compression(self):
         tag = qr_label()
         side = len(tag)
@@ -151,6 +169,7 @@ class QRReviewTests(EvidenceViewTestMixin, TestCase):
     @override_settings(PANDECT_AIRGAP=True)
     def test_local_only_literal_payloads_and_private_sources(self):
         run = self.start()
+        self.assertEqual(run.method_version, "2")
         self.assertFalse(run.external_processing)
         with (
             patch("core.analysis.gateway.GatewayClient.request") as gateway,

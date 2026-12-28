@@ -400,6 +400,36 @@ class TextAnalysisTests(SimpleTestCase):
                 original.text[anchor["start"] : anchor["end"]], item["text"]
             )
 
+    def test_cve_identifiers_leave_separate_phones_at_exact_offsets(self):
+        for text, identifiers, phones in (
+            ("CVE-2099-00000", [(0, 14)], []),
+            ("CVE-2099-00000 202-555-0100", [(0, 14)], [(15, 27)]),
+            ("CVE-2099-00000, +1 202 555 0100", [(0, 14)], [(16, 31)]),
+            ("Phone 202-555-0100", [], [(6, 18)]),
+            ("Tel-202-555-0100", [(0, 16)], [(4, 16)]),
+            ("(CVE-2099-00000), CVE-2099-00000.", [(1, 15), (18, 32)], []),
+            ("202.555.0100 [cve-2099-1234] 555-0101", [(14, 27)], [(0, 12), (29, 37)]),
+        ):
+            with self.subTest(text=text):
+                result = extract_entities([source(text)], {})
+                for label, spans in (
+                    ("Identifier candidate", identifiers),
+                    ("Phone candidate", phones),
+                ):
+                    matches = [i for i in result["items"] if i["label"] == label]
+                    self.assertEqual(
+                        [
+                            (
+                                i["text"],
+                                i["anchors"][0]["start"],
+                                i["anchors"][0]["end"],
+                            )
+                            for i in matches
+                        ],
+                        [(text[start:end], start, end) for start, end in spans],
+                    )
+                self.assertEqual(result["metrics"]["method"], "entity-rules-v6")
+
     def test_integer_coordinate_candidates_need_explicit_context(self):
         original = source(
             "Try exits 1, 2, and 3. GPS: (45, -73). The pin says 45.2, -73."

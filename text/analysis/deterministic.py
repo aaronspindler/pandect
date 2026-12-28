@@ -23,7 +23,7 @@ from text.analysis.shared import (
 )
 
 VERSION = "text-rules-v1"
-ENTITY_VERSION = "entity-rules-v5"
+ENTITY_VERSION = "entity-rules-v6"
 ENTITY_SCOPE_WARNING = (
     "Names, organizations, and free-form addresses are not "
     "guessed by this deterministic extractor. Mentions do "
@@ -42,6 +42,7 @@ NUMERIC_DATE = (
     r"(?<!\+)(?<!\d-)(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})(?!-\d)"
 )
 COORDINATE_CUE = re.compile(r"\b(?:gps|coordinates?|coords?)\s*[:=]?\s*\(?\s*$", re.I)
+CVE_IDENTIFIER = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}", re.I)
 ABBREVIATIONS = set(
     "lol lmao brb btw idk imo imho rn tbh ttyl asap fyi omg thx pls u ur bc".split()
 )
@@ -251,7 +252,9 @@ def extract_entities(sources, parameters):
                             "Assumes latitude, longitude order; requires review."
                         ),
                     }
-                if label in {"Date candidate", "Coordinate candidate"}:
+                if label in {"Date candidate", "Coordinate candidate"} or (
+                    label == "Identifier candidate" and CVE_IDENTIFIER.fullmatch(raw)
+                ):
                     reserved["Phone candidate"].append((start, end))
                 elif label in {"URL", "Email"}:
                     reserved["Domain candidate"].append((start, end))

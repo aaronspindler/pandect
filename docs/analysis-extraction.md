@@ -339,9 +339,10 @@ finding** to return. A match alone cannot verify the tag or its contents.
 The reader displays printable UTF-8 as literal text. Blank values, control
 characters and other unsupported bytes appear in hexadecimal. Links and instructions
 stay inert. **Finding details** includes any [identifier spans](analysis-communications.md#supported-text-operations)
-within the decoded value. **Download results** keeps the exact value, QR
-symbology, original checksum and normalized rectangle. QR results stay out
-of hosted search and Evidence chat.
+within the decoded value. Version 2 uses the same CVE and phone rules as
+version 6 of **Extract identifiers and dates**. **Download results** keeps the
+exact value, QR symbology, original checksum and normalized rectangle.
+QR results stay out of hosted search and Evidence chat.
 
 The isolated parser checks the primary picture once. It flattens transparency
 on white and uses a JPEG copy up to 1,024 pixels on the longest side, in

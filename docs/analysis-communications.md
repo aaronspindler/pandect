@@ -40,6 +40,14 @@ corrections. These occurrences retain a digest of the exact text used by
 the source clock and a separately selected correction locally. The extraction
 itself never chooses a date.
 
+Version 6 keeps CVE-shaped identifiers separate from phone numbers. For example,
+`CVE-2099-00000 202-555-0100` gives one identifier and one phone, each with its
+own source span. Only an identifier matching `CVE-` (any case), four digits,
+a hyphen and at least four more digits gets this treatment. The check runs
+locally and does not verify registration. Earlier results can contain a phone
+match inside the identifier or miss an adjacent number. Rerun the check to
+get new spans while preserving the earlier results and reviews.
+
 Bare domains allow ASCII labels up to 63 characters, 253 overall, and the
 [conservative suffix allowlist](../text/analysis/deterministic.py), excluding file
 extensions/dotted prose. Other suffixes and IDNs are unsupported. Domains inside
