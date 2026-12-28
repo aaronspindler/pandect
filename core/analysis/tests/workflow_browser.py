@@ -1071,7 +1071,9 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 claim.focus()
                 expect(claim).to_be_focused()
                 claim.press("Enter")
-                expect(page.get_by_text("tomorrow", exact=True).first).to_be_visible()
+                finding = page.get_by_role("article", name="tomorrow", exact=True)
+                expect(finding).to_be_visible()
+                expect(finding).to_be_focused()
                 page.get_by_role("link", name="Back to chronology").press("Enter")
                 expect(claim).to_be_focused()
                 original = page.locator(
