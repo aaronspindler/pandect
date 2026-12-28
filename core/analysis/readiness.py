@@ -16,6 +16,8 @@ from core.evidence.queries import scoped_evidence
 from core.evidence.types import CALL_KINDS, LOCATION_KINDS
 from core.models import AnalysisRun
 from core.parser_contract import MAX_AUDIO_SECONDS, MAX_BYTES
+from document.analysis.attachments import is_email
+from document.attachment_parser import visible_name
 from phone.models import CallEvidenceAttachment
 
 TEXT_OPERATIONS = {
@@ -195,6 +197,8 @@ def source_readiness(case, operation, choices):
     records = {}
     for kind in {x["kind"] for x in selected.values()}:
         fields = ["pk", "sha256", "is_archived"]
+        if operation == "email_attachments":
+            fields.append("original_filename")
         if kind == "audio":
             fields.append("byte_size")
         queryset = scoped_evidence(case, kind)
@@ -301,6 +305,9 @@ def source_readiness(case, operation, choices):
             state, blocking = "Source unavailable", True
         elif item.is_archived:
             state, blocking = "Archived source", True
+        elif operation == "email_attachments":
+            role = "Email" if is_email(kind, item) else "File to find"
+            state = f"{role} · {visible_name(item.original_filename)}"
         elif operation == "source_dependence" and kind in CALL_KINDS and not addition:
             state, blocking = "Choose a recording or supplied transcript", True
         elif operation in TEXT_OPERATIONS:

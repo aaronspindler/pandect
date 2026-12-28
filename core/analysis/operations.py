@@ -14,6 +14,7 @@ from core.analysis.source_dependence import MAX_ORIGINALS, compare_sources
 from core.evidence.types import COMMUNICATION_KINDS as COMMUNICATIONS
 from core.evidence.types import KINDS
 from core.evidence.types import LOCATION_KINDS as LOCATIONS
+from document.analysis import attachments
 from document.analysis import comparison as pdf_comparison
 from document.analysis import deterministic as documents
 from geo.analysis.deterministic import journey_claims, locations, movement
@@ -100,6 +101,11 @@ INPUT_GUIDANCE = {
         "can separately read PDF pages without a text layer. Inspect "
         "uncertain or skipped pages against the original. Office formats "
         "are unsupported."
+    ),
+    "email_attachments": (
+        "Choose one nonempty document, image or audio file up to 4 MiB and "
+        f"1–{attachments.MAX_EMAILS} .eml documents. Select up to 16 MiB in total. "
+        "Only named, direct Base64 attachments are checked. The comparison stays local."
     ),
     "document_comparison": (
         "Choose one saved text extraction from each of two unencrypted PDFs. "
@@ -212,6 +218,12 @@ OPERATIONS = {
     ),
     "native_text": Operation(
         "Extract document text", documents.native_text, ("document",), version="5"
+    ),
+    "email_attachments": Operation(
+        "Find a file in email attachments",
+        attachments.compare,
+        ("document", "image", "audio"),
+        context_required=True,
     ),
     "document_comparison": Operation(
         "Compare PDF text",
@@ -497,6 +509,9 @@ def get_operation(name):
 OPERATION_GROUPS = {
     "What is in these files?": {
         "native_text": "Read document and email text with page or line references.",
+        "email_attachments": (
+            "Compare the file’s size and SHA-256 with attachments, even after a rename."
+        ),
         "document_comparison": (
             "Choose two saved PDF text extractions to check wording and order "
             "against the original pages."

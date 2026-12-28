@@ -6,10 +6,12 @@ from django.urls import reverse
 from core.analysis.errors import AnalysisError
 from core.evidence.citation_navigation import citation_link
 from document.analysis.presentation import statement_cell
+from document.attachment_parser import visible_name
 from document.previews import inspect_document, preview_message
 from image.previews import marked_preview_region
 
 register = template.Library()
+register.filter("visible_email_text", visible_name)
 
 
 @register.simple_tag(takes_context=True)
@@ -33,6 +35,8 @@ def document_reader(context, item):
     query = request.GET.copy()
     query.pop("document_page", None)
     query.pop("statement_cell", None)
+    query.pop("email_part", None)
+    email_part = request.GET.get("email_part", "")
     result["first_page_url"] = f"?{query.urlencode()}#document-preview"
     result["page_fields"] = [
         (name, value) for name, values in query.lists() for value in values
@@ -46,7 +50,9 @@ def document_reader(context, item):
         result["page_error"] = True
         return result
     try:
-        parsed = inspect_document(item, actor_id=request.user.pk, page=number)
+        parsed = inspect_document(
+            item, actor_id=request.user.pk, page=number, inventory_only=bool(email_part)
+        )
     except AnalysisError as error:
         result["error"] = preview_message(error)
         result["page_error"] = error.code == "invalid_document_page"
@@ -56,6 +62,11 @@ def document_reader(context, item):
         }
         return result
     result |= {"preview": parsed, "number": number}
+    if parsed["format"] == "Email" and email_part:
+        result["email_part"] = email_part
+        result["missing_part"] = not any(
+            part["path"] == email_part for part in parsed["email_manifest"]["skipped"]
+        )
     if parsed["format"] == "PDF":
         if address := request.GET.get("statement_cell"):
             cell = statement_cell(context["case"], item, number, address)

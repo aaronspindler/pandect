@@ -214,6 +214,23 @@ ANALYSES = {
         ),
         "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
     },
+    "email_attachments": {
+        "label": "Find a file in email attachments",
+        "description": (
+            "Check which emails contain a file with the same size and SHA-256. "
+            "Open the cited part even when several attachments share a name."
+        ),
+        "example": (
+            "The receipt also appears as scan-7.csv. A second file called "
+            "receipt.csv has a different amount and fails the comparison."
+        ),
+        "setup": "Included. Choose one file and up to eight individual EML documents.",
+        "limit": (
+            "Only named, direct Base64 attachments up to 4 MiB qualify. "
+            "A match cannot establish who wrote or copied the file."
+        ),
+        "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
+    },
     "document_comparison": {
         "label": "Compare PDF text",
         "description": (

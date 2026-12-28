@@ -21,7 +21,7 @@ MESSAGES = {
 }
 
 
-def inspect_document(item, *, actor_id, page=1, render=False):
+def inspect_document(item, *, actor_id, page=1, render=False, inventory_only=False):
     with preview_slot(actor_id, item.case_id):
         content, _ = read_source(Source(str(item.pk), "document", item))
         parsed = run_parser(
@@ -31,6 +31,7 @@ def inspect_document(item, *, actor_id, page=1, render=False):
                 "page": page,
                 "render": render,
                 "email": is_email_filename(item.original_filename),
+                "inventory_only": inventory_only,
             },
         )
     if parsed.get("status") != "complete":

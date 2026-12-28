@@ -6,8 +6,13 @@
     <div class="original-text" tabindex="0" role="region" aria-label="Decoded document text">{{ preview.text }}</div>
   {% elif preview.format == 'Email' %}
     {% if preview.partial %}<p class="notice">{{ preview.coverage }}</p>{% endif %}
-    {% include 'document/email_manifest.html' with manifest=preview.email_manifest only %}
-    <div class="original-text" tabindex="0" role="region" aria-label="Decoded email text">{{ preview.text }}</div>
+    {% include 'document/email_manifest.html' with manifest=preview.email_manifest email_part=email_part only %}
+    {% if email_part %}
+      {% if missing_part %}<p class="notice">The cited part is unavailable in this inventory. Check the original email.</p>{% endif %}
+      <a class="record-link" href="{{ first_page_url }}">Read email text</a>
+    {% else %}
+      <div class="original-text" tabindex="0" role="region" aria-label="Decoded email text">{{ preview.text }}</div>
+    {% endif %}
   {% elif preview.format == 'PDF' %}
     <div class="document-page-controls">
     <nav class="actions" aria-label="Document pages">

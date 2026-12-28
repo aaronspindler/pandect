@@ -1,5 +1,6 @@
 """Assemble and page saved findings from authorized versions of their sources."""
 
+import re
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -445,7 +446,10 @@ class ResultReader:
             if source_id in self.source_map
         ]
         item["sources"] = links
-        if self.run.operation == "document_comparison" and not self.selection.focused:
+        if (
+            self.run.operation in {"document_comparison", "email_attachments"}
+            and not self.selection.focused
+        ):
             origin = f"{self.request.get_full_path()}#finding-link-{item['number']}"
             for link in links:
                 for key in ("url", "original_url"):
@@ -592,6 +596,13 @@ def citation_targets(
         None,
     )
     if source.kind == "document":
+        if operation == "email_attachments" and len(anchors) == 1:
+            path = anchors[0].get("email_part")
+            if isinstance(path, str) and re.fullmatch(
+                r"[1-9][0-9]{0,2}(?:\.[1-9][0-9]{0,2}){0,10}", path
+            ):
+                original_url += f"?email_part={path}#email-part-{path}"
+                url = original_url
         pages = {anchor["page"] for anchor in display_anchors if anchor.get("page")}
         if len(pages) == 1:
             original_url += f"?document_page={pages.pop()}#document-preview"

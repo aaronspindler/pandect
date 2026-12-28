@@ -35,6 +35,12 @@ def is_email_filename(filename):
 
 
 class _EmailMessage(EmailMessage):
+    @property
+    def encoded_body(self):
+        # Even get_payload(decode=False) may replace bytes using a declared
+        # charset. Strict transfer decoding needs the unmodified ASCII payload.
+        return self._payload
+
     def unclear_mime(self):
         return any(
             len(fields) > 1 or fields[0].defects
@@ -89,7 +95,7 @@ class _HTMLText(HTMLParser):
             self.chunks.append(data)
 
 
-def _inspect_parts(message):
+def inspect_parts(message):
     pending = [(message, (), False)]
     parts = defects = 0
     header_bytes = 0
@@ -205,12 +211,12 @@ def _text_body(part):
     return text, clean_decode
 
 
-def parse_email(content):
+def read_email(content):
     boundary = HEADER_END.search(content, 0, MAX_HEADER_BYTES + 4)
     if boundary is None:
         if len(content) > MAX_HEADER_BYTES:
             raise ParserFailure("email_header_limit")
-        return {"status": "unsupported", "reason": "email_headers_missing"}
+        return None
     if boundary.start() > MAX_HEADER_BYTES:
         raise ParserFailure("email_header_limit")
     try:
@@ -220,6 +226,20 @@ def parse_email(content):
     except RecursionError:
         raise ParserFailure("email_structure_limit") from None
 
+    return message if any(name in message for name in HEADERS) else None
+
+
+def parse_email(content, *, inventory_only=False):
+    message = read_email(content)
+    if message is None:
+        return {"status": "unsupported", "reason": "email_headers_missing"}
+    records, defects = inspect_parts(message)
+    body = message.get_body(preferencelist=("plain", "html"))
+    manifest, coverage = _manifest(message, records, body)
+    if inventory_only:
+        # A cited part stays reviewable even when the body exceeds the text limit.
+        return {"status": "complete", "format": "Email", "email_manifest": manifest}
+
     headers = []
     header_defects = False
     for name in HEADERS:
@@ -227,12 +247,6 @@ def parse_email(content):
         for field in fields:
             header_defects |= bool(field.defects)
             headers.append(f"{name}: {' '.join(str(field).split())}")
-    if not headers:
-        return {"status": "unsupported", "reason": "email_headers_missing"}
-
-    records, defects = _inspect_parts(message)
-    body = message.get_body(preferencelist=("plain", "html"))
-    manifest, coverage = _manifest(message, records, body)
     skipped = len(manifest["skipped"])
     body_format = "Unavailable"
     text = "\n".join(headers)

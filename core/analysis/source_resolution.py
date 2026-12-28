@@ -224,6 +224,22 @@ def resolve_inputs(
         cache=cache,
         check_transcripts=run.operation == "recording_comparison",
     )
+    if run.operation == "email_attachments" and cache.with_content:
+        from document.analysis.attachments import selected_files, verify_originals
+
+        try:
+            selected_files(sources)
+        except ValidationError as error:
+            if run._state.adding:
+                raise
+            raise AnalysisError(preparation_error_code(error)) from error
+        # Progress polling needs no file reads. The worker verifies the bytes
+        # during comparison and again under the publication lock.
+        if (run._state.adding and run.previous_run_id) or run.status in {
+            "complete",
+            "partial",
+        }:
+            verify_originals(sources)
     if run.operation == "document_comparison" and cache.with_content:
         from document.analysis.comparison import validate_selection
 

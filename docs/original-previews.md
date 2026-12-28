@@ -47,7 +47,12 @@ plain-text body and extracts literal text from an HTML-only body. The reader
 escapes the result and excludes attachment contents, links embedded as
 attributes and remote content. **Skipped email parts** lists omissions and
 **Raw email headers** shows selected claims, including repeated values.
-Both work without JavaScript. **Download original** preserves the entire email file.
+Both work without JavaScript. Links from an
+[attachment comparison](analysis-extraction.md#find-a-file-in-email-attachments)
+open the cited entry without decoding the message body. Choose **Read email text**
+for the normal preview. The inventory stays available even when the body
+exceeds the text limit. Direction controls appear as visible escapes.
+**Download original** preserves the entire email file.
 See [email extraction](analysis-extraction.md#email-extraction) for coverage.
 
 PDFs render local page images with Previous/Next navigation and a **Page number**

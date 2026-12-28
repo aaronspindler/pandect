@@ -49,6 +49,7 @@ _preview_queued = Counter()
 PARSER_MODULES = {
     "document": "document.parsers",
     "document_preview": "document.parsers",
+    "email_attachments": "document.attachment_parser",
     "image": "image.parsers",
     "ocr": "image.parsers",
     "plate_ocr": "image.analysis.plate_parser",

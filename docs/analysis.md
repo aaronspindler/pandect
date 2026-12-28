@@ -557,8 +557,10 @@ The source picker shows 25 sources per page and keeps selections during
 search and paging. It includes exact extractions and call additions.
 **Find evidence** checks eligible sources locally. When related search is
 enabled, it also sends the submitted query to Cloudflare AI Search unless you
-choose **Local only**. Check coverage and inspect the passage before choosing
-a source. Only the matching transcript, extraction version or address estimate
+choose **Local only**. The
+[email attachment comparison](analysis-extraction.md#find-a-file-in-email-attachments)
+always searches locally. Check coverage and inspect the passage before
+choosing a source. Only the matching transcript, extraction version or address estimate
 carries its excerpt and inspection link. A match on the original itself may
 also show other sources on that record under a separate heading. Related
 sources receive the same eligibility checks as local choices. The picker follows

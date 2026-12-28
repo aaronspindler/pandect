@@ -95,6 +95,16 @@ def verify_statement_reviews(items, saved):
 
 def present(operation, items, formatter):
     for item in items:
+        if operation == "email_attachments":
+            prioritize_measurements(
+                item,
+                "MIME part",
+                "Reported name",
+                "Name warning",
+                "Reported type",
+                "Transfer encoding",
+                "Decoded bytes",
+            )
         prioritize_measurements(item, "Coverage", "Status", "Reason")
         if layout := item.get("statement"):
             if not _statement_cells(layout):

@@ -457,6 +457,7 @@ def source_choices(
         "plate_ocr",
         "qr_codes",
         "image_similarity",
+        "email_attachments",
         "audio_metadata",
         "transcription",
     }:

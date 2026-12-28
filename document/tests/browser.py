@@ -137,6 +137,113 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
                 self.capture(page, capture, "email-forced")
                 self.assertEqual(remote, [])
 
+    def test_find_a_renamed_file_and_return_from_the_exact_email_part(self):
+        from document.tests.test_email_attachments import (
+            CHANGED,
+            ENCODED,
+            RECEIPT,
+            mail,
+        )
+
+        actor = self.make_user("attachment-editor")
+        CaseMembership.objects.create(case=self.case, user=actor, role="editor")
+        target = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Shop receipt",
+            file=ContentFile(RECEIPT, name="receipt.csv"),
+        )
+        content = mail(
+            ("scan-7.csv", CHANGED),
+            ("scan-7.csv", RECEIPT),
+            ("scan\u202e.csv.exe", RECEIPT),
+        )
+        before, ending = content.rsplit(ENCODED, 1)
+        content = before + b"!" + ENCODED + ending
+        DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Delivery confirmation",
+            file=ContentFile(content, name="delivery.eml"),
+        )
+        chooser = self.url("core:analysis:create", case_id=self.case.pk)
+        for engine, javascript in product(self.engines, (True, False)):
+            with (
+                self.subTest(engine=engine, javascript=javascript),
+                self.browser_page(engine, java_script_enabled=javascript) as (_, page),
+            ):
+                self.authenticate(page, actor)
+                capture = engine if javascript else f"{engine}-no-js"
+                page.goto(f"{chooser}?source=document:{target.pk}")
+                page.get_by_role(
+                    "link", name="Find a file in email attachments", exact=True
+                ).press("Enter")
+                receipt = page.get_by_role("checkbox", name="Shop receipt")
+                expect(receipt).to_be_checked()
+                self.capture(page, capture, "attachment-chooser")
+                start = page.get_by_role("button", name="Start analysis")
+                start.press("Enter")
+                expect(
+                    page.get_by_text(
+                        "Choose one file to find and 1–8 .eml documents."
+                    ).first
+                ).to_be_visible()
+                expect(receipt).to_be_checked()
+                page.get_by_role("checkbox", name="Delivery confirmation").press(
+                    "Space"
+                )
+                self.capture(page, capture, "attachment-selection-error")
+                start.press("Enter")
+                expect(
+                    page.get_by_role("button", name="Cancel processing")
+                ).to_be_visible()
+                self.db(process_run, urlsplit(page.url).path.rstrip("/").split("/")[-1])
+                if not javascript:
+                    page.get_by_role("link", name="Refresh status").press("Enter")
+                match = page.get_by_role("article", name="Matching attachment")
+                expect(match).to_be_visible(timeout=15000)
+                expect(match).to_contain_text("scan-7.csv")
+                expect(
+                    page.get_by_role("article", name="Different attachment")
+                ).to_contain_text("scan-7.csv")
+                withheld = page.get_by_role("article", name="Part withheld")
+                expect(withheld).to_contain_text("direction controls")
+                expect(withheld).to_contain_text("extensions")
+                expect(withheld).to_contain_text("Invalid or noncanonical Base64")
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+                    match.scroll_into_view_if_needed()
+                    self.assert_viewport_reflow(page, capture, f"attachment-{theme}")
+                page.emulate_media(forced_colors="active")
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+                self.capture(page, capture, "attachment-forced-zoom")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                match.get_by_role("link", name="Delivery confirmation · Part 3").press(
+                    "Enter"
+                )
+                part = page.locator('[id="email-part-3"]')
+                expect(part).to_be_visible()
+                expect(part).to_be_focused()
+                expect(part).to_contain_text("Cited part 3")
+                expect(part).to_contain_text("scan-7.csv")
+                expect(page.locator("#document-preview")).not_to_contain_text(
+                    "book,10.00"
+                )
+                self.capture(page, capture, "attachment-original")
+                page.get_by_role("link", name="Back to comparison").press("Enter")
+                expect(
+                    match.get_by_role("link", name="Matching attachment")
+                ).to_be_focused()
+                match.get_by_role("link", name="Shop receipt").press("Enter")
+                expect(page.get_by_text("book,10.00", exact=False)).to_be_visible()
+                page.get_by_role("link", name="Back to comparison").press("Enter")
+                expect(
+                    match.get_by_role("link", name="Matching attachment")
+                ).to_be_focused()
+
     def test_statement_cell_opens_exact_page_and_returns(self):
         source = DocumentEvidence.objects.create(
             case=self.case,

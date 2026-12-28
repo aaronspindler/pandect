@@ -9,6 +9,7 @@ calls have nothing to decode/transcribe; supplied transcripts remain independent
 | Operation | Supported input | Output and important limits |
 | --- | --- | --- |
 | Extract document text | UTF-8 with optional BOM, individual `.eml` files, or unencrypted PDF | Line/page anchors. UTF-8 BOM removal is recorded. PDF pages with usable text retain native text. Pages without native text are flagged for the separate OCR operation. Office formats are unsupported. |
+| [Find a file in email attachments](#find-a-file-in-email-attachments) | One file and 1–8 individual `.eml` Documents | Compare verified size and SHA-256 with named Base64 attachments. |
 | Inspect image metadata | JPEG and single-frame PNG | Decoded dimensions, raw EXIF/XMP, orientation, device/software claims, capture-time and GPS candidates. An absent timezone is left absent. Raw values stay available alongside interpretations. Multi-picture JPEGs inspect only the primary image with explicitly partial coverage. |
 | [Compare two images](#comparing-two-images) | Two retained JPEG or single-frame PNG originals | Exact byte match, possible visual reuse with outlined regions, or an inconclusive comparison. |
 | Inspect audio metadata | [Supported WAV or AAC-in-M4A recording](original-previews.md#recordings) | Decoded duration, sample rate, channels and codec. Includes numerical RMS and one-second digital-zero/full-scale sample observations. Supplied values remain separate, with discrepancies disclosed. |
@@ -214,6 +215,58 @@ for analysis. Mailboxes (`.mbox`, `.pst`) and Outlook `.msg` are unsupported.
 The isolated parser bounds originals to 16 MiB, top-level headers to 64 KiB,
 MIME structure to 128 parts and 12 levels, and decoded text to 2 MiB. The usual
 case settings govern any later AI analysis of the retained text.
+
+## Find a file in email attachments
+
+From **Case overview → Analyze evidence → Find a file in email attachments**,
+select one nonempty Document, Image or Audio file up to 4 MiB and one to
+eight `.eml` Documents in this case. An `.eml` Document always counts as an
+email. The source list shows the role and original filename beside each
+choice. The combined originals must fit within 16 MiB or the lower configured
+analysis limit. The source picker searches locally even when related search
+is enabled.
+
+Open the saved run to check each result. The email link opens the
+[cited inventory entry](original-previews.md#documents). Part numbers follow
+the original MIME structure, so two files called `receipt.csv` in the same
+email have separate citations. The other link opens the retained file.
+**Details** includes both original checksums, the parser version and the
+decoded digest when available. Review the reported name, type, encoding and
+decoded size alongside the outcome.
+
+- **Matching attachment** means that the decoded byte count and SHA-256 agree
+  with the verified file. A rename does not affect the comparison.
+- **Different attachment** means that the bytes differ, even if the names agree.
+- **Part withheld** gives the reason for skipping an entry. A damaged encoding,
+  conflicting headers or a missing name can prevent a comparison.
+  **Email withheld** means the message could not be inspected. The run shows
+  partial coverage and counts both kinds of omission. **No attachment listed**
+  means the inventory has no entry outside the selected message body.
+
+The [isolated parser](#resource-and-privacy-bounds) checks named, single-part
+attachments with an explicit type, attachment disposition and Base64 transfer
+encoding. It accepts a standalone part or a direct child of a
+`multipart/mixed` message. It allows line wrapping at up to 76 characters
+and checks the alphabet and canonical padding. It withholds empty payloads,
+parts over 4 MiB decoded, alternate bodies, nested parts and forwarded
+messages. Multiple file extensions are flagged and direction controls
+appear as escapes. The original preserves the reported headers. The
+[email structure limits](#email-extraction) also apply here.
+
+The worker verifies the selected originals again before saving one result.
+A timeout or interruption leaves no partial list of matches. **Run again**
+retains the earlier attempt. Changed, archived or unavailable sources block
+review. The comparison does not open attachment content, publish files,
+send results to hosted search or Evidence chat, or start further analysis.
+The saved report stays out of the search index, including after a case
+transfer. The installation's
+[private media storage](local-analysis.md) still supplies the originals.
+
+In the [synthetic receipt check](../document/tests/test_email_attachments.py),
+the same bytes matched as `receipt.csv` and `scan-7.csv`. Changing the amount
+produced two differences. The damaged fifth email had no attachment digest.
+Separate acquisitions remain visible. Matching bytes cannot establish
+authorship, authenticity, who copied a file, or independent corroboration.
 
 ## Compare PDF text
 

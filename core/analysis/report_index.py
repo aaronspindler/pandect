@@ -196,3 +196,15 @@ def measurements_v1(operation, metrics):
             label = V1_LABELS.get(key, key.replace("_", " "))
             lines.append(f"{label[0].upper()}{label[1:]}: {value}")
     return "\n".join(lines)
+
+
+def report_index_fields(result):
+    """Apply the same indexing policy on publication and case import."""
+    operation = result.run.operation
+    if operation == "email_attachments":
+        return None
+    metrics = result.data.get("metrics")
+    return {
+        "text": measurements_v1(operation, metrics),
+        "timing_values": timing_values_v1(operation, metrics),
+    }
