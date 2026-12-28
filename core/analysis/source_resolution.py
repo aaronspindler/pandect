@@ -19,7 +19,7 @@ from core.evidence.queries import active_at_cutoff, scoped_evidence, text_sha256
 from core.evidence.source_clocks import message_event_clock
 from core.evidence.types import CALL_KINDS, KINDS
 from core.models import AnalysisResult
-from core.storage import original_exists, private_file
+from core.storage import original_exists, private_file, verify_file_contents
 from phone.models import CallEvidenceAttachment
 
 
@@ -235,6 +235,21 @@ def resolve_inputs(
             raise AnalysisError(preparation_error_code(error)) from error
     if run.operation == "content_events" and cache.with_content:
         _check_claim_extractions(case, sources, cache.prior_results)
+    if run.operation == "droid_report" and cache.with_content:
+        from document.analysis.droid import selected_files
+
+        try:
+            selected_files(sources)
+        except ValidationError as error:
+            if run._state.adding:
+                raise
+            raise AnalysisError(preparation_error_code(error)) from error
+        if (run._state.adding and run.previous_run_id) or run.status in {
+            "complete",
+            "partial",
+        }:
+            for source in sources:
+                verify_file_contents(source.item, case.pk)
     if run.operation in PAIR_MESSAGE_OPERATIONS and any(
         source.kind == "text-message" and source.item.recipient_id is None
         for source in sources

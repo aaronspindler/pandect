@@ -8,6 +8,9 @@ It returns an unavailable page if storage cannot open the file. When a preview
 reports an integrity problem, ask the administrator to check the retained
 original and storage before relying on a downloaded copy.
 
+If an original has no preview, a supplier’s [DROID format report](analysis-extraction.md#check-file-formats-against-droid)
+can help distinguish an unsupported format from an uncertain identification.
+
 ## Images
 
 Open **Images** from the case sidebar or **Menu** to browse the private

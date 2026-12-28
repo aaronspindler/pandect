@@ -60,6 +60,88 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
             "core:evidence:detail", case_id=self.case.pk, kind=kind, evidence_id=item.pk
         )
 
+    def test_format_check_returns_to_the_matched_original(self):
+        from document.tests.test_droid import TIFF, claim, picture, report
+        from image.models import ImageEvidence
+
+        image = picture("TIFF")
+        scan = ImageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Parcel scan",
+            file=ContentFile(image, name="scan.jpg"),
+        )
+        data = report(
+            claim(1, image, TIFF, mismatch=True),
+            claim(2, b"unselected", TIFF, digest=""),
+        )
+        DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Format inventory",
+            file=ContentFile(data, name="inventory.csv"),
+        )
+        chooser = self.url("core:analysis:create", case_id=self.case.pk)
+        for engine, javascript in product(self.engines, (True, False)):
+            with (
+                self.subTest(engine=engine, javascript=javascript),
+                self.browser_page(engine, java_script_enabled=javascript) as (_, page),
+            ):
+                self.authenticate(page)
+                capture = engine if javascript else f"{engine}-no-js"
+                page.goto(f"{chooser}?source=image:{scan.pk}")
+                page.get_by_role(
+                    "link", name="Check file formats against DROID", exact=True
+                ).press("Enter")
+                expect(page.get_by_role("checkbox", name="Parcel scan")).to_be_checked()
+                page.get_by_role("checkbox", name="Format inventory").press("Space")
+                self.capture(page, capture, "droid-chooser")
+                page.get_by_role("button", name="Start analysis").press("Enter")
+                expect(
+                    page.get_by_role("button", name="Cancel processing")
+                ).to_be_visible()
+                self.db(process_run, urlsplit(page.url).path.rstrip("/").split("/")[-1])
+                if not javascript:
+                    page.get_by_role("link", name="Refresh status").press("Enter")
+                label = "No preview for reported format"
+                found = page.get_by_role("article", name=label)
+                expect(found).to_be_visible(timeout=15000)
+                expect(found.get_by_text("Tagged Image File Format")).to_be_visible()
+                expect(found).to_contain_text("mismatch")
+                expect(found.get_by_text("Signature", exact=True)).to_be_visible()
+                expect(found.get_by_text("jpg", exact=True)).to_be_visible()
+                unbound = page.get_by_role("article", name="Unbound row")
+                expect(unbound).to_contain_text("Missing or invalid checksum")
+                expect(unbound.get_by_role("link", name="Parcel scan")).to_have_count(0)
+                expect(page.locator('[href*="example.invalid"]')).to_have_count(0)
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+                    found.scroll_into_view_if_needed()
+                    self.assert_viewport_reflow(page, capture, f"droid-{theme}")
+                page.emulate_media(forced_colors="active")
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+                self.capture(page, capture, "droid-forced-zoom")
+                found.get_by_role("link", name="Parcel scan", exact=True).press("Enter")
+                expect(page.get_by_role("heading", level=1)).to_contain_text(
+                    "Parcel scan"
+                )
+                page.get_by_role("link", name="Back to comparison").press("Enter")
+                expect(found.get_by_role("link", name=label)).to_be_focused()
+                found.get_by_role("link", name=label).press("Enter")
+                expect(page.get_by_role("heading", level=1)).to_have_text(label)
+                self.capture(page, capture, "droid-focused")
+                page.get_by_role(
+                    "link", name="Format inventory", exact=True
+                ).first.press("Enter")
+                expect(page.get_by_role("heading", level=1)).to_contain_text(
+                    "Format inventory"
+                )
+                page.get_by_role("link", name="Back to finding").press("Enter")
+                expect(page.get_by_role("heading", level=1)).to_have_text(label)
+
     def test_email_inspection_uses_inert_keyboard_disclosures(self):
         from document.tests.test_email import manifest_email
 

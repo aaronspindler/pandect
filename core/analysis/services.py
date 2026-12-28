@@ -227,6 +227,7 @@ def start_run(
             or operation
             in {
                 "claim_comparison",
+                "droid_report",
                 "journey_claims",
                 "sighting_group",
                 "source_dependence",

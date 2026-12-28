@@ -198,6 +198,8 @@ def source_readiness(case, operation, choices):
         if kind == "audio":
             fields.append("byte_size")
         queryset = scoped_evidence(case, kind)
+        if operation == "droid_report":
+            fields.append("original_filename")
         if kind in {"text", "text-message"}:
             queryset = queryset.annotate(has_text=Q(body__regex=r"\S"))
         if kind in LOCATION_KINDS:
@@ -303,6 +305,11 @@ def source_readiness(case, operation, choices):
             state, blocking = "Archived source", True
         elif operation == "source_dependence" and kind in CALL_KINDS and not addition:
             state, blocking = "Choose a recording or supplied transcript", True
+        elif operation == "droid_report":
+            from document.analysis.droid import is_report
+
+            role = "DROID report" if is_report(kind, item) else "File to check"
+            state = f"{role} · {item.original_filename}"
         elif operation in TEXT_OPERATIONS:
             identity = (kind, entry["id"], entry.get("attachment_id"))
             has_text = (

@@ -95,6 +95,18 @@ def verify_statement_reviews(items, saved):
 
 def present(operation, items, formatter):
     for item in items:
+        if operation == "droid_report":
+            prioritize_measurements(
+                item,
+                "Reason",
+                "Pandect check",
+                "CSV line",
+                "DROID status",
+                "DROID method",
+                "Reported extension",
+                "Signature set version",
+                "Candidates",
+            )
         prioritize_measurements(item, "Coverage", "Status", "Reason")
         if layout := item.get("statement"):
             if not _statement_cells(layout):

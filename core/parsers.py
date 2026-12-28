@@ -48,6 +48,7 @@ _preview_cases = set()
 _preview_queued = Counter()
 PARSER_MODULES = {
     "document": "document.parsers",
+    "droid_report": "document.droid_parser",
     "document_preview": "document.parsers",
     "image": "image.parsers",
     "ocr": "image.parsers",

@@ -246,6 +246,10 @@ ERROR_MESSAGES = {
         "A selected source differs from the retained processing input. Review "
         "the source and start a new selection."
     ),
+    "unsupported_droid_report": (
+        "Check the UTF-8 DROID CSV. Use one row per file, the default columns, "
+        "up to four candidates per file and 128 rows. No comparison was saved."
+    ),
     "input_limit": "A selected file exceeds the size limit for this check.",
     "audio_duration_limit": "A recording exceeds the duration limit for this check.",
     "writing_evidence_changed": (

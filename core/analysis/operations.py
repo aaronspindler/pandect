@@ -16,6 +16,7 @@ from core.evidence.types import KINDS
 from core.evidence.types import LOCATION_KINDS as LOCATIONS
 from document.analysis import comparison as pdf_comparison
 from document.analysis import deterministic as documents
+from document.analysis import droid
 from geo.analysis.deterministic import journey_claims, locations, movement
 from geo.analysis.external import geocoding, geographic_context
 from image.analysis import ai as image_ai
@@ -106,6 +107,11 @@ INPUT_GUIDANCE = {
         f"Compare up to {passages.MAX_CHARACTERS:,} characters in total and up to "
         f"{pdf_comparison.MAX_TOKENS:,} words or numbers and "
         f"{pdf_comparison.MAX_PASSAGES} passages per PDF. Scans need separate review."
+    ),
+    "droid_report": (
+        "Choose one DROID .csv document (one row per file, up to 128 rows and "
+        f"512 KiB) and 1–{droid.MAX_ORIGINALS} other documents or images. "
+        "Match locally by size and SHA-256 or SHA-512. Up to 16 MiB together."
     ),
     "image_metadata": (
         "JPEG or PNG originals, up to 16 MiB. Metadata describes source "
@@ -219,6 +225,12 @@ OPERATIONS = {
         ("document",),
         context_required=True,
         max_text_characters=passages.MAX_CHARACTERS,
+    ),
+    "droid_report": Operation(
+        "Check file formats against DROID",
+        droid.compare,
+        ("document", "image"),
+        context_required=True,
     ),
     "image_metadata": Operation(
         "Inspect image metadata", image_metadata.image_metadata, ("image",), version="4"
@@ -500,6 +512,9 @@ OPERATION_GROUPS = {
         "document_comparison": (
             "Choose two saved PDF text extractions to check wording and order "
             "against the original pages."
+        ),
+        "droid_report": (
+            "Check whether a supplied format report helps explain a missing preview."
         ),
         "image_metadata": (
             "Compare decoded image properties with embedded metadata claims."

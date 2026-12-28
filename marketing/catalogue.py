@@ -231,6 +231,22 @@ ANALYSES = {
         ),
         "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
     },
+    "droid_report": {
+        "label": "Check file formats against DROID",
+        "description": (
+            "Compare a supplier’s format identifications with the checks "
+            "Pandect makes before showing a preview."
+        ),
+        "example": (
+            "A scan named .jpg has no preview. Its bytes match a DROID row "
+            "reporting TIFF, a format the image preview cannot show."
+        ),
+        "setup": "Included for one supplied DROID CSV and up to eight originals.",
+        "limit": (
+            "The size and a labelled SHA-256 or SHA-512 must match uniquely. "
+            "A mismatch cannot show intent or whether a file is safe."
+        ),
+    },
     "image_metadata": {
         "label": "Inspect an image’s recorded details",
         "description": (

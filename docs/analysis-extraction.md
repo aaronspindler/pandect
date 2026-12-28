@@ -10,6 +10,7 @@ calls have nothing to decode/transcribe; supplied transcripts remain independent
 | --- | --- | --- |
 | Extract document text | UTF-8 with optional BOM, individual `.eml` files, or unencrypted PDF | Line/page anchors. UTF-8 BOM removal is recorded. PDF pages with usable text retain native text. Pages without native text are flagged for the separate OCR operation. Office formats are unsupported. |
 | Inspect image metadata | JPEG and single-frame PNG | Decoded dimensions, raw EXIF/XMP, orientation, device/software claims, capture-time and GPS candidates. An absent timezone is left absent. Raw values stay available alongside interpretations. Multi-picture JPEGs inspect only the primary image with explicitly partial coverage. |
+| [Check file formats against DROID](#check-file-formats-against-droid) | One supplied CSV and one to eight other documents or images | Compare reported identifications with preview checks locally. Keep unmatched rows separate. |
 | [Compare two images](#comparing-two-images) | Two retained JPEG or single-frame PNG originals | Exact byte match, possible visual reuse with outlined regions, or an inconclusive comparison. |
 | Inspect audio metadata | [Supported WAV or AAC-in-M4A recording](original-previews.md#recordings) | Decoded duration, sample rate, channels and codec. Includes numerical RMS and one-second digital-zero/full-scale sample observations. Supplied values remain separate, with discrepancies disclosed. |
 | Read text in images | JPEG/PNG source or scanned PDF page, printed English | Candidate transcription with an exact source or one-based page reference. The model can miss or misread characters. |
@@ -123,6 +124,79 @@ the original cell view. All four now link to that purchase, covering a posted
 replacement, a partial refund, a duplicate and an amount conflict. None of
 the three unrelated lines on page 2 linked to it. These counts apply only
 to this fixture.
+
+## Check file formats against DROID
+
+When a scan has no preview, retain the supplier’s CSV as a Document. Choose
+**Analyze evidence → Check file formats against DROID**. Select that one
+`.csv` Document and one to eight other Documents or Images, up to 16 MiB
+together. Owners and editors can run the comparison. Viewers can read a saved
+result. Open a source to check its original or the cited CSV line and choose
+**Back to comparison** to resume. This report stays in Processing and its
+download. It creates no Findings, extracted passages or Evidence chat material.
+
+### What the report can explain
+
+A row needs a unique positive DROID ID, a File or Container entry, exact size
+and a labelled SHA-256 or SHA-512 that occurs once on each side. Pandect checks
+the retained SHA-256 before comparing like algorithms. Names can differ. A
+DROID ID identifies a row within the report only. A matching name, path, size
+or ID alone cannot establish a link. Repeated IDs, repeated checksums and
+identical selected copies leave ambiguous rows. Other unbound rows include
+folders, absent or malformed checksums, generic `HASH`, MD5 and SHA-1.
+Originals without a verified row remain visible, even for a header-only CSV.
+
+Read the DROID method, status, extension, mismatch flag, candidate names,
+versions, MIME types and PRONOM identifiers (PUIDs) as supplier claims. The
+comparison separates unfinished scans, unknowns, extension guesses, multiple
+candidates and conflicts with a local JPEG, PNG or PDF reading. A claim for
+one of those formats or the binary formats below also conflicts with a UTF-8
+text reading. Text subtypes such as XML can agree with that reading. Pandect
+never uses the report to select a decoder. It tries the existing image decode or
+document check without preparing an image or rendering PDF pages. It skips
+email structure. A successful check does not guarantee browser display.
+
+For an unsupported format, one completed signature or container identification
+with a name, PUID and a TIFF, GIF, BMP, WebP or ZIP MIME type can suggest why
+a preview is missing. This deliberately small list covers formats outside both
+preview profiles. A failed decode alone cannot distinguish damage from other
+problems. A match cannot authenticate the supplier. A mismatch cannot
+establish intent or safety. Names and bytes stay unchanged.
+
+In the [generated comparison](../document/tests/test_droid.py), three of
+four checks failed. DROID supplied a possible explanation for one, a TIFF
+named `scan.jpg`. A JPEG with the same name decoded successfully. A truncated
+JPEG and two competing identifications for a ZIP remained unresolved. This
+tests the interpretation of supplied rows, without measuring identification
+accuracy on real files.
+
+### CSV profile and recovery
+
+Use a UTF-8 CSV with the [default fields](https://github.com/digital-preservation/droid/blob/ed458a94d787a5f5b22ef435017f941a2ba511e9/droid-results/src/main/java/uk/gov/nationalarchives/droid/profile/WriterConstants.java#L52-L104),
+a [labelled hash](https://github.com/digital-preservation/droid/blob/ed458a94d787a5f5b22ef435017f941a2ba511e9/droid-export/src/main/java/uk/gov/nationalarchives/droid/export/ExportTask.java#L258-L284)
+and [one row per file](https://github.com/digital-preservation/droid/blob/ed458a94d787a5f5b22ef435017f941a2ba511e9/droid-results/src/main/java/uk/gov/nationalarchives/droid/profile/datawriter/ColumnBasedDataWriter.java#L132-L153).
+A BOM is optional. The first set of format columns has no suffix. Further
+sets use 1, 2 and 3. The standard export does not supply a signature-set
+version. A supplier may append a final `SIGNATURE_VERSION` column as a
+Pandect extension. Otherwise the version is unknown. The file modification
+date cannot date the scan. Pandect neither runs DROID nor downloads a
+[PRONOM](https://pronom.nationalarchives.gov.uk/about) signature set.
+
+The report limit is 512 KiB, 128 single-line data rows, four candidates per
+row and 160 printable characters per retained field. File paths and URIs are
+discarded from the comparison and never opened. No archive or embedded file
+is expanded. The picker and comparison work offline. The original CSV still
+follows the case’s usual [intake and processing rules](analysis.md#retained-processing),
+including separate extraction and configured services. Check those settings
+before uploading a sensitive export.
+
+Each [isolated parser](#resource-and-privacy-bounds) gets up to 20 seconds.
+An unsupported CSV or parser timeout publishes no comparison. For an
+incomplete export, retain the replacement separately and select it in a new
+comparison. For an interrupted worker, [confirm it stopped](background-tasks.md#failure-inspection-and-recovery)
+before retrying. Retry and publication recheck current permissions and the
+selected bytes. Missing, changed or archived inputs withhold the result and
+download.
 
 ## Reviewing image metadata and OCR
 

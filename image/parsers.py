@@ -82,7 +82,9 @@ def _gps(gps):
         return None
 
 
-def _image(content, *, prepare=False, orient=False, max_side=PREVIEW_MAX_SIDE):
+def _image(
+    content, *, prepare=False, orient=False, max_side=PREVIEW_MAX_SIDE, check_only=False
+):
     import PIL
     from PIL import ExifTags, Image, ImageOps
 
@@ -110,6 +112,8 @@ def _image(content, *, prepare=False, orient=False, max_side=PREVIEW_MAX_SIDE):
             "height": image.height,
             "mode": image.mode,
         }
+        if check_only:
+            return result
         if prepare:
             if orient:
                 image = ImageOps.exif_transpose(image)
@@ -204,5 +208,6 @@ def parse(operation, content, options):
         content,
         prepare=operation in {"image_preview", "ocr"},
         orient=operation == "image_preview",
+        check_only=operation == "image_preview" and options.get("check_only") is True,
         max_side=320 if options.get("thumbnail") is True else PREVIEW_MAX_SIDE,
     )

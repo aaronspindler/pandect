@@ -47,6 +47,7 @@ class ReprocessingTests(EvidenceViewTestMixin, TestCase):
                 "journey_claims",
                 "imessage_import",
                 "screenshot_messages",
+                "droid_report",
                 "document_comparison",
                 "transcription_comparison",
                 "recording_comparison",

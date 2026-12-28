@@ -445,7 +445,10 @@ class ResultReader:
             if source_id in self.source_map
         ]
         item["sources"] = links
-        if self.run.operation == "document_comparison" and not self.selection.focused:
+        if (
+            self.run.operation in {"document_comparison", "droid_report"}
+            and not self.selection.focused
+        ):
             origin = f"{self.request.get_full_path()}#finding-link-{item['number']}"
             for link in links:
                 for key in ("url", "original_url"):
