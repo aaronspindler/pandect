@@ -25,6 +25,84 @@ inference, entity resolution and extending the
 summary claim and reject suggestions without changing originals. Unavailable
 evidence cannot leak through retrieval or generated answers.
 
+## Which phone number should a reviewer open first?
+
+Keep the current [Repeated identifiers](analysis.md#repeated-identifiers)
+order. In the [offline trial](../core/analysis/tests/test_contact_frequency.py)
+for [#399](https://github.com/aaronspindler/pandect/issues/399),
+opening the least frequent number first helped at a reception desk and
+delayed useful comparisons in a repeat-visit file. Neither order recovered
+a link that the phone rule excluded.
+
+### What one comparison shows
+
+The fictional office register has twelve service slips. A separate filing
+key says which belong together. The trial checks pairs of slips, leaving
+each occurrence-to-person decision with its original reviewer.
+
+| Slips | Phone after removing formatting | Account label | Reported unit | Filing key |
+| --- | --- | --- | --- | --- |
+| A and B | Same reception line, 8/12 | Harbour, 4/12 | East, 2/12 versus West, 1/12 | Separate |
+| I and J | Same direct line, 2/12 | Harbour, 4/12 | Quay, 3/12 | Together |
+| I and K | Direct line, 2/12 versus new line, 1/12 | Harbour, 4/12 versus Harbr, 1/12 | Quay, 3/12 | Together |
+| D and L | Reception line, 8/12 versus missing | Gull, 2/12 | Missing versus East, 2/12 | Together |
+
+Counts include every selected, active slip in the current case in the
+denominator. A blank field contributes no match. The trial reads the saved
+phone findings, preserves the international prefix and compares the other
+two fields literally. It keeps each original and finding link. A known
+repeat import counts once only when the fixture's slip letter and original
+bytes agree. Identical contact fields alone never collapse two slips.
+
+### Coverage and effort
+
+Each selection of twelve slips has 66 possible pairs. The trial requires
+the same nonempty phone number. The current page lists the largest groups
+of originals first. For comparison the trial expands each group into
+pairs in slip order. The alternative starts with the fewest distinct slips
+sharing a number. The same identifier digest breaks ties in both orders.
+
+| Selection | Candidates | True pairs missed by either order | False leads in first ten, current | False leads in first ten, rare first |
+| --- | ---: | ---: | ---: | ---: |
+| Office | 29 | 3 of 4 | 10 | 9 |
+| Repeat visits | 13 | 1 of 11 | 0 | 3 |
+
+At the office I and J move from 29th to first. K's number changed and L's
+is absent. In the other register, five visits to one service file produce
+ten related pairs. Three rarer lines put relatives with separate files,
+a reassigned number and conflicting units ahead of those visits. Even an
+exact match on all three fields occurs across separate family files.
+
+Inspecting the slips in the first ten pairs required one group page in
+either register with the current order. Rare first required two at the
+office and four for visits. A keyboard replay in Chromium and WebKit
+opened the actual groups and checked each required passage. Median times
+over four runs per browser were 0.34–0.40 seconds in the current order,
+0.68–0.79 for the office alternative and 1.29–1.54 for the visits
+alternative. These measure navigation and rendering only. Machine load
+affects the times.
+
+Computing both orders together took five database queries per selection.
+Median times for eleven local calls to `compare` after extraction were
+25 milliseconds for the office and 29 for visits. A separate run with
+`tracemalloc` showed peak Python allocations below 200 KiB. The
+experiment covers twelve slips at a time. Each additional record on a
+shared line produces another pair for every earlier record on that line.
+
+A reimport can move a group up the current list. The distinct-slip count
+and tie order stayed fixed. Archiving a source removed the pair and
+changed the denominator. A second accessible case and an unselected slip
+did not affect either order. Access withdrawal blocked a fresh comparison
+and its source links. Accept, reject and unresolved decisions kept their
+reviewers and did not affect the trial.
+
+These examples are small. Ten pairs from one file are correlated, as are
+household labels and shared numbers. Frequency measures the selection and
+cannot establish identity, ownership or assignment at the time. There was
+no consistent gain to justify fitting weights or adding Splink. Revisit the
+order with independent filing keys and measured investigator reading time
+on representative, authorized samples before changing the workflow.
+
 ## Then: targeted specialist tools
 
 Visual or entity-linking additions to [sighting groups](analysis.md#sighting-groups)
