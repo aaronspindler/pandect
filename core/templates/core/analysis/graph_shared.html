@@ -1,8 +1,8 @@
 {% extends 'core/analysis/graph_groups.html' %}
 {% block title %}Shared originals · Investigation graph · {{ case.name }}{% endblock %}
 {% block graph_content %}
-<div class="graph-workspace">
-  <section class="graph-citations" aria-labelledby="shared-title">
+<div class="graph-workspace"{% if stale %} data-graph-unavailable{% endif %}>
+  <section class="graph-citations" aria-labelledby="shared-title" data-graph-page="{% firstof page.number groups.number %}">
     <h2 id="shared-title" tabindex="-1">Which originals do these findings share?</h2>
     {% if oversized or stale %}
       <p role="alert">{% if oversized %}Choose up to {{ limit }} findings.{% else %}A selected finding or its source is unavailable. Compare current findings again.{% endif %}</p>
@@ -16,7 +16,7 @@
       </div>
       <ul class="graph-groups" role="list">
         {% for group in groups %}
-        <li class="graph-group">
+        <li class="graph-group" data-graph-key="{{ group.pk }}">
           <h3 class="graph-original" id="shared-{{ forloop.counter }}">
             <small>{{ group.kind }}{% if group.attachment %} · {{ group.attachment }}{% endif %} · {{ group.pk|stringformat:'s'|slice:':8' }}</small>
             <span>{{ group.title }}</span>
@@ -52,7 +52,7 @@
         <fieldset class="analysis-sources" aria-describedby="shared-guidance">
           <legend>Findings{% if other_pages %} · {{ other_pages|length }} selected on other pages{% endif %}</legend>
           {% for row in rows %}
-            <div class="analysis-source-option">
+            <div class="analysis-source-option" data-graph-key="{{ row.pk }}">
               <label class="analysis-source-choice">
                 <input type="checkbox" name="chosen" value="{{ row.pk }}"{% if row.pk in chosen %} checked{% endif %}>
                 <span>

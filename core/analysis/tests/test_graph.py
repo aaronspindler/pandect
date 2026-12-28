@@ -1,7 +1,9 @@
 """The graph is a read-only view of currently verifiable finding references."""
 
+import re
 from base64 import b64decode
 from hashlib import sha256
+from html import unescape
 from io import BytesIO
 from unittest.mock import patch
 from uuid import uuid4
@@ -468,6 +470,22 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
         back = self.client.get(original.context["citation_back_url"])
         self.assertContains(back, "Characters 13–13")
         self.assertContains(back, "Back to shared originals")
+
+        # A live refresh can move the finding. Its next passage must use
+        # the new findings page even on the subsequent ordinary GET.
+        selected = self.groups()[0]["edges"][0]["url"]
+        self.publish(items=[self.items[0]] * FINDINGS_PER_PAGE)
+        moved = self.client.get(selected, headers={"X-Pandect-Live": "graph"})
+        self.assertEqual(moved.context["page"].number, 2)
+        pager = re.search(
+            r'href="(\?[^"]*passage_page=2[^"]*#cited-passages)"',
+            moved.content.decode(),
+        )
+        self.assertIsNotNone(pager)
+        passage = self.client.get(self.graph + unescape(pager[1]))
+        self.assertContains(passage, "Characters 13–13")
+        self.assertEqual(passage.context["page"].number, 2)
+        self.assertEqual(self.client.get(selected).status_code, 404)
 
     def test_attachment_checks_the_record_and_its_recording(self):
         owner = self.users["owner"]

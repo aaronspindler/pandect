@@ -72,7 +72,7 @@ def status(request, case_id):
         "queued": counts.get("queued", 0),
         "running": counts.get("running", 0),
         "active": active,
-        "versions": case.activity.versions(),
+        "versions": case.activity.live_versions(),
     }
     if chat := request.GET.get("chat"):
         try:

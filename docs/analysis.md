@@ -152,6 +152,20 @@ the original reader and show that their bytes were not checked in the graph.
 An unreadable or changed file leaves the saved citation visible with **Retry
 source**. Browsing starts no analysis or hosted search.
 
+With JavaScript, the graph checks for changes when the case updates or
+you return to the tab. A first result or a new link on an existing branch
+can appear in place. If the results would move or you are working in the
+source reader or comparison form, choose **Show updated results**. This
+checks the case again and follows the selected citation or focused original
+to its current page. Open checksum details and checked findings carry over.
+If graph refreshes pause after repeated failures, access checks continue
+through the case stream or a status poll. **Retry updates** resumes graph
+refreshes. Without JavaScript, follow a graph link or reload to check again.
+
+If the selected finding is superseded, its source is archived or the open
+group disappears, the graph clears the unavailable selection and explains
+the change. A change in case access clears the private page.
+
 #### Shared originals
 
 Open **Shared originals** and select two to 24 findings. **Previous** and

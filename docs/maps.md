@@ -58,6 +58,9 @@ POIs are editable investigator assertions, separate from evidence/contact
 addresses. Labels verify no residence, employment, ownership, or presence. POIs
 require coordinates, never trigger address lookups, and do not enter evidence
 analysis. They introduce no external service/inference route.
+The [investigation graph](analysis.md#investigation-graph) also lists them
+under **Places**. Adding, editing, reassigning or deleting a POI updates
+the case activity that the graph checks, including in air-gap mode.
 
 Diamond markers **P1**, **P2**, etc. match **Points of interest**. Popups show
 label/person and link to details; identical positions share a marker listing all

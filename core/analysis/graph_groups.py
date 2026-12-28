@@ -26,6 +26,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from cases.permissions import case_context
+from core.analysis import graph_live
 from core.analysis.errors import AnalysisError
 from core.evidence.queries import active_at_cutoff, scoped_evidence, text_sha256
 from core.evidence.source_clocks import attach_daily_message_clocks
@@ -629,6 +630,9 @@ def group_page(request, case, *, section, get_citations):
                 rows = rows.filter(transcript_day=context["day"]["day"])
                 if kind == MESSAGE:
                     rows = rows.defer("body")
+                page_no = graph_live.record_page_number(
+                    request, rows, PAGE_SIZE, timeline=kind
+                )
                 page = Paginator(rows, PAGE_SIZE).get_page(page_no)
                 records = _originals(case, kind, page, cited[kind], targets)
                 bundles = defaultdict(list)
@@ -641,6 +645,7 @@ def group_page(request, case, *, section, get_citations):
                 context["records"] = page
         else:
             rows = queries[key].order_by("pk")
+            page_no = graph_live.record_page_number(request, rows, PAGE_SIZE)
             if key == "poi":
                 context["pois"] = Paginator(rows, PAGE_SIZE).get_page(page_no)
             else:
@@ -666,4 +671,7 @@ def group_page(request, case, *, section, get_citations):
         )
         for row in page:
             row["origin"] = f"{origin}#record-{row['id']}"
-    return render(request, "core/analysis/graph_groups.html", context)
+    detail = context.get("records", context.get("pois"))
+    return render(
+        graph_live.at_page(request, detail), "core/analysis/graph_groups.html", context
+    )

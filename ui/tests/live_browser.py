@@ -1,6 +1,6 @@
 """Explicit browser journeys for progress fragments, using isolated PostgreSQL."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
 from unittest.mock import call, patch
 
@@ -10,8 +10,11 @@ from playwright.sync_api import expect
 
 from cases.models import Case, CaseMembership
 from config.tests.browser_base import BrowserTestCase
+from core.analysis.graph import FINDINGS_PER_PAGE
+from core.analysis.graph_groups import PAGE_SIZE
 from core.analysis.operations import OPERATIONS
 from core.analysis.services import start_run
+from core.analysis.tests.test_graph_live import publish as publish_graph_result
 from core.analysis.worker import process_run
 from core.case_search import cloudflare, lifecycle, material
 from core.case_search.tests.fixtures import CONFIG, indexed
@@ -22,7 +25,7 @@ from core.models import (
     HostedSearchSource,
 )
 from document.models import DocumentEvidence
-from geo.models import VehicleLocationEvidence, VehicleLocationImport
+from geo.models import PointOfInterest, VehicleLocationEvidence, VehicleLocationImport
 from geo.tests.testing import csv_content
 from geo.trip_jobs import process_trips
 from geo.trip_processing import prepare_case_trips
@@ -1280,3 +1283,381 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                             self.capture(page, engine, "mobile-filtered-people")
                         query.fill("")
                         expect(page).to_have_url(url)
+
+
+@override_settings(PANDECT_AIRGAP=True)
+class LiveGraphBrowserTests(BrowserTestCase):
+    artifact_subdirectory = "live-graph"
+
+    def setUp(self):
+        super().setUp()
+        self.owner = self.make_user("graph-owner")
+        self.viewer = self.make_user("graph-viewer")
+
+    def prepare(self, page, owner):
+        case = self.db(Case.objects.create, owner=self.owner, name="Two private tabs")
+        self.db(
+            CaseMembership.objects.create, case=case, user=self.viewer, role="viewer"
+        )
+        self.authenticate(page, self.viewer)
+        self.authenticate(owner, self.owner)
+        return case
+
+    def note(self, case, title):
+        return self.db(
+            TextEvidence.objects.create,
+            case=case,
+            uploaded_by=self.owner,
+            title=title,
+            body="Original wording.",
+        )
+
+    @contextmanager
+    def hold_update(self, page, url):
+        pending = []
+        page.route(url + "**", lambda route: pending.append(route), times=1)
+        with page.expect_request(
+            lambda req: req.headers.get("x-pandect-live") == "graph"
+        ):
+            page.evaluate("document.dispatchEvent(new Event('pandect:refresh'))")
+        yield
+        (route,) = pending
+        route.continue_()
+
+    def pause_graph(self, page, url):
+        page.route(url + "**", lambda route: route.fulfill(status=503), times=3)
+        for _ in range(3):
+            with page.expect_response(
+                lambda response: response.status == 503
+            ) as failed:
+                page.evaluate("document.dispatchEvent(new Event('pandect:refresh'))")
+            failed.value.finished()
+        expect(page.locator("[data-activity-message]")).to_contain_text(
+            "Automatic updates paused"
+        )
+
+    def test_reader_reconnect_late_result_archive_supersession_and_revocation(self):
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, use_event_source=True) as (_, page),
+                self.browser_page(engine) as (_, owner),
+            ):
+                case = self.prepare(page, owner)
+                first = self.note(case, "Private first account")
+                url = self.url("core:analysis:graph", case_id=case.pk)
+                page.add_init_script("""window.EventSource = class extends EventTarget {
+                    static OPEN=1;
+                    static CLOSED=2;
+                    constructor(url) {
+                        super();
+                        this.url=new URL(url,location.href).href;
+                        window.graphStream=this;
+                        queueMicrotask(()=>this.resume());
+                    }
+                    resume(){this.readyState=1;this.onopen?.();}
+                    close(){this.readyState=2;}
+                };""")
+                page.goto(url)
+                owner.goto(
+                    self.url(
+                        "core:evidence:detail",
+                        case_id=case.pk,
+                        kind="text",
+                        evidence_id=first.pk,
+                    )
+                )
+                graph = page.locator(".graph-workspace")
+                update = page.get_by_role("link", name="Show updated results")
+                notify = "window.graphStream.dispatchEvent(new Event('change'))"
+                self.db(publish_graph_result, case, first)
+                page.evaluate(notify)
+                expect(graph).to_contain_text(first.title)
+                self.db(publish_graph_result, case, first, additional=True)
+                page.evaluate(notify)
+                expect(graph).to_contain_text("2 citations on this page")
+                expect(update).to_be_hidden()
+                graph.locator(".graph-group a").first.press("Enter")
+                expect(page.locator("#citation")).to_be_focused()
+                graph.locator("details summary").press("Enter")
+                page.evaluate(
+                    "window.graphStream.readyState=0;window.graphStream.onerror()"
+                )
+                later = self.note(case, "Second account")
+                self.db(publish_graph_result, case, later, count=6)
+                page.evaluate("window.graphStream.resume()")
+                expect(update).to_be_visible()
+                expect(graph).not_to_contain_text(later.title)
+                self.capture(page, engine, "change-pending")
+                update.press("Enter")
+                expect(update).to_be_hidden()
+                expect(page.locator("#citation")).to_have_text(first.title)
+                expect(page.locator(".graph-reader details[open]")).to_have_count(1)
+                self.assertIn("page=2", page.url)
+                page.reload()
+                expect(page.locator("#citation")).to_have_text(first.title)
+                held = []
+
+                def delay(route, _request, held=held):
+                    held.append((route, route.fetch()))
+
+                page.route(url + "**", delay, times=1)
+                self.note(case, "A change in another branch")
+                with page.expect_request(
+                    lambda req: req.headers.get("x-pandect-live") == "graph"
+                ):
+                    page.evaluate(notify)
+                self.open_evidence_panel(owner, "more")
+                owner.get_by_role("button", name="Archive", exact=True).click()
+                expect(
+                    owner.get_by_role("status").filter(has_text="Evidence archived.")
+                ).to_be_visible()
+                page.evaluate(notify)
+                expect(page.locator("#citation")).to_have_count(0)
+                expect(
+                    page.get_by_role("link", name="Finding citations", exact=True)
+                ).to_be_focused()
+                expect(
+                    page.get_by_text(
+                        "This selection is no longer available.", exact=False
+                    )
+                ).to_be_visible()
+                ((route, response),) = held
+                route.fulfill(response=response)
+                expect(graph).not_to_contain_text(first.title)
+                self.assertNotIn("finding=", page.url)
+                graph.locator(".graph-group a").first.press("Enter")
+                expect(page.locator("#citation")).to_have_text(later.title)
+                self.db(publish_graph_result, case, later, count=0)
+                with self.hold_update(page, url):
+                    graph.get_by_role("link", name="Back to graph", exact=True).press(
+                        "Enter"
+                    )
+                    self.assertIn("#citation-", page.url)
+                expect(graph).to_contain_text("No current findings")
+                expect(
+                    page.get_by_role("link", name="Finding citations", exact=True)
+                ).to_be_focused()
+                expect(graph).not_to_contain_text(later.title)
+                self.assertNotIn("#citation-", page.url)
+                self.capture(page, engine, "withdrawn")
+                self.note(case, "Change during a service interruption")
+                self.pause_graph(page, url)
+                self.assertEqual(page.evaluate("window.graphStream.readyState"), 1)
+                member = self.db(
+                    CaseMembership.objects.get, case=case, user=self.viewer
+                )
+                owner.goto(
+                    self.url(
+                        "cases:membership_remove",
+                        case_id=case.pk,
+                        membership_id=member.pk,
+                    )
+                )
+                owner.get_by_role(
+                    "checkbox", name="I understand and want to continue."
+                ).check()
+                owner.get_by_role("button", name="Remove collaborator").click()
+                expect(
+                    owner.get_by_role("heading", name="Case settings")
+                ).to_be_visible()
+                page.evaluate(
+                    "window.graphStream.dispatchEvent(new Event('access-lost'))"
+                )
+                expect(
+                    page.get_by_role("heading", name="Your session or access changed")
+                ).to_be_focused()
+                expect(page.locator("body")).not_to_contain_text(case.name)
+                expect(graph).to_have_count(0)
+
+    def test_late_reset_keeps_the_new_comparison_choice(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                case = self.db(
+                    Case.objects.create, owner=self.owner, name="Changed choice"
+                )
+                self.authenticate(page, self.owner)
+                first = self.note(case, "Withdrawn choice")
+                second = self.note(case, "Available choice")
+                self.db(publish_graph_result, case, first)
+                self.db(publish_graph_result, case, second)
+                url = self.url("core:analysis:graph", case_id=case.pk)
+                page.goto(url + "?view=shared", wait_until="networkidle")
+                old = page.get_by_role("checkbox", name="Withdrawn choice")
+                current = page.get_by_role("checkbox", name="Available choice")
+                old.check()
+                self.db(publish_graph_result, case, first, count=0)
+                with self.hold_update(page, url):
+                    old.uncheck()
+                    current.check()
+                update = page.get_by_role("link", name="Show updated results")
+                expect(update).to_be_visible()
+                expect(current).to_be_checked()
+                update.press("Enter")
+                expect(update).to_be_hidden()
+                expect(old).to_have_count(0)
+                expect(current).to_be_checked()
+
+    def test_reordering_keeps_checked_findings_and_focused_original(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                case = self.db(
+                    Case.objects.create, owner=self.owner, name="Moved records"
+                )
+                self.authenticate(page, self.owner)
+                first = self.note(case, "My first choice")
+                self.db(publish_graph_result, case, first)
+                url = self.url("core:analysis:graph", case_id=case.pk)
+                page.goto(url + "?view=shared", wait_until="networkidle")
+                graph = page.locator(".graph-workspace")
+                update = page.get_by_role("link", name="Show updated results")
+                choice = graph.get_by_role(
+                    "checkbox", name="My first choice", exact=False
+                )
+                choice.check()
+                self.db(
+                    publish_graph_result,
+                    case,
+                    self.note(case, "Newer"),
+                    count=FINDINGS_PER_PAGE,
+                )
+                page.evaluate("document.dispatchEvent(new Event('pandect:refresh'))")
+                expect(update).to_be_visible()
+                expect(choice).to_be_checked()
+                update.press("Enter")
+                expect(graph).to_contain_text("1 selected on other pages")
+                expect(
+                    graph.locator('input[type="hidden"][name="chosen"]')
+                ).to_have_count(1)
+                graph.get_by_role("button", name="Next").press("Enter")
+                expect(choice).to_be_checked()
+
+                person = self.db(Person.objects.create, case=case, first_name="River")
+                places = [
+                    PointOfInterest(
+                        person=person, created_by=self.owner, latitude=1, longitude=2
+                    )
+                    for _ in range(PAGE_SIZE + 2)
+                ]
+                places.sort(key=lambda row: row.pk)
+                selected = places.pop()
+                self.db(selected.save)
+                page.goto(
+                    url + "?view=groups&section=places&group=poi",
+                    wait_until="networkidle",
+                )
+                link = graph.locator(f"#record-{selected.pk}")
+                link.focus()
+                self.db(PointOfInterest.objects.bulk_create, places)
+                page.evaluate("document.dispatchEvent(new Event('pandect:refresh'))")
+                expect(update).to_be_visible()
+                expect(link).to_be_focused()
+                update.press("Enter")
+                expect(update).to_be_hidden()
+                expect(link).to_be_focused()
+                self.assertIn("page=2", page.url)
+                self.assertIn("group=poi", page.url)
+                page.get_by_role("link", name="Group list", exact=True).press("Enter")
+                page.wait_for_load_state("networkidle")
+                expect(link).to_be_visible()
+                self.assertIn("page=2", page.url)
+                link.focus()
+
+                # A failed read retains the selection. The explicit update link
+                # must still work after automatic retries have paused.
+                self.db(
+                    PointOfInterest.objects.filter(pk=selected.pk).update, kind="work"
+                )
+                self.pause_graph(page, url)
+                expect(link).to_be_focused()
+                update.press("Enter")
+                expect(link).to_contain_text("Work · River")
+                expect(link).to_be_focused()
+                expect(update).to_be_hidden()
+
+    def test_polling_preserves_place_and_association_offline(self):
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, reduced_motion="reduce") as (_, page),
+                self.browser_page(engine) as (_, owner),
+            ):
+                case = self.prepare(page, owner)
+                page.emulate_media(color_scheme="dark")
+                people = [
+                    self.db(Person.objects.create, case=case, first_name=name)
+                    for name in ("River", "Brook")
+                ]
+                page.set_viewport_size({"width": 390, "height": 844})
+                url = self.url("core:analysis:graph", case_id=case.pk)
+                page.clock.install()
+                page.goto(url + "?view=list&section=places", wait_until="networkidle")
+                graph = page.locator(".graph-workspace")
+                owner.goto(
+                    self.url("geo:poi_create", case_id=case.pk)
+                    + "?person="
+                    + str(people[0].pk)
+                )
+                owner.get_by_label("POI type", exact=True).select_option("work")
+                owner.get_by_label("Latitude", exact=True).fill("43.65")
+                owner.get_by_label("Longitude", exact=True).fill("-79.39")
+                owner.get_by_role("button", name="Add POI", exact=True).click()
+                expect(
+                    owner.get_by_role("heading", name="Work · River")
+                ).to_be_visible()
+                page.clock.fast_forward(31000)
+                graph.get_by_role("link").filter(
+                    has_text="Person points of interest"
+                ).press("Enter")
+                page.wait_for_load_state("networkidle")
+                place = graph.locator('[id^="record-"]')
+                expect(place).to_contain_text("Work · River")
+                page.evaluate("document.documentElement.style.fontSize = '125%'")
+                place.focus()
+                place.scroll_into_view_if_needed()
+                for field, value, expected in (
+                    ("POI type", "home", "Home · River"),
+                    ("Person", str(people[1].pk), "Home · Brook"),
+                ):
+                    owner.get_by_role("link", name="Edit POI").click()
+                    owner.get_by_label(field, exact=True).select_option(value)
+                    owner.get_by_role("button", name="Save changes").click()
+                    expect(owner.get_by_role("heading", name=expected)).to_be_visible()
+                    page.clock.fast_forward(31000)
+                    expect(place).to_contain_text(expected)
+                    expect(place).to_be_focused()
+                    self.assertIn("group=poi", page.url)
+                    expect(place).to_be_in_viewport()
+                    self.assertEqual(
+                        page.evaluate("document.documentElement.style.fontSize"), "125%"
+                    )
+                self.capture(page, engine, "reassigned")
+                owner.locator("summary").filter(has_text="Record details").press(
+                    "Enter"
+                )
+                owner.get_by_role("link", name="Delete POI").click()
+                owner.get_by_role(
+                    "checkbox", name="I understand this permanently deletes this POI."
+                ).check()
+                owner.get_by_role("button", name="Permanently delete POI").click()
+                expect(
+                    owner.get_by_role("heading", name="Brook", exact=True)
+                ).to_be_visible()
+                page.clock.fast_forward(31000)
+                expect(place).to_have_count(0)
+                expect(
+                    page.get_by_role("link", name="Group list", exact=True)
+                ).to_be_focused()
+                expect(graph).not_to_contain_text("Brook")
+                self.assertNotIn("group=poi", page.url)
+
+                self.note(case, "Only access checks should continue")
+                self.pause_graph(page, url)
+                self.db(
+                    CaseMembership.objects.filter(case=case, user=self.viewer).delete
+                )
+                page.clock.fast_forward(31000)
+                expect(
+                    page.get_by_role("heading", name="Your session or access changed")
+                ).to_be_focused()
+                expect(graph).to_have_count(0)

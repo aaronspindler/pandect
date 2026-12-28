@@ -3,7 +3,7 @@
 {% block title %}Investigation graph · {{ case.name }}{% endblock %}
 {% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'core/investigation-graph.css' %}">{% endblock %}
 {% block content %}
-{% if citation_back_url %}<a class="back-link" href="{{ citation_back_url }}">{{ citation_back_label }}</a>{% endif %}
+{% if citation_back_url %}<a class="back-link" data-graph-back href="{{ citation_back_url }}">{{ citation_back_label }}</a>{% endif %}
 <header class="page-header">
   <h1>Investigation graph</h1>
   <a class="button button-secondary" href="{% url 'core:analysis:browse' case.pk %}">{% include 'ui/components/icon.html' with name='file-search' %}Browse findings</a>
@@ -15,13 +15,13 @@
   <a href="?view=shared">Shared originals</a>
 </nav>
 <div id="graph" data-workspace-region class="graph-workspace{% if reader %} graph-with-reader{% endif %}">
-  <section class="graph-citations" aria-labelledby="graph-heading">
+  <section class="graph-citations" aria-labelledby="graph-heading" data-graph-page="{{ page.number }}">
     <h2 id="graph-heading">Originals and findings</h2>
     {% if groups %}
     <p class="muted">Choose a finding to inspect its citation. Each branch leads back to one original.</p>
     <ul class="graph-groups" role="list">
     {% for group in groups %}
-      <li class="graph-group">
+      <li class="graph-group" data-graph-key="{{ group.record_id }}">
         <h3 id="original-{{ forloop.counter }}" class="graph-original{% if group.neighbor %} graph-selected{% endif %}">
           <small class="graph-kind">{% include 'core/evidence/type_icon.html' with kind=group.source_kind only %}{{ group.kind }}{% if group.attachment %} · {{ group.attachment }}{% endif %}</small>
           <span>{{ group.title }}</span>

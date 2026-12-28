@@ -14,8 +14,9 @@ from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.http import require_safe
 
-from cases.permissions import case_context, get_case
+from cases.permissions import case_context
 from config.access import product_login_required
+from core.analysis import graph_live
 from core.analysis.catalogue import (
     finding_queryset,
     raw_finding_item,
@@ -501,7 +502,10 @@ def _shared_originals(request, case):
 @product_login_required
 @require_safe
 def investigation_graph(request, case_id):
-    case = get_case(request.user, case_id)
+    return graph_live.render(request, case_id, _graph_page)
+
+
+def _graph_page(request, case):
     view = request.GET.get("view")
     if view in ("groups", "list"):
         section = request.GET.get("section", "conversations")
@@ -521,7 +525,10 @@ def investigation_graph(request, case_id):
     findings = _graph_findings(case)
     if view == "citation":
         findings = findings.filter(pk=_finding_id(selected or ""))
-    page = Paginator(findings, FINDINGS_PER_PAGE).get_page(request.GET.get("page"))
+    number = graph_live.finding_page_number(
+        request, findings, selected, FINDINGS_PER_PAGE
+    )
+    page = Paginator(findings, FINDINGS_PER_PAGE).get_page(number)
     groups = {}
     reader = None
     unavailable = 0
@@ -553,6 +560,7 @@ def investigation_graph(request, case_id):
                 (source.item, source.attachment),
                 {
                     "title": source.item.title,
+                    "record_id": (source.attachment or source.item).pk,
                     "kind": KIND_LABELS[source.kind],
                     "source_kind": source.kind,
                     "attachment": addition_label(source, run.operation),
@@ -596,7 +604,7 @@ def investigation_graph(request, case_id):
     if reader is None and (selected is not None or citation is not None):
         raise Http404
     return render(
-        request,
+        graph_live.at_page(request, page),
         "core/analysis/graph.html",
         case_context(case, request.user)
         | navigation

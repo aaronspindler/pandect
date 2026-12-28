@@ -119,7 +119,7 @@ def case_context(case, user):
     role = case_role(case, user)
     return {
         "case": case,
-        "case_activity_versions": case.activity.versions(),
+        "case_activity_versions": case.activity.live_versions(),
         "search_permitted": semantic_search_allowed(case),
         "search_question_ranking": bool(ranking.execution()),
         "case_role": role,

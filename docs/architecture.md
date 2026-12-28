@@ -283,6 +283,21 @@ a paused tab checks the session and case role using the activity endpoint
 without resuming progress requests. The ordinary status link remains available
 without JavaScript.
 
+The [investigation graph](analysis.md#investigation-graph) uses the same
+stream and polling fallback. A request with `X-Pandect-Live: graph` renders
+the current graph and reader together. The server rechecks the role and
+activity revisions after rendering. A concurrent write returns 409 for a
+fresh read. The optional `X-Pandect-Graph-Record` UUID locates a focused row
+only within the authorized group and day. The live revisions include the
+existing search counter, which advances with person point-of-interest
+writes. Permanent deletion inventory checks keep their own revision set.
+
+[Case access notifications](../cases/migrations/0023_case_access_events.py)
+wake the same listener on removal or a change of membership, a change of
+owner, suspension or deletion. The notification carries only the affected
+case UUID. Each connection checks its own current access before receiving an
+event. These triggers add no counters and perform no backfill.
+
 ## Session and access checks
 
 Private tabs outside the case workspace check a session marker on return through a dedicated

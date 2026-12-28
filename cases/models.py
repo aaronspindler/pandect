@@ -145,6 +145,11 @@ class CaseActivity(models.Model):
     def __str__(self):
         return f"Activity in case {self.case_id}"
 
+    def live_versions(self):
+        # The search revision includes person points of interest. Keep these
+        # UI invalidations separate from permanent deletion inventories.
+        return self.versions() | {"search": self.search}
+
     def versions(self):
         return {
             name: getattr(self, name)

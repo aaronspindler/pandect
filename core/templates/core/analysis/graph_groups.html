@@ -33,7 +33,7 @@
       {% for name,label in sections.items %}<a class="record-link" href="?view={{ view }}&amp;section={{ name }}#group-heading"{% if name == section %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
     </nav>
   </div>
-  <section class="graph-branches{% if view == 'list' %} graph-as-list{% endif %}" aria-labelledby="group-heading">
+  <section class="graph-branches{% if view == 'list' %} graph-as-list{% endif %}" aria-labelledby="group-heading" data-graph-page="{% firstof records.number pois.number days.number groups.number %}">
     {% if group %}
       <a class="back-link" href="{% querystring group=None day=None page=group_page %}#group-heading">Back to groups</a>
       <h2 id="group-heading" tabindex="-1" data-workspace-anchor-focus>{{ group.title }}</h2>
@@ -46,7 +46,7 @@
       {% if section == "unlinked" %}<p class="muted">Active records without a visible citation or a saved link to a person, place, vehicle or conversation.</p>{% endif %}
       <ul class="graph-branch-list" role="list">
       {% for row in groups %}
-        <li><a class="record-link" href="{% if section == 'people' %}{% citation_link row.url request.get_full_path case.pk 'Back to graph' %}{% else %}{% querystring group=row.key day=None page=None %}#group-heading{% endif %}">
+        <li data-graph-key="{{ row.key }}"><a class="record-link" href="{% if section == 'people' %}{% citation_link row.url request.get_full_path case.pk 'Back to graph' %}{% else %}{% querystring group=row.key day=None page=None %}#group-heading{% endif %}">
           <small>{{ row.label }}</small>
           <strong>{{ row.title }}</strong>
           <span>{% if row.key == 'poi' %}{{ row.total }} assertion{{ row.total|pluralize }}{% else %}{{ row.total }} original{{ row.total|pluralize }} · {{ row.cited }} cited{% endif %}</span>
@@ -60,7 +60,7 @@
       <p class="muted">Times use {{ zone }}. Calendar dates keep their reported day. Each original keeps its own clock.</p>
       <ul class="graph-branch-list" role="list">
       {% for row in days %}
-        <li><a class="record-link" href="{% querystring day=row.key page=None %}#day-heading">
+        <li data-graph-key="{{ row.key }}"><a class="record-link" href="{% querystring day=row.key page=None %}#day-heading">
           <strong>{% if row.day %}{{ row.day|date:"j M Y" }}{% else %}Unknown date{% endif %}</strong>
           <span>{{ row.total }} original{{ row.total|pluralize }} · {{ row.cited }} cited{% if message_group %} · {{ row.messages }} grouped message{{ row.messages|pluralize }}{% endif %}</span>
         </a></li>
@@ -106,7 +106,7 @@
     {% if pois %}
       <ul class="graph-branch-list" role="list">
         {% for poi in pois %}
-        <li><a class="record-link" href="{% url 'geo:poi_detail' case.pk poi.pk %}">
+        <li><a class="record-link" id="record-{{ poi.pk }}" href="{% url 'geo:poi_detail' case.pk poi.pk %}">
           <small>Investigator assertion · {{ poi.pk|stringformat:"s"|slice:":8" }}</small>
           <strong>{{ poi }}</strong>
           <span>{{ poi.latitude }}, {{ poi.longitude }}</span>

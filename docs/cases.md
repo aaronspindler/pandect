@@ -35,7 +35,11 @@ status or model permissions. See [maps](maps.md) for map coverage and privacy.
 
 Private pages are served without caching. Back and Forward recheck access
 before displaying a private page. When the workspace detects a session or role
-change, it clears the previous contents and offers **All cases**.
+change, it clears the previous contents and offers **All cases**. A connected
+case tab rechecks access as soon as the database commits a collaborator
+removal, role change, ownership change, suspension or deletion. A disconnected
+tab checks on the next successful poll or reconnection. Hidden tabs check
+when you return.
 
 ### Transfer a case
 

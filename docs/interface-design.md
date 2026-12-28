@@ -327,6 +327,11 @@ a finding is selected. Show the source reader beside the graph on wide screens
 and below it on narrow screens. **Back to graph** restores focus to the exact
 citation. Closing the preview returns to the finding in the compact graph.
 Keep graph controls and selection usable without scripts or color.
+Refresh counts and links together. Offer **Show updated results** before
+reordering populated branches or interrupting a review. Keep the open group,
+scroll position and focused original when it survives. If it disappears,
+announce the change and return focus from the removed content to the
+current graph tab.
 
 Start an available chat with an editable question box and three example questions
 for finding passages, ordering events and comparing accounts. Selecting an
