@@ -488,6 +488,14 @@ both. See
 
 ## Collaboration and request behavior
 
+[Follow-ups](cases.md#follow-ups) under Case records show the assignee, due
+date and current state. Keep the initial citations separate from proposed
+completion evidence. Return focus to the cited row and preserve earlier
+resolutions on reopening. Show unsaved changes separately from the current
+assignment if a colleague updates it during review. Earlier resolutions
+are read-only. Viewers can inspect sources and history.
+Only show resolution controls for an active assignment.
+
 Invitation and membership screens name the person, role, state, and recovery
 action. Keep acceptance after verification and show account-switching recovery
 when the email differs. Save role changes explicitly and confirm removals by name.

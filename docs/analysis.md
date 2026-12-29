@@ -40,6 +40,11 @@ entries still open the exact saved result. Ordinary extracted text remains
 searchable. Date mentions are available in **Chronology**, and inferred message
 groupings in **Conversations**.
 
+When a saved finding leaves a gap, owners and editors can choose
+**Start a follow-up** to [assign the check](cases.md#follow-ups). The
+follow-up cites the exact finding. Opening a proposal leaves the assignment
+and any finding review unchanged.
+
 **Character offsets** in a finding or saved example use the retained range.
 The first character starts at zero and the end is excluded. Offsets 0–7 refer
 to the first seven characters. The **Characters** label in exact search results
@@ -331,6 +336,10 @@ the result and download. Restoring an archived original can make the result
 available after verification. Start a new proposal to use newer comparisons.
 
 ## Evidence chat
+
+On a saved reply, **Start a follow-up from this original** opens a
+[case follow-up](cases.md#follow-ups) for an eligible cited original.
+The investigator confirms the gap and chooses who should check it.
 
 A verified owner or editor can ask a question when the Cloudflare destinations
 are configured and external services are enabled. Open **Evidence chat** in the

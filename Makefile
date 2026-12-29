@@ -17,6 +17,7 @@ BROWSER_GROUP_1 = \
 	core.evidence.tests.intake_browser \
 	core.evidence.tests.deletion_browser \
 	cases.tests.transfer_browser \
+	cases.tests.follow_up_browser \
 	marketing.tests.browser \
 	core.case_search.tests.browser \
 	core.evidence.tests.bulk_admin_browser \

@@ -1,0 +1,56 @@
+{% extends 'ui/base.html' %}
+{% load history_actors %}
+{% block title %}Follow-up · {{ case.name }}{% endblock %}
+{% block content %}
+<div class="page-content">
+  {% if resolving %}<a class="back-link" href="{{ detail_url }}">Back to follow-up</a>
+  {% else %}<a class="back-link" href="{% url 'cases:follow_ups' case.pk %}{% if resolved %}?status=resolved{% endif %}">Back to follow-ups</a>{% endif %}
+  <header class="page-header">
+    <div>
+      <p class="eyebrow">{% if resolving %}Review resolution{% else %}Follow-up{% endif %} · {{ task.get_gap_display }}</p>
+      <h1>{{ task.question }}</h1>
+      {% include 'cases/follow_up_status.html' with row=current %}
+    </div>
+    {% if entry != current and not conflict %}<a class="record-link" href="{{ detail_url }}">Current assignment</a>
+    {% elif can_edit and not resolving and not resolved and current.eligible and not conflict %}<a class="button button-primary" href="{% url 'cases:follow_up_resolve' case.pk task.pk %}">Resolve follow-up</a>{% endif %}
+  </header>
+  {% if conflict %}
+    <p class="error-summary" role="alert" tabindex="-1" data-error-summary>The follow-up or available evidence changed. <a href="{{ detail_url }}">Review the current assignment and sources</a> before saving.</p>
+  {% endif %}
+  <h2>Evidence for the gap</h2>
+  {% include 'cases/follow_up_sources.html' with rows=sources reviewing=resolving only %}
+  {% if resolving or completion or entry.status == 'resolved' %}
+    <h2 id="completion" tabindex="-1">{% if resolving %}Proposed completion evidence{% else %}Completion evidence{% endif %}{% if entry != current %} · Change {{ entry.number }}{% endif %}</h2>
+    {% if completion %}{% include 'cases/follow_up_sources.html' with rows=completion reviewing=resolving only %}
+    {% elif not resolving %}<p>No additional evidence cited.</p>{% endif %}
+    {% if resolving and not conflict %}
+    <div class="actions">
+      <a class="button button-secondary" href="{% url 'cases:follow_up_replacement' case.pk task.pk %}{% if completion %}?selection={{ request.GET.selection|urlencode }}{% endif %}">{% if completion %}Change completion evidence{% else %}Choose completion evidence{% endif %}</a>
+      {% if completion %}<a class="record-link" href="{% url 'cases:follow_up_resolve' case.pk task.pk %}">Clear selection</a>{% endif %}
+    </div>
+    {% endif %}
+  {% endif %}
+  {% if can_edit and entry == current or conflict %}
+    {% if not resolving and not conflict %}<h2>{% if resolved %}Reopen follow-up{% else %}Assignment{% endif %}</h2>{% endif %}
+    {% include 'cases/follow_up_form.html' %}
+  {% endif %}
+  {% if not resolving %}
+  <section class="content-section" aria-labelledby="history">
+    <h2 id="history">History</h2>
+    <ol class="record-list" reversed start="{{ history.0.number }}">
+      {% for row in history %}
+      <li class="record-row">
+        <div>
+          <strong>Change {{ row.number }} · {{ row.get_status_display }}</strong> · {{ row.actor|history_name:case }} ·
+          <time datetime="{{ row.created_at|date:'c' }}">{{ row.created_at|date:"j M Y, H:i T" }}</time>
+          <p>Assigned to {{ row.assignee|history_name:case }} · {% if row.due_on %}Due {{ row.due_on|date:'j M Y' }}{% else %}No due date{% endif %}</p>
+        </div>
+        {% if row.status == 'resolved' and row != entry %}<a class="record-link" href="?entry={{ row.number }}&amp;page={{ history.number }}#completion">Review change {{ row.number }}</a>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% include 'ui/components/pagination.html' with page=history label='Follow-up history' query=request.GET anchor='history' only %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

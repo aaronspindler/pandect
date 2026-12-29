@@ -1,6 +1,7 @@
 """Check the meaning and consistency of retained records before publication."""
 
 import hashlib
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.core.exceptions import ValidationError
@@ -123,6 +124,76 @@ def check_relationships(instances, relationships):
     _check_vehicle_locations(instances)
     _check_saved_chats(instances)
     _check_saved_analysis(instances)
+    _check_follow_ups(instances, relationships)
+
+
+def _check_follow_up_sources(instances, refs, when):
+    # Missing references are inventoried separately. Later edits and archival
+    # can make a historical version unavailable without invalidating the task.
+    if "result_id" in refs:
+        results = instances["core.analysisresult"]
+        key = record_uuid(refs["result_id"])
+        if key in results:
+            result = results[key]
+            if result.created_at > when or refs["item_index"] >= len(
+                result.data.get("items", ())
+            ):
+                raise GraphError("Invalid follow-up finding.")
+        return
+    for ref in refs:
+        kind, _, key = ref.partition(":")
+        originals = instances[typed_kind(kind)]
+        pk = record_uuid(key)
+        if pk in originals and originals[pk].created_at > when:
+            raise GraphError("Follow-up predates a cited original.")
+
+
+def _check_follow_ups(instances, relationships):
+    # A large transfer can stream changes in arbitrary order. Index the sequence
+    # on the existing disk-backed store, then validate one handoff at a time.
+    changes = instances["cases.followupchange"]
+    total = 0
+    for change in changes.values():
+        key = b"follow" + change.task_id.bytes + str(change.number).encode()
+        if key in relationships:
+            raise GraphError("Duplicate follow-up change.")
+        relationships[key] = change.pk.bytes
+        total += 1
+    for task in instances["cases.followup"].values():
+        if not task.question.strip() or not task.gap:
+            raise GraphError("Invalid follow-up question.")
+        prefix = b"follow" + task.pk.bytes
+        prior = None
+        number = 1
+        while pk := relationships.pop(prefix + str(number).encode(), None):
+            change = changes[UUID(bytes=pk)]
+            if (
+                not change.status
+                or (prior and change.created_at < prior.created_at)
+                or (change.status == "open" and change.sources)
+                or (
+                    change.status == "resolved"
+                    and (
+                        not prior
+                        or prior.status != "open"
+                        or change.assignee_id != prior.assignee_id
+                        or change.due_on != prior.due_on
+                    )
+                )
+            ):
+                raise GraphError("Invalid follow-up history.")
+            _check_follow_up_sources(
+                instances,
+                task.sources if number == 1 else change.sources,
+                change.created_at,
+            )
+            prior = change
+            total -= 1
+            number += 1
+        if not prior:
+            raise GraphError("Missing initial assignment.")
+    if total:
+        raise GraphError("Incomplete follow-up history.")
 
 
 def _check_instagram_pages(instances, relationships):

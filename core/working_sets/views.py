@@ -10,21 +10,19 @@ from django.db.models.functions import Lower
 from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
-from core.analysis.catalogue import raw_finding_item
 from core.analysis.errors import AnalysisError
-from core.analysis.important import finding_target
+from core.analysis.important import retained_finding_target
 from core.analysis.source_resolution import SourceResolutionCache
 from core.evidence.citation_navigation import citation_link
 from core.evidence.queries import active_at_cutoff, scoped_evidence
 from core.evidence.types import FILE_KINDS
 from core.important.navigation import page_number
 from core.important.services import evidence_target
-from core.models import AnalysisResult, SavedSelection
+from core.models import SavedSelection
 from phone.presentation import message_labels
 
 PER_PAGE = 20
@@ -66,26 +64,7 @@ def _target(case, member):
             title = message_labels(case, [item.pk]).get(item.pk)
         return evidence_target(case, kind, item, title=title)
 
-    index = member["item_index"]
-    if not 0 <= index <= 2**31 - 1:
-        raise Http404
-    result = get_object_or_404(
-        AnalysisResult.objects.select_related("run__previous_run")
-        .defer(
-            "data",
-            "provenance",
-            "run__previous_run__inputs",
-            "run__previous_run__parameters",
-        )
-        .annotate(item_index=Value(index), raw_item=raw_finding_item("data")),
-        case=case,
-        run__case=case,
-        pk=member["result_id"],
-    )
-    if not isinstance(result.raw_item, dict):
-        raise Http404
-    cache = SourceResolutionCache(case, active_only=True, through=timezone.now())
-    return finding_target(case, result, index, finding=result.raw_item, cache=cache)
+    return retained_finding_target(case, member["result_id"], member["item_index"])
 
 
 def _url(group, position=1):

@@ -1,0 +1,14 @@
+<ul class="record-list">
+{% for row in rows %}
+  <li class="record-row" id="{{ row.anchor }}" tabindex="-1" data-workspace-anchor-focus>
+    {% if row.target %}
+      <div>
+        <a class="record-link" href="{{ row.target.url }}"{% if reviewing %} target="_blank" rel="noopener"{% endif %}>{{ row.target.title }}{% if reviewing %} (opens in a new tab){% endif %}</a>
+        <small class="muted">{{ row.target.label }}{% if row.target.short_id %} · {{ row.target.short_id }}{% endif %}{% for qualifier in row.target.qualifiers %} · {{ qualifier }}{% endfor %}</small>
+      </div>
+    {% else %}
+      <div class="notice"><strong>Source unavailable</strong> · {{ row.key }}. The cited version may have changed, been archived or been removed.</div>
+    {% endif %}
+  </li>
+{% endfor %}
+</ul>

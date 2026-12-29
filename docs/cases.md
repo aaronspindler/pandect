@@ -116,6 +116,56 @@ existing case if it remains accessible. A case package is sensitive. Server
 expiry limits download and staging access. The package and recovery code you
 download remain usable until you dispose of them.
 
+### Follow-ups
+
+Open **Case overview → Case records → Follow-ups**. All current case members
+can review the list. Owners and editors can record a gap with **New follow-up**.
+
+1. Select up to 12 active originals, choose **Add selected sources**, then
+   **Review gap**. Search stays local. For a single intake record, choose
+   **More → Start a follow-up** on the original. From a saved finding, use
+   **Start a follow-up** to keep its exact result and item number. A cited
+   [Evidence chat reply](analysis.md#evidence-chat) can hand off its eligible
+   original without copying the answer.
+2. Name the check and choose **Missing material**, **Conflicting matches** or
+   **Unclear detail**. Choose a current, verified owner or editor and optionally
+   a due date. Check the sources and confirm the gap before creating the task.
+3. Open a follow-up to change the assignment or due date. **Open** includes
+   overdue work. **Overdue** shows open items past the due date in the
+   [case reporting timezone](#conversation-reporting-timezone), which defaults
+   to UTC. A deadline stays a date. Changing timezone can change today's list.
+4. Choose **Resolve follow-up**. Use **Choose completion evidence** to cite
+   replacement or newly collected originals, then review the proposed resolution.
+   Only **Confirm resolution** closes the task. **Reopen follow-up** keeps the
+   earlier decision and its citations under **History**. An earlier resolution
+   is read-only. Use **Current assignment** to return to the latest review.
+
+If the task or evidence changed while you were editing, **Your unsaved
+changes** keeps your proposal visible. Review the current assignment and
+sources before entering the change again. A change in the availability of
+completion evidence also requires fresh review before reopening.
+
+For example, two replies can refer to the same missing parent. Select both
+replies in one task and describe which message you need. A later import with
+that identifier is a candidate. Check its contents before citing it. Conflicting
+matches can remain open. A proposal, correction or import never assigns work
+or resolves a gap automatically.
+
+Every change records who made it, when, the assignee, the due date and the
+status. Each source link rechecks the case and saved reference. An unavailable
+version leaves a gap in coverage. An original selected by version stays
+unavailable after an edit or archive and restore. Cite a newly reviewed
+version separately. The task records the investigator's assessment of the
+selected scope. It cannot establish that a record never existed.
+
+Removing access also removes access to follow-up links. An open assignment to
+a former editor or imported investigator shows **Needs reassignment**. Choose
+a current owner or editor before resolving it. Transfers include the history
+and require a compatible destination. Imports check the order of changes,
+the date each retained source became available and the exact finding number.
+They never grant the assignee access.
+Follow-ups send no email or reminders.
+
 ### Working sets
 
 Open **Case overview → Case records → Working sets** or follow **Working sets**
@@ -262,7 +312,8 @@ execution settings.
 
 The case owner can select a named timezone in **Case settings → Conversation
 reporting**. It defines the day boundaries for every investigator
-using **Daily breakdown**. Counts use UTC until the owner chooses a timezone.
+using **Daily breakdown** and for [overdue follow-ups](#follow-ups). Both use UTC
+until the owner chooses a timezone.
 
 To analyze existing and future one-to-one conversations, the owner can enable
 **Automatically analyze daily conversations** when the message-session model

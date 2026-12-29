@@ -12,6 +12,7 @@ from .transfer_archive import MAX_MANIFEST, TransferError
 from .transfer_large_records import DiskRecords
 from .transfer_records import (
     BATCH,
+    HASH,
     PAIR,
     WRITTEN_ATTRIBUTION,
     GraphError,
@@ -124,7 +125,26 @@ def _snapshot_references(source):
                 yield "people.person", person
 
 
+def _follow_up_references(refs, *, opening):
+    from core.evidence.packet import MAX_EXHIBITS
+
+    if type(refs) is not dict or (opening and not refs) or len(refs) > MAX_EXHIBITS:
+        raise GraphError("Invalid follow-up scope.")
+    if opening and refs.keys() == {"result_id", "item_index"}:
+        yield from _working_set_references([refs])
+        return
+    for ref, version in refs.items():
+        if not isinstance(version, str) or not HASH.fullmatch(version):
+            raise GraphError("Invalid follow-up source version.")
+        kind, _, key = ref.partition(":")
+        yield typed_kind(kind), key
+
+
 def _typed_references(rows):
+    for task in rows.get("cases.followup", ()):
+        yield from _follow_up_references(task["sources"], opening=True)
+    for change in rows.get("cases.followupchange", ()):
+        yield from _follow_up_references(change["sources"], opening=False)
     for revision in rows.get("cases.briefrevision", ()):
         yield from _brief_references(revision)
     for label, kind_field, id_field in (

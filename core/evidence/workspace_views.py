@@ -10,7 +10,7 @@ from django.views.decorators.http import (
 )
 from django.views.decorators.vary import vary_on_headers
 
-from cases.permissions import case_context, get_case
+from cases.permissions import case_context, get_case, get_case_for_verified_user
 from config.access import product_login_required
 from core.analysis.catalogue import cited_original_range
 from core.analysis.errors import AnalysisError
@@ -19,6 +19,7 @@ from core.evidence.citation_navigation import citation_navigation_context
 from core.evidence.collection import collection_context, original_page
 from core.evidence.form_registry import TYPE_FIELDS
 from core.evidence.navigation import list_params, query_suffix, reader_location
+from core.evidence.packet import available_originals, packet_sources
 from core.evidence.queries import evidence_counts_by_type, get_evidence
 from core.evidence.responses import (
     file_download,
@@ -105,6 +106,21 @@ def evidence_list(request, case_id):
 @vary_on_headers("X-Pandect-Form")
 def detail(request, case_id, kind, evidence_id):
     case = get_case(request.user, case_id)
+    if "cited_version" in request.GET:
+        if kind not in KIND_LABELS:
+            raise Http404
+        version = request.GET["cited_version"]
+        refs = {f"{kind}:{evidence_id}": version}
+        available = len(version) == 64 and available_originals(case, refs)
+        case = get_case_for_verified_user(request.user.pk, case.pk)
+        if not available or not packet_sources(case, refs, active_only=True):
+            if origin := citation_navigation_context(request).get("citation_back_url"):
+                return redirect(origin)
+            return HttpResponse(
+                "This cited version is unavailable. Review the selected sources.",
+                status=409,
+                content_type="text/plain",
+            )
     item = get_evidence(
         case,
         kind,

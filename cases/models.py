@@ -80,6 +80,83 @@ class Case(models.Model):
         super().save(*args, **kwargs)
 
 
+class FollowUp(models.Model):
+    """The gap and original scope stay fixed across every handoff."""
+
+    class Gap(models.TextChoices):
+        MISSING = "missing", "Missing material"
+        CONFLICT = "conflict", "Conflicting matches"
+        UNCERTAIN = "uncertain", "Unclear detail"
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name="follow_ups")
+    question = models.CharField(max_length=200)
+    gap = models.CharField(max_length=10, choices=Gap)
+    sources = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(question__regex=r"\S")
+                & models.Q(gap__in=("missing", "conflict", "uncertain"))
+                & ~models.Q(sources={}),
+                name="case_follow_up_gap",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Follow-up {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError("A confirmed gap keeps its original scope.")
+        kwargs["force_insert"] = True
+        super().save(*args, **kwargs)
+
+
+class FollowUpChange(models.Model):
+    """Each entry attributes the full assignment and state to one investigator."""
+
+    class Status(models.TextChoices):
+        OPEN = "open", "Open"
+        RESOLVED = "resolved", "Resolved"
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    task = models.ForeignKey(FollowUp, on_delete=models.CASCADE, related_name="changes")
+    number = models.PositiveIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    assignee = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    due_on = models.DateField(null=True, blank=True)
+    status = models.CharField(max_length=8, choices=Status, default=Status.OPEN)
+    sources = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["task", "number"], name="case_follow_up_change_number"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(number__gte=1, status="open", sources={})
+                | models.Q(number__gte=2, status="resolved"),
+                name="case_follow_up_change_state",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Follow-up {self.task_id} · Change {self.number}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError("Save a new change to this follow-up.")
+        kwargs["force_insert"] = True
+        super().save(*args, **kwargs)
+
+
 class BriefRevision(models.Model):
     """A private investigator draft, optionally issued after disclosure review."""
 

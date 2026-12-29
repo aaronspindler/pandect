@@ -31,6 +31,7 @@
 <dt>Collaborators</dt>
 <dd>{{ collaborator_count }}</dd>
 </div>
+{% if follow_up_count %}<div><dt>Follow-ups</dt><dd>{{ follow_up_count }} · {{ follow_up_change_count }} history entries</dd></div>{% endif %}
 {% if brief_revision_count %}<div><dt>Case brief drafts and reviewed revisions</dt><dd>{{ brief_revision_count }}</dd></div>{% endif %}
 <div>
 <dt>Pending invitations</dt>

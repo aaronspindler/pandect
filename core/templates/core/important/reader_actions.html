@@ -8,6 +8,7 @@
   {% endif %}
 {% endif %}
 {% if can_edit and working_set_url %}<a class="button button-secondary" href="{{ working_set_url }}">Add to working set</a>{% endif %}
+{% if can_edit and follow_up_url %}<a class="button button-secondary" href="{{ follow_up_url }}">Start a follow-up</a>{% endif %}
 {% if can_edit and important_action_url and not important_status_only %}
   <form{% if important_live_collection %} data-collection-context="return_collection"{% endif %} action="{{ important_action_url }}" method="post">
     {% csrf_token %}

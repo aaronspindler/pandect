@@ -426,6 +426,7 @@ def validated_instances(graph):
             CALL_EVIDENCE
             | {
                 MESSAGE_GROUP,
+                "cases.followupchange",
                 TEXT_MESSAGE,
                 "phone.communicationcontext",
                 INSTAGRAM_SOURCE,

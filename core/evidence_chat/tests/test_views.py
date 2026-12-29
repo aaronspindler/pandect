@@ -547,6 +547,13 @@ class ChatViewTests(EvidenceViewTestMixin, TestCase):
         selected = self.client.get(unescape(handoff[1]))
         self.assertContains(selected, "Start a new brief")
         self.assertNotContains(selected, "A witness supplied the original.")
+        follow_up = re.search(
+            r'href="([^"]+)">Start a follow-up from this original</a>', response.text
+        )
+        self.assertIsNotNone(follow_up)
+        gap = self.client.get(unescape(follow_up[1]), follow=True)
+        self.assertContains(gap, "Create follow-up")
+        self.assertNotContains(gap, "A witness supplied the original.")
         match = re.search(r'href="([^"]+)" aria-label="Reference 1:', response.text)
         self.assertIsNotNone(match)
         original_url = unescape(match[1])

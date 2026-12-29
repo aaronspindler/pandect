@@ -20,6 +20,9 @@ case search** restores the query and filters from a quick match or the full
 results. This return opens local matches. Submit again to refresh
 related results. **Back to finding** and
 **Back to reply** return from cited originals to their referring screens.
+A [follow-up](cases.md#follow-ups) checks the selected version again when
+you open an original. If that version has changed or become unavailable,
+the saved link returns to the citation and its coverage notice.
 Marking an original important or opening its notes keeps the quoted text,
 document page, or recording interval when the citation supplies that location.
 Opening notes, marking an item or editing its details also preserves a
@@ -810,6 +813,9 @@ Deleting either source of a [date review](chronology.md#review-possible-event-da
 removes the dependent decision. An earlier decision stays historical.
 Passage author assignments follow the source through deletion. A retained
 assignment can block deletion of the person it identifies.
+The inventory identifies [follow-up](cases.md#follow-ups) citations to affected
+originals and findings, including completion evidence. The task and its history
+remain, with the affected citations unavailable.
 [Working sets](cases.md#working-sets) keep unavailable references after
 permanent deletion. The inventory includes each affected set and position,
 including those referring to findings on the deleted source.

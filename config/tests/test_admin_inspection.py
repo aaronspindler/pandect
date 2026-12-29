@@ -102,6 +102,8 @@ class AdminInspectionTests(TestCase):
             "accounts.HistoricalActor",  # Attribution in case readers
             "cases.BriefRevision",  # Case disclosure preview and history
             "cases.CaseMembership",  # Case inline
+            "cases.FollowUp",  # Confirmed gaps in Case records
+            "cases.FollowUpChange",  # Attributed follow-up history
             "cases.CaseTransfer",  # Private transfer status
             "cases.CaseTransferDeletion",  # Temporary deletion fence
             "cases.CaseTransferReceipt",  # Import receipt in Case overview

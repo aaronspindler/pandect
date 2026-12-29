@@ -1,9 +1,13 @@
 """Validate and present exact retained findings for case Important items."""
 
 from django.core.exceptions import ValidationError
+from django.db.models import Value
 from django.http import Http404
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
 
 from core.analysis.address_estimates import require_current_geocode_reviews
+from core.analysis.catalogue import raw_finding_item
 from core.analysis.errors import AnalysisError
 from core.analysis.findings import finding_row
 from core.analysis.navigation import retained_finding_url
@@ -17,6 +21,7 @@ from core.analysis.sightings import (
 )
 from core.analysis.source_resolution import SourceResolutionCache, resolve_inputs
 from core.evidence.types import KIND_LABELS
+from core.models import AnalysisResult
 from text.analysis.attributed_sources import (
     result_batches,
     verify_saved_membership,
@@ -40,6 +45,31 @@ def has_available_citations(operation, finding, source_map):
         and all(isinstance(key, str) and key in source_map for key in cited)
         and not unavailable_passage(operation, finding, source_map)
     )
+
+
+def retained_finding_target(case, result_id, index, *, check_files=True):
+    """Resolve one exact saved finding for case lists and follow-ups."""
+    if not 0 <= index <= 2**31 - 1:
+        raise Http404
+    result = get_object_or_404(
+        AnalysisResult.objects.select_related("run__previous_run")
+        .defer(
+            "data",
+            "provenance",
+            "run__previous_run__inputs",
+            "run__previous_run__parameters",
+        )
+        .annotate(item_index=Value(index), raw_item=raw_finding_item("data")),
+        case=case,
+        run__case=case,
+        pk=result_id,
+    )
+    if not isinstance(result.raw_item, dict):
+        raise Http404
+    cache = SourceResolutionCache(
+        case, active_only=True, through=timezone.now(), check_files=check_files
+    )
+    return finding_target(case, result, index, finding=result.raw_item, cache=cache)
 
 
 def finding_target(case, result, item_index, *, finding=None, cache=None):

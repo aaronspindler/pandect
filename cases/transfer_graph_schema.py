@@ -5,6 +5,10 @@ FIELDS = {
     "cases.case": (
         "id owner_id created_at name description updated_at reporting_timezone"
     ),
+    "cases.followup": "id case_id question gap sources",
+    "cases.followupchange": (
+        "id task_id number created_at actor_id assignee_id due_on status sources"
+    ),
     "cases.briefrevision": (
         "id case_id brief_id number author_id created_at reviewed_by_id reviewed_at "
         "title cutoff conclusion questions exhibits"

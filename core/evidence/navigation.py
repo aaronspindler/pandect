@@ -148,6 +148,8 @@ def reader_location(request, kind):
                 pass
         elif re.fullmatch(PASSAGE_PATTERN, passage):
             params["passage"] = passage
+    if re.fullmatch(r"[0-9a-f]{64}", request.GET.get("cited_version", "")):
+        params["cited_version"] = request.GET["cited_version"]
     token = request.GET.get("source_return", "")
     if token and len(token) <= 8192:
         params["source_return"] = token
