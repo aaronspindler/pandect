@@ -52,6 +52,105 @@ sessions](evidence.md#sessions-and-summaries) or [possible
 trips](analysis-locations.md#automatic-vehicle-trips) place events on the timeline.
 Upload times and extracted date strings cannot establish when an event occurred.
 
+## Compare times
+
+To check how far apart a call and a vehicle observation were, open **Daily
+timeline → Compare times**. The list keeps earlier comparisons. Owners and
+editors can choose **Browse document checks** and open **Extract document
+text** for a statement. Review the [reported
+transactions](analysis-extraction.md#reported-transactions) on a statement
+page and choose **Compare times** beside the line.
+
+1. Check up to six activity lines in that extraction. Set the display timezone
+   and an inclusive window from 0 to 1,440 minutes. Subtotals, balances and
+   other context lines are excluded.
+2. Choose one timed phone or FaceTime call, then one individual observation
+   from a current possible trip. Each picker lists 25 records per page.
+   **Filter by date** follows the comparison timezone. **All dates** lets
+   you compare across midnight. Each filter applies only to that picker.
+3. Review the original readings. **Previous source** and **Next source**
+   change the selected item. **Open selected source** shows the call, the
+   observation or the exact line on the original PDF. **Back to time
+   comparison** returns to that step. The [replay controls in
+   RedEye](https://github.com/cisagov/RedEye) inspired this navigation.
+4. **Save comparison** retains the selection, reviewer, method, window and
+   timezone. Viewers can reopen it and **Download comparison** as JSON.
+   A repeated save by the same reviewer reopens the existing comparison.
+   A changed selection needs another review.
+
+The interval runs from call start to observation, in either order. It uses
+elapsed time in UTC, including across clock changes. A call's calculated end,
+a vehicle's receipt time and a whole trip's endpoints cannot replace the selected
+readings. Equal times leave the order unresolved. An observation during a call
+cannot identify who was travelling or connect the two events.
+
+A statement's authorization and posting dates stay separate. Follow the
+statement lines in source order after the two timed records. Their position
+in the review says nothing about when they occurred within a day. Related
+purchases, replacements and refunds are never added together. The comparison
+uses no external service and starts no processing.
+
+**Coverage.** Only the selected pair is tested. Zero pairs within the window
+can coincide with missing telephone rows, a partial extraction or a large gap
+between samples. Review the import and the trip before drawing a conclusion.
+The picker uses the same verified groups of 2–64 observations as trip
+citations. Larger trips remain available in **Trips**. Untimed calls and
+unpublished import rows cannot supply a comparison clock.
+
+**History.** The original statement cells, call and exact trip generation
+remain linked. Pandect verifies the bytes of the extraction inputs and the two
+clocks' source files when present. They share a five-second verification budget.
+If verification is busy, retry. A changed or archived source, a missing page,
+a different highlighted cell, a newer successful equivalent extraction or a
+superseded trip leaves the reviewer and scope visible and withholds the readings
+and download. Refreshing trips preserves cited snapshots. A new generation or
+extraction needs a new selection. Permanent deletion includes dependent
+comparisons in its
+[review inventory](evidence.md#permanent-deletion). Case transfer checks the
+retained selection against its source versions before publication. This
+includes related statement pages and the ordered observations and endpoints
+of a current trip. Historical trip snapshots retain the readings saved at
+the time.
+
+### Timing checks
+
+In the [generated case](../core/evidence/tests/test_time_comparison.py), the
+09:02 UTC call lasts 11 minutes. The first sample at 09:07 is five minutes
+after its start. A four-minute window gives zero matches even when the
+telephone import held a row and the largest sampling gap was 22 minutes.
+The 13 December authorization, 14 December posting and 19 December refund
+cannot be placed relative to the evening call. A separate arithmetic control
+supplies noon at −05:00, 478 minutes after the morning call. The supported
+statement layout supplies no such time.
+
+### Van 7 clock test
+
+This [separate fictional trial](../core/evidence/tests/test_clock_readings.py)
+compares two clocks. It changes no case records. Two matching tests bracket
+the camera sighting. An investigator confirms that each pair refers to the
+same gate test. Both clocks report minutes at UTC+00:00 on 13 December 2026.
+
+| Purpose | Camera line and reading | Controller line and reading |
+| --- | --- | --- |
+| Before | 1 · 17:45 | 1 · 17:52 |
+| After | 4 · 18:08 | 3 · 18:15 |
+| Independent check | 3 · 18:01 | 2 · 18:08 |
+
+At the **recorded** 17:56 on camera line 2, the roster's 18:00 handover
+lies ahead. With a **proposed** seven-minute difference, 18:03 falls after it.
+The controller may also be wrong. Keep 17:56–18:03 unresolved between these
+two readings. It is neither a measured error bound nor evidence of a driver.
+
+The test withholds the alternative for a reset, drifting differences, a
+disagreeing or omitted check, a delayed receipt, ambiguous offset, date
+alone or too few independent pairs. The method borrows matched points from
+[Hootenanny](https://github.com/ngageoint/hootenanny/blob/master/docs/algorithms/RubberSheeting.asciidoc)
+and the distinction between offset and drift from
+[CISA’s clock check](https://github.com/cisagov/PNT-Integrity/blob/74d5770002e061c85fb88d9f0c14c82797f1714c/pnt_integrity/pnt_integrity/include/pnt_integrity/ClockBiasCheck.hpp).
+Run `uv run --locked python -m core.evidence.tests.test_clock_readings` for
+the exact line selections, source checksums and separate interpretation.
+There is no camera importer or automatic clock correction in this test.
+
 ## Recorded chronology and date references
 
 Open **Recorded chronology** to browse the individual timestamps across dates.

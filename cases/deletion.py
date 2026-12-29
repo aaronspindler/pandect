@@ -345,6 +345,11 @@ def outside_case(rows, case_id):
     if rows.exclude(**dict.fromkeys(paths, case_id)).exists():
         return True
     label = rows.model._meta.label_lower
+    if label == "core.timecomparison":
+        return rows.exclude(
+            Q(phone_call__case_id=case_id, facetime__isnull=True)
+            | Q(facetime__case_id=case_id, phone_call__isnull=True)
+        ).exists()
     if label == "text.writtenattribution":
         return _outside_written_sources(rows, "", case_id)
     if label == "phone.conversationmessagegroup":

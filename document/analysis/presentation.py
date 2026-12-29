@@ -4,7 +4,11 @@ from itertools import chain
 from uuid import UUID
 
 from core.analysis.presentation import group_by_source, prioritize_measurements
-from core.analysis.published import published_passages
+from core.analysis.published import (
+    latest_successful_run_id,
+    published_passages,
+    successful_results,
+)
 from core.analysis.sources import source_id
 from core.parser_contract import valid_region
 from document.analysis.transactions import add_transactions
@@ -77,6 +81,57 @@ def _verified_pages(saved):
     except AttributeError, IndexError, KeyError, TypeError, ValueError:
         pass
     return None
+
+
+def current_statement_results(case):
+    return successful_results(case).filter(
+        run__operation="native_text",
+        run__status__in=("complete", "partial"),
+        run_id=latest_successful_run_id(case, "run__equivalence_key"),
+    )
+
+
+def transaction_rows(result):
+    """Return activity with an exact line cell and a verified source page."""
+    saved = result.data["items"]
+    pages = _verified_pages(saved)
+    if not pages:
+        return {}
+    originals = {source["id"]: source for source in result.run.inputs}
+    rows = {}
+    for index, page in enumerate(pages):
+        if not (review := page.get("transactions")):
+            continue
+        values = page["values"]
+        (key,) = page["source_ids"]
+        source = originals[key]
+        number = values["Page"]
+        if (
+            source["kind"] != "document"
+            or source_id({"kind": "document", "id": source["evidence_id"]}) != key
+            or source["sha256"] != values["Input SHA-256"]
+            or values["Method"] != "Native text extraction"
+            or type(number) is not int
+            or not 1 <= number <= 100
+            or saved[index]["anchors"] != [{"source_id": key, "page": number}]
+        ):
+            return {}
+        for entry, cells in zip(
+            review["entries"], page["statement"]["rows"], strict=True
+        ):
+            if "context" not in entry and entry["kind"]:
+                rows[f"{index}.{entry['line_object']}"] = {
+                    "document_id": source["evidence_id"],
+                    "sha256": source["sha256"],
+                    "index": index,
+                    "page": number,
+                    "line_region": cells[0]["region"],
+                    "version": review["version"],
+                    "duplicate_document": review["duplicate_document"],
+                    "layout_issues": page["statement"]["issues"],
+                    **entry,
+                }
+    return rows
 
 
 def verify_statement_reviews(items, saved):

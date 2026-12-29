@@ -1,0 +1,19 @@
+{% extends 'ui/base.html' %}
+{% block title %}Choose statement lines · {{ case }}{% endblock %}
+{% block content %}
+<div class="form-layout">
+  <a class="back-link" href="{% url 'core:analysis:detail' case.pk result.run_id %}">Back to extraction</a>
+  <header class="page-header"><h1>Compare times</h1></header>
+  {% if has_rows %}
+    <p>These statement dates have no time of day. Only the call start and the trip observation can supply an interval.</p>
+    {% if result.run.status == 'partial' %}<p class="notice">The extraction covers part of the selected documents.</p>{% endif %}
+    <form method="get" novalidate>
+      {% include 'ui/components/form_fields.html' %}
+      <div class="form-actions">
+        <button class="button button-primary" type="submit">Choose a call</button>
+        <a class="button button-secondary" href="{% url 'core:evidence:time_comparisons' case.pk %}">Cancel</a>
+      </div>
+    </form>
+  {% else %}<p class="notice">There are no eligible transaction lines in this extraction. Check the statement and its saved review.</p>{% endif %}
+</div>
+{% endblock %}

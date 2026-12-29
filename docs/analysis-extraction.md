@@ -102,6 +102,10 @@ remain separate, even when the reference matches. Transfers, balances,
 subtotals, totals and invoices stay as context. An invoice alone cannot
 confirm payment. Pandect never adds these lines together.
 
+On an activity line, **[Compare times](chronology.md#compare-times)** opens
+a local review with a call start and an individual trip observation. Statement
+dates remain unsequenced within their day. Totals and balances stay on the page.
+
 To record a correction or reconciliation, **Mark important** on the saved
 page and **Add note** with the line number and reference. Open **Notes** there
 or under [Important items](cases.md#important-items) for dated decisions and

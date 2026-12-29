@@ -123,6 +123,113 @@ def check_relationships(instances, relationships):
     _check_vehicle_locations(instances)
     _check_saved_chats(instances)
     _check_saved_analysis(instances)
+    _check_time_comparisons(instances, relationships)
+
+
+def _check_time_comparisons(instances, relationships):
+    """Validate the same statement pages and current trip the reader requires."""
+    from core.evidence.time_comparison import digest
+    from document.analysis.presentation import transaction_rows
+
+    documents = instances["document.documentevidence"]
+    pending = 0
+    last_result_id, lines = None, None
+    for comparison in instances["core.timecomparison"].values():
+        try:
+            # Keep at most one rebuilt extraction, even for a large package.
+            if last_result_id != comparison.result_id:
+                lines = transaction_rows(comparison.result)
+                last_result_id = comparison.result_id
+            comparison.checked_readings(verified_rows=lines)
+        except (
+            ValidationError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            ValueError,
+            TypeError,
+        ):
+            raise GraphError(
+                "Invalid recorded time comparison in case package."
+            ) from None
+        trip = comparison.member.trip
+        generation = trip.generation
+        if (
+            generation.state.current_generation_id == generation.pk
+            and generation.state.revision == generation.revision
+        ):
+            relationships.setdefault(b"compared-trip" + trip.pk.bytes, b"")
+
+        checked = b"compared-result" + comparison.result_id.bytes
+        if checked in relationships:
+            continue
+        relationships[checked] = b""
+        for source in comparison.result.run.inputs:
+            if source.get("kind") != "document":
+                raise GraphError("Invalid source for a statement comparison.")
+            document_id = record_uuid(source.get("evidence_id"))
+            if document_id in documents and documents[document_id].sha256 != source.get(
+                "sha256"
+            ):
+                raise GraphError("The comparison cites another statement version.")
+        for row in lines.values():
+            if record_uuid(row["document_id"]) not in documents:  # Unavailable history.
+                continue
+            index = row["index"]
+            key = b"statement-page" + comparison.result_id.bytes + index.to_bytes(4)
+            if key not in relationships:
+                anchors = comparison.result.data["items"][index]["anchors"]
+                relationships[key] = digest(
+                    [row["document_id"], row["sha256"], anchors]
+                ).encode()
+                pending += 1
+    if last_result_id is not None:
+        _check_compared_trips(instances, relationships)
+    if not pending:
+        return
+    for passage in instances["core.extractedpassage"].values():
+        key = (
+            b"statement-page" + passage.result_id.bytes + passage.item_index.to_bytes(4)
+        )
+        if (required := relationships.pop(key, None)) is not None:
+            if (
+                passage.kind != "document"
+                or passage.attachment_id
+                or required
+                != digest(
+                    [str(passage.evidence_id), passage.evidence_sha256, passage.anchors]
+                ).encode()
+            ):
+                raise GraphError("The comparison cites a changed statement page.")
+            relationships[key] = b""  # A second passage for this page is ambiguous.
+            pending -= 1
+    if pending:
+        raise GraphError("A statement page cited by the comparison is missing.")
+
+
+def _check_compared_trips(instances, relationships):
+    """Keep at most one citation's worth of membership IDs per referenced trip."""
+    from geo.trip_citations import MAX_OBSERVATIONS, verified_inputs
+
+    members = instances["geo.vehicletripsource"]
+    for member in members.values():
+        key = b"compared-trip" + member.trip_id.bytes
+        ids = relationships.pop(key, None)
+        if ids is None:
+            continue
+        if ids.count(b" ") >= MAX_OBSERVATIONS:
+            raise GraphError("Too many observations in a compared trip.")
+        relationships[key] = ids + str(member.pk).encode() + b" "
+    for trip in instances["geo.vehicletrip"].values():
+        ids = relationships.pop(b"compared-trip" + trip.pk.bytes, None)
+        if ids is None:
+            continue
+        ordered = sorted(
+            (members[record_uuid(identifier.decode())] for identifier in ids.split()),
+            key=lambda member: member.ordinal,
+        )
+        if not verified_inputs(trip, ordered):
+            raise GraphError("A compared trip no longer matches its observations.")
 
 
 def _check_instagram_pages(instances, relationships):

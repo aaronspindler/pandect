@@ -140,3 +140,11 @@
   }
   .day-picker .field { display: block; }
 }
+.time-review { overflow-wrap: anywhere; }
+.time-review .actions { margin-block: 1rem; }
+.time-review [aria-current="step"] { background: var(--selected); box-shadow: inset .25rem 0 var(--accent); }
+.time-review .record-row { padding-inline: .75rem; }
+.time-review .record-row p { margin-block: .25rem; }
+@media (forced-colors: active) {
+  .time-review [aria-current="step"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}

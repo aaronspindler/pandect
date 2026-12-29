@@ -19,6 +19,7 @@ from .chat import (
     ChatTurn,
     EvidenceChat,
 )
+from .chronology import TimeComparison
 from .evidence import DeletionReview, Evidence, FileEvidence, PendingFileDeletion
 from .important import ImportantItem, ImportantNote
 from .relationships import NarrativeRelationship
@@ -45,6 +46,7 @@ __all__ = [
     "ChatSource",
     "ChatMatch",
     "SavedSelection",
+    "TimeComparison",
     "Evidence",
     "FileEvidence",
     "DeletionReview",

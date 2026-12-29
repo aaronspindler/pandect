@@ -2,7 +2,7 @@ from django.urls import path
 
 from audio.views import play as audio_play
 from audio.views import prepare_timeline
-from core.evidence import intake_views, record_views, workspace_views
+from core.evidence import comparison_views, intake_views, record_views, workspace_views
 from core.evidence.chronology import chronology
 from core.evidence.date_review import date_review
 from core.evidence.packet import packet_picker, packet_review
@@ -15,6 +15,21 @@ urlpatterns = [
     path("new/", intake_views.create, name="create"),
     path("bulk/", intake_views.bulk_create, name="bulk_create"),
     path("chronology/", chronology, name="chronology"),
+    path(
+        "chronology/comparisons/",
+        comparison_views.time_comparisons,
+        name="time_comparisons",
+    ),
+    path(
+        "chronology/compare/<uuid:result_id>/",
+        comparison_views.compare_times,
+        name="compare_times",
+    ),
+    path(
+        "chronology/comparisons/<uuid:comparison_id>/",
+        comparison_views.time_comparison,
+        name="time_comparison",
+    ),
     path(
         "chronology/<uuid:finding_id>/dates/",
         date_review,

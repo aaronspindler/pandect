@@ -121,6 +121,7 @@ class AdminInspectionTests(TestCase):
             "core.ChatRoutingApproval",  # Retained pre-Agent routing approval
             "core.DeletionReview",  # Evidence confirmation
             "core.PendingFileDeletion",  # File cleanup command
+            "core.TimeComparison",  # Attributed history in Chronology
             "core.TaskDelivery",  # Private worker diagnostics
             "geo.TripAddressAssessment",  # Case trip map and Processing review
             "geo.TripAddressAssessmentSource",  # Trip address source attribution

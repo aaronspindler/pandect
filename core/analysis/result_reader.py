@@ -34,7 +34,10 @@ from core.evidence.source_clocks import message_event_time, reported_message_day
 from core.evidence.types import KIND_LABELS
 from core.important.reader import reader_context
 from core.models import AnalysisArtifact, AnalysisResult, AnalysisReview
-from document.analysis.presentation import verify_statement_reviews
+from document.analysis.presentation import (
+    current_statement_results,
+    verify_statement_reviews,
+)
 from geo.address_assessments import add_candidate_address_checks
 from geo.analysis import presentation as geo_presentation
 from image.analysis.metadata import display_metadata
@@ -245,6 +248,12 @@ class ResultReader:
         ]
         if self.run.operation == "native_text":
             verify_statement_reviews(items, self.result.data.get("items", []))
+            if any(item.get("transactions") for item in items):
+                context["current_statement"] = (
+                    current_statement_results(self.case)
+                    .filter(pk=self.result.pk)
+                    .exists()
+                )
         if self.run.operation == "geocode_locations":
             _add_estimate_decisions(
                 self.case,

@@ -42,6 +42,7 @@ INVENTORY_LABELS = {
     "screenshotmessagesource": "Screenshot message region",
     "conversationmessagegroup": "Conversation match",
     "conversationmessagemembership": "Conversation match membership",
+    "timecomparison": "Recorded time comparison",
     "callevidenceattachment": "Retained call material",
     "callhistoryimport": "Call history import",
     "callhistoryrow": "Call import review row",

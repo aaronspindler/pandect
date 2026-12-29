@@ -808,6 +808,8 @@ sources), results, linked historical decisions, search text, files, and dependen
 runs disappear entirely; unrelated originals, people, vehicles, and analysis remain.
 Deleting either source of a [date review](chronology.md#review-possible-event-dates)
 removes the dependent decision. An earlier decision stays historical.
+Deleting a selected call, a cited trip member or the extraction's original
+also removes the [saved time comparison](chronology.md#compare-times).
 Passage author assignments follow the source through deletion. A retained
 assignment can block deletion of the person it identifies.
 [Working sets](cases.md#working-sets) keep unavailable references after

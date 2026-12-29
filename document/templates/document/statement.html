@@ -36,6 +36,7 @@
             <td role="cell">
               <span aria-hidden="true">Review</span>
               {% if entry.context %}{{ entry.context }}{% elif not entry.issues and not entry.comparisons %}Reported{% endif %}
+              {% if can_edit and current_statement and entry.kind and not entry.context %}<a class="record-link" href="{% url 'core:evidence:compare_times' case.pk result.pk %}?rows={{ item.index }}.{{ entry.line_object }}">Compare times<span class="visually-hidden"> for line {{ entry.line }}</span></a>{% endif %}
               {% for issue in entry.issues %}<div>{{ issue }}</div>{% endfor %}
               {% for reason,match in entry.comparisons.items %}
                 <div>{{ reason }}</div>

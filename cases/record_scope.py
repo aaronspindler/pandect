@@ -7,6 +7,14 @@ additional relationship to avoid affecting records outside that boundary.
 CASE_PATHS = {
     "core.analysisreportindex": ("result__case_id", "result__run__case_id"),
     "cases.case": ("pk",),
+    "core.timecomparison": (
+        "case_id",
+        "member__case_id",
+        "member__trip__case_id",
+        "member__input__case_id",
+        "result__case_id",
+        "result__run__case_id",
+    ),
     "text.eventdatereview": (
         "case_id",
         "result__case_id",

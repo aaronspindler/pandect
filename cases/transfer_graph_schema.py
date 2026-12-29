@@ -250,6 +250,10 @@ FIELDS = {
         "id case_id generation_id observation_id ordinal sha256 snapshot"
     ),
     "geo.vehicletripsource": "id case_id trip_id input_id ordinal gap_seconds",
+    "core.timecomparison": (
+        "id case_id reviewed_by_id created_at phone_call_id facetime_id member_id "
+        "result_id rows timezone window_minutes version fingerprint"
+    ),
     "geo.tripaddressassessment": (
         "id case_id lookup_id finding_index method_version register_revision "
         "outcome reason position attribution details retry_attempted_at "
