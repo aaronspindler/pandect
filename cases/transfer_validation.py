@@ -3,6 +3,9 @@
 from collections import OrderedDict
 from contextlib import nullcontext
 from datetime import datetime
+from hashlib import sha256
+from time import monotonic
+from types import SimpleNamespace
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -10,6 +13,8 @@ from django.utils.functional import SimpleLazyObject
 from django.utils.timezone import is_naive
 
 from core.analysis.errors import AnalysisError
+from core.evidence.types import FILE_KINDS, KINDS
+from core.storage import canonical_bytes
 
 from .transfer_archive import MAX_FILES, MAX_MANIFEST, MAX_RECORDS, TransferError
 from .transfer_attribution import actor_records
@@ -38,6 +43,9 @@ from .transfer_records import (
 from .transfer_references import missing_references, reference_list
 
 RELATED_RECORD_CACHE_BYTES = 2 * MAX_MANIFEST
+MAX_REFERENCE_FILES = 128
+MAX_REFERENCE_BYTES = 256 * 1024**2
+REFERENCE_SECONDS = 45
 
 
 def validate_data(value, depth=0):
@@ -444,8 +452,117 @@ def validate(graph):
     return graph
 
 
+def _comparison_sources(run, result, originals):
+    """Bind replay to the same original acquisitions and method version."""
+    from core.analysis.sources import Source, source_id
+    from document.analysis.attachments import MAX_EMAILS
+
+    inputs = run["inputs"]
+    if (
+        not 2 <= len(inputs) <= MAX_EMAILS + 1
+        or run["method_version"] != "1"
+        or run["external_processing"]
+        or result["provenance"]
+        != {
+            "source_inputs": inputs,
+            "operation": run["operation"],
+            "method_version": "1",
+            "external_processing": False,
+        }
+        or result["data"]["outcome"] != run["status"]
+        or len({entry["id"] for entry in inputs}) != len(inputs)
+    ):
+        raise GraphError("Invalid attachment comparison history.")
+    sources = []
+    for entry in inputs:
+        pk = record_uuid(entry["evidence_id"])
+        kind = entry["kind"]
+        if (
+            kind not in FILE_KINDS
+            or any(
+                entry.get(k) is not None
+                for k in (
+                    "result_id",
+                    "attachment_id",
+                    "geocode_candidate",
+                    "review_id",
+                )
+            )
+            or entry["id"] != source_id({"kind": kind, "id": pk})
+        ):
+            raise GraphError("Invalid attachment comparison citation.")
+        original = originals[kind].get(str(pk))
+        if original is None:
+            continue  # Missing originals keep the whole result unavailable.
+        if entry["sha256"] != original["sha256"]:
+            raise GraphError("The original does not match its citation.")
+        sources.append(Source(entry["id"], kind, SimpleNamespace(**original)))
+    return sources if len(sources) == len(inputs) else []
+
+
+def _check_attachment_reports(records, runs, results, open_file):
+    """Repeat a distinct local selection only once per import attempt."""
+    from document.analysis.attachments import compare
+
+    originals = {}
+    for kind in FILE_KINDS:
+        rows = records.get(KINDS[kind]._meta.label_lower, {})
+        originals[kind] = (
+            rows
+            if isinstance(records, DiskRecords)
+            else {row["id"]: row for row in rows}
+        )
+    verified = {}
+    count = size = 0
+    remaining = REFERENCE_SECONDS
+
+    def read(source):
+        if monotonic() >= deadline:
+            raise TransferError("reference_limit")
+        with open_file(source.item.file) as handle:
+            raw = handle.read(source.item.byte_size + 1)
+        if (
+            len(raw) != source.item.byte_size
+            or sha256(raw).hexdigest() != source.item.sha256
+        ):
+            raise GraphError("The original does not match its citation.")
+        if monotonic() >= deadline:
+            raise TransferError("reference_limit")
+        return raw, source.item.sha256
+
+    for result in results:
+        run = runs.get(result["run_id"])
+        operation = run["operation"]
+        if operation != "email_attachments":
+            continue
+        started = monotonic()
+        deadline = started + remaining
+        sources = _comparison_sources(run, result, originals)
+        if sources:
+            parameters = run["parameters"]
+            key = sha256(
+                canonical_bytes([operation, run["inputs"], parameters])
+            ).digest()
+            if key not in verified:
+                count += len(sources)
+                size += sum(source.item.byte_size for source in sources)
+                if count > MAX_REFERENCE_FILES or size > MAX_REFERENCE_BYTES:
+                    raise TransferError("reference_limit")
+                expected = compare(
+                    sources, parameters, read=read, report_progress=lambda _: None
+                )
+                verified[key] = sha256(canonical_bytes(expected)).digest()
+            if sha256(canonical_bytes(result["data"])).digest() != verified[key]:
+                raise GraphError(
+                    "The attachment comparison does not match its originals."
+                )
+        remaining -= monotonic() - started
+        if remaining <= 0:
+            raise TransferError("reference_limit")
+
+
 def validate_files(graph, open_file):
-    """Validate profiles of opaque retained artifacts after archive byte checks."""
+    """Check retained artifacts and attachment reports against staged originals."""
     import base64
     from io import BytesIO
 
@@ -455,12 +572,31 @@ def validate_files(graph, open_file):
 
     records = graph["records"]
     artifacts = records.get(ARTIFACT, ())
-    if not artifacts:
+    runs = records.get("core.analysisrun", ())
+    reviews = any(r["operation"] == "email_attachments" for r in runs)
+    if not artifacts and not reviews:
         return
-    runs = records["core.analysisrun"]
-    results = records["core.analysisresult"]
+    results = records.get("core.analysisresult", ())
     if not isinstance(records, DiskRecords):
         runs = {row["id"]: row for row in runs}
+    if reviews:
+        try:
+            _check_attachment_reports(records, runs, results, open_file)
+        except GraphError, TransferError:
+            raise
+        except (
+            AnalysisError,
+            AttributeError,
+            KeyError,
+            OSError,
+            TypeError,
+            ValueError,
+            ValidationError,
+        ):
+            raise GraphError("Cannot verify the attachment comparison.") from None
+    if not artifacts:
+        return
+    if not isinstance(records, DiskRecords):
         results = {row["id"]: row for row in results}
 
     for artifact in artifacts:

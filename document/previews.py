@@ -1,7 +1,11 @@
 """Transient original-file inspection; no result or derivative is retained."""
 
+from django.http import Http404
+
+from cases.permissions import get_case_for_verified_user
 from core.analysis.errors import AnalysisError
 from core.analysis.sources import Source
+from core.evidence.queries import scoped_evidence
 from core.parsers import PREVIEW_BUSY_MESSAGE, preview_slot, read_source, run_parser
 from document.email_parser import is_email_filename
 
@@ -21,19 +25,39 @@ MESSAGES = {
 }
 
 
-def inspect_document(item, *, actor_id, page=1, render=False, inventory_only=False):
-    with preview_slot(actor_id, item.case_id):
-        content, _ = read_source(Source(str(item.pk), "document", item))
-        parsed = run_parser(
-            "document_preview",
-            content,
-            options={
-                "page": page,
-                "render": render,
-                "email": is_email_filename(item.original_filename),
-                "inventory_only": inventory_only,
-            },
+def _check_access(item, actor_id):
+    case = get_case_for_verified_user(actor_id, item.case_id)
+    if (
+        not scoped_evidence(case, "document")
+        .filter(
+            pk=item.pk,
+            file=item.file.name,
+            byte_size=item.byte_size,
+            sha256=item.sha256,
         )
+        .exists()
+    ):
+        raise Http404
+
+
+def inspect_document(item, *, actor_id, page=1, render=False, inventory_only=False):
+    try:
+        with preview_slot(actor_id, item.case_id):
+            _check_access(item, actor_id)
+            content, _ = read_source(Source(str(item.pk), "document", item))
+            parsed = run_parser(
+                "document_preview",
+                content,
+                options={
+                    "page": page,
+                    "render": render,
+                    "email": is_email_filename(item.original_filename),
+                    "inventory_only": inventory_only,
+                },
+            )
+    finally:
+        # Even a failed preview can return the surrounding evidence reader.
+        _check_access(item, actor_id)
     if parsed.get("status") != "complete":
         raise AnalysisError(parsed.get("reason", "unsupported_document_format"))
     return parsed

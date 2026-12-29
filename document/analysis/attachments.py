@@ -1,5 +1,9 @@
 """Compare a verified retained file with selected email attachments locally."""
 
+from contextlib import nullcontext
+from datetime import timedelta
+from time import monotonic
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 
@@ -7,8 +11,9 @@ from core.analysis.errors import AnalysisError
 from core.analysis.sources import output
 from core.evidence.types import FILE_KINDS
 from core.parser_contract import MAX_BYTES
-from core.parsers import read_source, run_parser
+from core.parsers import preview_slot, read_source, run_parser
 from core.storage import verify_file_contents
+from core.usage_budget import reserve_request
 from document.attachment_parser import MAX_ATTACHMENT, VERSION
 from document.email_parser import is_email_filename
 
@@ -48,19 +53,38 @@ def selected_files(sources):
     return target, emails
 
 
-def verify_originals(sources):
-    for source in sources:
-        verify_file_contents(source.item, source.item.case_id)
+def verify_originals(sources, *, actor_id=None):
+    """One deadline per selection. Interactive checks also share a preview slot."""
+    case_id = sources[0].item.case_id
+    if actor_id is not None and not reserve_request(
+        "attachment-checks",
+        actor_id,
+        case_id,
+        installation_limit=144,
+        account_limit=36,
+        case_limit=72,
+        window=timedelta(minutes=1),
+    ):
+        raise AnalysisError("original_review_rate_limit")
+    with preview_slot(actor_id, case_id) if actor_id is not None else nullcontext():
+        deadline = monotonic() + (5 if actor_id is not None else 45)
+        for source in sources:
+            verify_file_contents(source.item, case_id, deadline=deadline)
 
 
-def compare(sources, parameters, *, report_progress):
+def compare(sources, parameters, *, report_progress, read=None):
     target, emails = selected_files(sources)
-    verify_originals([target])
+    if read is None:
+        verify_originals([target])
+        read = read_source
+    else:
+        # Import has a bounded reader for staged files, not live storage.
+        read(target)
     expected = target.item.sha256
     items = []
     matches = differences = skipped = unavailable = 0
     for index, email in enumerate(emails, 1):
-        content, checksum = read_source(email)
+        content, checksum = read(email)
         try:
             parsed = run_parser("email_attachments", content)
         except AnalysisError as error:

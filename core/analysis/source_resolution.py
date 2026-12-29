@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.http import Http404
 
+from cases.permissions import get_case_for_verified_user
 from core.analysis.batch_progress import preparation_error_code
 from core.analysis.dependencies import validate_references
 from core.analysis.errors import AnalysisError
@@ -20,6 +21,7 @@ from core.evidence.source_clocks import message_event_clock
 from core.evidence.types import CALL_KINDS, KINDS
 from core.models import AnalysisResult
 from core.storage import original_exists, private_file
+from document.analysis import attachments
 from phone.models import CallEvidenceAttachment
 
 
@@ -143,6 +145,11 @@ class SourceResolutionCache:
             raise Http404("Source not found.")
         return item, attachment
 
+    def remember_verified_file(self, record):
+        """Remember only the exact storage key, never the earlier database row."""
+        original = private_file(record, self.case.pk)
+        self.file_availability[id(original.storage), original.name] = True
+
     def require_file(self, record, *, check_storage=True):
         if not getattr(record, "file", None):
             return
@@ -225,21 +232,12 @@ def resolve_inputs(
         check_transcripts=run.operation == "recording_comparison",
     )
     if run.operation == "email_attachments" and cache.with_content:
-        from document.analysis.attachments import selected_files, verify_originals
-
         try:
-            selected_files(sources)
+            attachments.selected_files(sources)
         except ValidationError as error:
             if run._state.adding:
                 raise
             raise AnalysisError(preparation_error_code(error)) from error
-        # Progress polling needs no file reads. The worker verifies the bytes
-        # during comparison and again under the publication lock.
-        if (run._state.adding and run.previous_run_id) or run.status in {
-            "complete",
-            "partial",
-        }:
-            verify_originals(sources)
     if run.operation == "document_comparison" and cache.with_content:
         from document.analysis.comparison import validate_selection
 
@@ -267,7 +265,7 @@ def resolve_inputs(
         from phone.saved_summary_ranges import checked_session_range
 
         checked_session_range(case, run, sources)
-    if run.operation == "claim_comparison" and any(
+    if run.operation in {"claim_comparison", "email_attachments"} and any(
         source.item.is_archived for source in sources
     ):
         raise AnalysisError("source_archived")
@@ -294,6 +292,29 @@ def resolve_active_inputs(
         cache=SourceResolutionCache(case, active_only=True),
         material_checked=material_checked,
     )
+
+
+def resolve_review_inputs(run, case):
+    """These reviews open the files under a shared budget, without a probe."""
+    if run.operation != "email_attachments":
+        return resolve_active_inputs(run, case, require_current_review=False)
+    return resolve_inputs(
+        run,
+        case,
+        cache=SourceResolutionCache(case, active_only=True, check_files=False),
+    )
+
+
+def verified_review_sources(actor_id, run, sources):
+    """Check the originals once per interactive report, outside the case lock."""
+    if run.operation != "email_attachments":
+        return sources
+    try:
+        attachments.verify_originals(sources, actor_id=actor_id)
+    finally:
+        # A failed read can still return a page with recovery guidance.
+        case = get_case_for_verified_user(actor_id, run.case_id)
+    return resolve_review_inputs(run, case)
 
 
 def resolve_processing_inputs(run, case, *, material_checked=False, cache=None):

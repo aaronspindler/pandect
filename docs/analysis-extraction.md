@@ -253,10 +253,21 @@ messages. Multiple file extensions are flagged and direction controls
 appear as escapes. The original preserves the reported headers. The
 [email structure limits](#email-extraction) also apply here.
 
-The worker verifies the selected originals again before saving one result.
-A timeout or interruption leaves no partial list of matches. **Run again**
-retains the earlier attempt. Changed, archived or unavailable sources block
-review. The comparison does not open attachment content, publish files,
+The worker allows 45 seconds to verify all the selected originals again
+before locking the case. It rechecks the editor’s access, active sources
+and run status before saving one result. A timeout or interruption leaves
+no partial list of matches. **Run again** retains the earlier attempt.
+**Retry eligible failed checks** verifies active sources and saved checksums
+before queueing. Workers check file contents when they start. [Case
+transfer](operations.md#case-transfer) verifies comparisons against the
+packaged originals.
+
+Opening or downloading a saved comparison and retrying it each allow five
+seconds to check all file contents. Each request uses a preview slot. The
+limits per minute are 36 checks per account, 72 per case and 144 per
+installation. If a check is busy, try again shortly. After a rate limit,
+wait one minute. Changed, archived or unavailable sources block review.
+The comparison does not open attachment content, publish files,
 send results to hosted search or Evidence chat, or start further analysis.
 The saved report stays out of the search index, including after a case
 transfer. The installation's
