@@ -8,10 +8,12 @@ from core.analysis.sources import output
 from core.evidence.types import FILE_KINDS
 from core.parser_contract import MAX_BYTES
 from core.parsers import read_source, run_parser
+from core.storage import verify_file_contents
 from document.attachment_parser import MAX_ATTACHMENT, VERSION
 from document.email_parser import is_email_filename
 
 MAX_EMAILS = 8
+SELECTION_ERROR = f"Choose one file to find and 1–{MAX_EMAILS} .eml documents."
 
 
 def is_email(kind, item):
@@ -32,9 +34,7 @@ def selected_files(sources):
         else:
             targets.append(source)
     if len(targets) != 1 or not 1 <= len(emails) <= MAX_EMAILS:
-        raise ValidationError(
-            f"Choose one file to find and 1–{MAX_EMAILS} .eml documents."
-        )
+        raise ValidationError(SELECTION_ERROR)
     target = targets[0]
     if not 0 < target.item.byte_size <= MAX_ATTACHMENT:
         raise ValidationError("Choose a nonempty file up to 4 MiB to find.")
@@ -50,12 +50,13 @@ def selected_files(sources):
 
 def verify_originals(sources):
     for source in sources:
-        read_source(source)
+        verify_file_contents(source.item, source.item.case_id)
 
 
 def compare(sources, parameters, *, report_progress):
     target, emails = selected_files(sources)
-    expected = read_source(target)[1]
+    verify_originals([target])
+    expected = target.item.sha256
     items = []
     matches = differences = skipped = unavailable = 0
     for index, email in enumerate(emails, 1):

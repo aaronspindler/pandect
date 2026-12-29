@@ -52,6 +52,12 @@ def check_operation_source_limits(case, operation, parameters, selections):
     from core.analysis.operations import OPERATIONS
     from phone.analysis.screenshot_messages import OPERATION, validate_selection
 
+    if operation == "email_attachments":
+        from document.analysis import attachments
+
+        if not 2 <= len(selections) <= 1 + attachments.MAX_EMAILS:
+            raise ValidationError(attachments.SELECTION_ERROR)
+
     if operation == "source_dependence":
         from core.analysis.source_dependence import MAX_ORIGINALS
 

@@ -402,8 +402,10 @@ class AttachmentComparisonTests(EvidenceViewTestMixin, TestCase):
                 )
         emails = [self.document(f"{i}.eml", self.original) for i in range(9)]
         self.start(self.target, *emails[:8])
-        with self.assertRaisesMessage(ValidationError, "1–8"):
-            self.start(self.target, *emails)
+        with patch("core.analysis.source_resolution.original_exists") as exists:
+            with self.assertRaisesMessage(ValidationError, "1–8"):
+                self.start(self.target, *emails)
+            exists.assert_not_called()
         oversized = self.document("large.dat", b"x" * (4 * 1024 * 1024 + 1))
         with self.assertRaisesMessage(ValidationError, "up to 4 MiB"):
             self.start(oversized, self.email)
@@ -483,11 +485,17 @@ class AttachmentComparisonTests(EvidenceViewTestMixin, TestCase):
         from core.storage import open_private_file
 
         changed = False
+        sizes = []
 
-        def read(record, case_id):
-            if changed and record.pk == self.target.pk:
-                return BytesIO(CHANGED)
-            return open_private_file(record, case_id)
+        class TargetStream(BytesIO):
+            def read(self, size=-1):
+                sizes.append(size)
+                return super().read(size)
+
+        def read(record, case_id, **kwargs):
+            if record.pk == self.target.pk:
+                return TargetStream(CHANGED if changed else RECEIPT)
+            return open_private_file(record, case_id, **kwargs)
 
         def swap(*args):
             nonlocal changed
@@ -507,6 +515,8 @@ class AttachmentComparisonTests(EvidenceViewTestMixin, TestCase):
             )
             self.assertContains(self.client.get(detail), "Result withheld")
             self.assertEqual(self.client.get(export).status_code, 404)
+        self.assertTrue(sizes)
+        self.assertTrue(all(0 < size <= 64 * 1024 for size in sizes), sizes)
 
     def test_archiving_deletion_and_loss_of_view_access(self):
         saved = self.start(self.target, self.email)
