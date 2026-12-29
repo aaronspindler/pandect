@@ -2,7 +2,11 @@
 
 from collections import OrderedDict
 from contextlib import nullcontext
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import datetime
+from hashlib import sha256
+from time import monotonic
 from types import SimpleNamespace
 
 from django.core.exceptions import ValidationError
@@ -11,6 +15,7 @@ from django.utils.functional import SimpleLazyObject
 from django.utils.timezone import is_naive
 
 from core.analysis.errors import AnalysisError
+from core.storage import canonical_bytes
 
 from .transfer_archive import MAX_FILES, MAX_MANIFEST, MAX_RECORDS, TransferError
 from .transfer_attribution import actor_records
@@ -39,6 +44,9 @@ from .transfer_records import (
 from .transfer_references import missing_references, reference_list
 
 RELATED_RECORD_CACHE_BYTES = 2 * MAX_MANIFEST
+MAX_ORDER_REPLAY_FILES = 128
+MAX_ORDER_REPLAY_BYTES = 256 * 1024**2
+ORDER_REPLAY_SECONDS = 45
 
 
 def validate_data(value, depth=0):
@@ -445,20 +453,31 @@ def validate(graph):
     return graph
 
 
-def _check_order_report(run, result, documents, open_file):
+@dataclass
+class _OrderReplays:
+    """One import attempt. Keep only digests of verified extractions."""
+
+    verified: dict[bytes, bytes] = dataclass_field(default_factory=dict)
+    files: int = 0
+    size: int = 0
+    seconds: float = 0
+
+
+def _check_order_report(run, result, documents, open_file, replays):
     """Rebuild the complete comparison, including competing or skipped pages."""
     from django.conf import settings
 
     from core.analysis.reprocessing import describe_reprocessing_selection
     from core.analysis.sources import Source, source_id
-    from core.parser_contract import MAX_BYTES
     from document.analysis.deterministic import extract_documents
-    from document.analysis.transactions import check_order_limits
+    from document.analysis.transactions import MAX_ORDER_DOCUMENTS, check_order_limits
 
+    deadline = monotonic() + ORDER_REPLAY_SECONDS - replays.seconds
+    limit = min(MAX_ORDER_DOCUMENTS, settings.PANDECT_ANALYSIS_MAX_SOURCES)
     inputs = run["inputs"]
     provenance = result["provenance"]
     if (
-        not 1 <= len(inputs) <= settings.PANDECT_ANALYSIS_MAX_SOURCES
+        not 1 <= len(inputs) <= limit
         or len({entry["id"] for entry in inputs}) != len(inputs)
         or run["external_processing"]
         or run["method_version"] != "6"
@@ -490,15 +509,38 @@ def _check_order_report(run, result, documents, open_file):
         return
 
     def read(source):
+        if monotonic() >= deadline:
+            raise TransferError("order_limit")
         with open_file(source.item.file) as stream:
-            return stream.read(MAX_BYTES + 1), source.item.sha256
+            content = stream.read(source.item.byte_size + 1)
+        if len(content) != source.item.byte_size:
+            raise GraphError("The document does not match its citation.")
+        if monotonic() >= deadline:
+            raise TransferError("order_limit")
+        return content, source.item.sha256
 
     check_order_limits(sources)
-    expected = extract_documents(sources, read)
-    describe_reprocessing_selection(
-        expected, SimpleNamespace(parameters=run["parameters"])
-    )
-    if expected != result["data"] or expected["outcome"] != run["status"]:
+    # Selection order affects the layout budget and payment comparisons.
+    key = sha256(
+        canonical_bytes([run["method_version"], inputs, run["parameters"]])
+    ).digest()
+    if key not in replays.verified:
+        replays.files += len(sources)
+        replays.size += sum(source.item.byte_size for source in sources)
+        if (
+            replays.files > MAX_ORDER_REPLAY_FILES
+            or replays.size > MAX_ORDER_REPLAY_BYTES
+        ):
+            raise TransferError("order_limit")
+        expected = extract_documents(sources, read)
+        describe_reprocessing_selection(
+            expected, SimpleNamespace(parameters=run["parameters"])
+        )
+        replays.verified[key] = sha256(canonical_bytes(expected)).digest()
+    if (
+        result["data"]["outcome"] != run["status"]
+        or sha256(canonical_bytes(result["data"])).digest() != replays.verified[key]
+    ):
         raise GraphError("The app order review does not match the original documents.")
 
 
@@ -522,6 +564,7 @@ def validate_files(graph, open_file):
     if not isinstance(records, DiskRecords):
         runs = {row["id"]: row for row in runs}
     if extracts:
+        replays = _OrderReplays()
         documents = records.get("document.documentevidence", {})
         if not isinstance(records, DiskRecords):
             documents = {row["id"]: row for row in documents}
@@ -531,8 +574,12 @@ def validate_files(graph, open_file):
                 continue
             try:
                 if has_order_history(result["data"].get("items", ())):
-                    _check_order_report(run, result, documents, open_file)
-            except GraphError:
+                    started = monotonic()
+                    _check_order_report(run, result, documents, open_file, replays)
+                    replays.seconds += monotonic() - started
+                    if replays.seconds >= ORDER_REPLAY_SECONDS:
+                        raise TransferError("order_limit")
+            except GraphError, TransferError:
                 raise
             except (
                 AnalysisError,

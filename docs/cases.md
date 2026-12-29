@@ -100,8 +100,10 @@ original is included, including archived originals.
 For [app order history](analysis-extraction.md#app-order-history), import
 replays the extraction locally in its original document order. It checks all
 pages, source regions, summaries, warnings, coverage and comparisons together,
-including competing bank entries. A mismatch stops import. If an original is missing, the saved
-review stays unavailable.
+including competing bank entries. A missing original keeps the review
+unavailable. A mismatch or an exceeded [package verification limit](operations.md#case-transfer)
+stops the import before publication. Keep the source case and encrypted package
+until the destination has verified and opened the case.
 Saved writing comparisons preserve their private pasted samples in the encrypted
 package. Packages with passage author assignments require a destination release
 that supports those assignments.

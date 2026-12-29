@@ -428,6 +428,38 @@ class CaseTransferLifecycleTests(TransactionTestCase):
         running.refresh_from_db()
         self.assertEqual(running.status, AnalysisRun.Status.RUNNING)
 
+    def test_order_verification_limit_stops_import_before_publication(self):
+        from core.analysis.services import start_run
+        from core.analysis.worker import process_run
+        from document.tests.test_app_orders import documents
+
+        run, _ = start_run(
+            self.source_owner,
+            self.case_id,
+            "native_text",
+            [{"kind": "document", "id": str(doc.pk)} for doc in documents(self.source)],
+        )
+        process_run(run.pk)
+        _export, code, ciphertext = self._export()
+        job = self._upload(ciphertext)
+        transfer.unlock(self.importer, job.pk, code)
+        with (
+            patch("cases.transfer_validation.MAX_ORDER_REPLAY_FILES", 1),
+            patch("document.analysis.deterministic.run_parser") as parser,
+        ):
+            self._run(job)
+        self.assertEqual(job.error, "order_limit")
+        self.assertIn("app order", job.error_message)
+        self.assertEqual(job.status, Status.FAILED)
+        parser.assert_not_called()
+        self.assertFalse(workspace(job.pk).exists())
+        self.assertFalse(
+            CaseTransferReceipt.objects.filter(case_id=self.case_id).exists()
+        )
+        self.assertEqual(
+            Case.objects.get(pk=self.case_id).owner_id, self.source_owner.pk
+        )
+
     def test_existing_case_conflict_leaves_its_original_and_owner_untouched(self):
         _export, code, ciphertext = self._export()
         job = self._upload(ciphertext)

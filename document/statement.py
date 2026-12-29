@@ -41,8 +41,9 @@ def _lines(page, text):
             matrix = obj.get_matrix()
             literal = obj.extract().strip()
             left, bottom, right, top = obj.get_bounds()
+            # PostgreSQL JSONB drops the sign of zero. Keep replayed regions identical.
             region = [
-                round(n, 6)
+                round(n, 6) or 0.0
                 for n in (
                     left / width,
                     1 - top / height,

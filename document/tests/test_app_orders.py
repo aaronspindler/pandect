@@ -14,6 +14,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from cases.models import CaseMembership
+from cases.transfer_archive import TransferError
 from cases.transfer_graph import capture
 from cases.transfer_large_records import DiskRecords
 from cases.transfer_publication import insert
@@ -501,6 +502,136 @@ class OrderReviewTests(EvidenceViewTestMixin, TestCase):
             with self.subTest(key=key), self.assertRaises(GraphError):
                 validate_files(graph, self.open_document)
             cell[key] = old
+
+    def test_import_preserves_positions_that_round_to_the_page_edge(self):
+        cells = order_page()
+        cells[1] = (-0.0001, 750, "Account:")
+        doc = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.case.owner,
+            title="Order history at the margin",
+            file=ContentFile(statement_pdf(cells), name="margin.pdf"),
+        )
+        run, _ = start_run(
+            self.case.owner,
+            self.case.pk,
+            "native_text",
+            [{"kind": "document", "id": str(doc.pk)}],
+        )
+        process_run(run.pk)
+        graph, _ = capture(self.case)
+        [result] = graph["records"]["core.analysisresult"]
+        field = result["data"]["items"][0]["statement"]["fields"][0]
+        self.assertEqual(field["label"]["region"][0], 0)
+        validate_files(graph, self.open_document)
+
+    def test_import_checks_identical_order_results_without_reparsing(self):
+        for role in ("editor", "owner"):
+            process_run(self.start(role).pk)
+        graph, _ = capture(self.case)
+        first, second = graph["records"]["core.analysisresult"]
+        self.assertNotEqual(first["run_id"], second["run_id"])
+        self.assertEqual(first["data"], second["data"])
+        with DiskRecords.open(16 * 1024**2) as records:
+            large, _ = capture(self.case, records=records)
+            for package in (graph, large):
+                with (
+                    self.subTest(disk=package is large),
+                    patch(
+                        "document.analysis.deterministic.run_parser", wraps=run_parser
+                    ) as parser,
+                ):
+                    validate_files(package, self.open_document)
+                    self.assertEqual(parser.call_count, 2)
+        run = next(
+            row
+            for row in graph["records"]["core.analysisrun"]
+            if row["id"] == second["run_id"]
+        )
+        for obj, key, value in (
+            (second["data"], "summary", "Another reported total"),
+            (second["provenance"], "source_inputs", []),
+            (run, "status", "failed"),
+            (run, "parameters", {"_reprocessing": {"selected_sources": 2}}),
+        ):
+            with self.subTest(key=key), self.assertRaises(GraphError):
+                old, obj[key] = obj[key], value
+                try:
+                    validate_files(graph, self.open_document)
+                finally:
+                    obj[key] = old
+
+    def test_import_counts_different_document_orders_across_the_whole_package(self):
+        process_run(self.start().pk)
+        reverse_run, _ = start_run(
+            self.case.owner,
+            self.case.pk,
+            "native_text",
+            [
+                {"kind": "document", "id": str(doc.pk)}
+                for doc in (self.bank, self.orders)
+            ],
+        )
+        process_run(reverse_run.pk)
+        size = self.orders.byte_size + self.bank.byte_size
+        for name, limit in (("FILES", 4), ("BYTES", 2 * size)):
+            with DiskRecords.open(16 * 1024**2) as records:
+                package, _ = capture(
+                    self.case, records=records if name == "BYTES" else None
+                )
+                setting = f"cases.transfer_validation.MAX_ORDER_REPLAY_{name}"
+                with self.subTest(limit=name), patch(setting, limit):
+                    validate_files(package, self.open_document)
+                with (
+                    self.subTest(over=name),
+                    patch(setting, limit - 1),
+                    patch(
+                        "document.analysis.deterministic.run_parser", wraps=run_parser
+                    ) as parser,
+                ):
+                    with self.assertRaises(TransferError) as failure:
+                        validate_files(package, self.open_document)
+                    self.assertEqual(failure.exception.code, "order_limit")
+                    self.assertEqual(parser.call_count, 2)
+
+        graph, _ = capture(self.case)
+        with (
+            patch("cases.transfer_validation.monotonic", return_value=0) as clock,
+            patch(
+                "document.analysis.deterministic.run_parser", wraps=run_parser
+            ) as parser,
+        ):
+
+            def delayed_open(key):
+                clock.return_value += 12
+                return self.open_document(key)
+
+            with self.assertRaises(TransferError) as failure:
+                validate_files(graph, delayed_open)
+            self.assertEqual(failure.exception.code, "order_limit")
+            self.assertEqual(parser.call_count, 3)
+
+    def test_import_checks_elapsed_time_before_each_parser_and_after_the_last(self):
+        process_run(self.start().pk)
+        graph, _ = capture(self.case)
+        for stop in (1, 2):
+            with (
+                self.subTest(stop=stop),
+                patch("cases.transfer_validation.monotonic", return_value=0) as clock,
+                patch("document.analysis.deterministic.run_parser") as parser,
+            ):
+
+                def slow(*args, stop=stop, **kwargs):
+                    parsed = run_parser(*args, **kwargs)
+                    if parser.call_count == stop:
+                        clock.return_value = 46
+                    return parsed
+
+                parser.side_effect = slow
+                with self.assertRaises(TransferError) as failure:
+                    validate_files(graph, self.open_document)
+                self.assertEqual(failure.exception.code, "order_limit")
+                self.assertEqual(parser.call_count, stop)
 
     def test_import_rejects_missing_review_or_omitted_competing_statement(self):
         page = statement_page(BANK, period="March 2027", footnote="* Second statement")
