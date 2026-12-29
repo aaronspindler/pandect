@@ -5,6 +5,7 @@ from django.urls import reverse
 
 from core.analysis.errors import AnalysisError
 from core.evidence.citation_navigation import citation_link
+from core.evidence.queries import matching_checksum, scoped_evidence
 from document.analysis.presentation import statement_cell
 from document.previews import inspect_document, preview_message
 from image.previews import marked_preview_region
@@ -46,7 +47,12 @@ def document_reader(context, item):
         result["page_error"] = True
         return result
     try:
-        parsed = inspect_document(item, actor_id=request.user.pk, page=number)
+        parsed = inspect_document(
+            item,
+            actor_id=request.user.pk,
+            page=number,
+            bank_text=request.GET.get("bank_text") == "1",
+        )
     except AnalysisError as error:
         result["error"] = preview_message(error)
         result["page_error"] = error.code == "invalid_document_page"
@@ -56,6 +62,18 @@ def document_reader(context, item):
         }
         return result
     result |= {"preview": parsed, "number": number}
+    if parsed.get("bank"):
+        others = (
+            scoped_evidence(context["case"], "document")
+            .filter(is_archived=False)
+            .exclude(pk=item.pk)
+        )
+        if matching_checksum(others, item.sha256).exists():
+            result["copies"] = reverse(
+                "core:evidence:list",
+                args=[item.case_id],
+                query={"checksum": item.sha256},
+            )
     if parsed["format"] == "PDF":
         if address := request.GET.get("statement_cell"):
             cell = statement_cell(context["case"], item, number, address)

@@ -73,6 +73,43 @@ Encrypted or malformed PDFs, invalid pages and exhausted limits offer
 **Download original**. Missing files or integrity failures ask for an
 administrator's storage check.
 
+### Supplied bank CSV
+
+For an offline review, have the owner [turn off external services](cases.md#external-ai-and-hosted-search)
+**before upload** or use [air-gap mode](operations.md#air-gap-mode). The
+preview runs locally. Ordinary upload checks still extract the complete text.
+The original, saved extraction and any enabled search or model workflows can
+contain full account numbers. Turning services off cannot recall a transfer.
+
+Open an authorized `.csv` **Document**. **Bank activity** appears for this
+exact first line, in order, with no quotes or spaces around the headings.
+
+```csv
+Account,Authorized,Posted,Reference,Description,Kind,Amount,Currency
+```
+
+- Select a value, including **Blank**, to outline its field in **Source rows**.
+  Each link identifies the original SHA-256 and one-based physical row and
+  column. Row 1 is the header. **Back to row** returns to the interpretation.
+  **Show unmasked text** displays the decoded original. **Download original**
+  preserves the bytes, including any UTF-8 byte-order mark. Treat formulas as
+  untrusted text when opening a downloaded file elsewhere.
+- The **held for review** count jumps to the first uncertain row. Compare
+  linked entries against the source. Use **Matching exports** to check other
+  active documents in this case with the same checksum. Different files
+  need separate review. No row is merged, summed or posted to a ledger.
+- The preview masks the account column except for the last four digits of a
+  supported number. It also obscures long numeric strings in free text. Other
+  identifying details can remain. A matching suffix does not link accounts.
+  [Mark the original Important](cases.md#important-items) and cite the row,
+  column and reference in a dated note to record a decision.
+
+The [format and comparison rules](analysis-extraction.md#bank-csv-review)
+describe the accepted values. Other headers open as ordinary unmasked text.
+A recognized header with no data shows an empty result. A broken row,
+multiline value or exceeded limit withholds the table. Inspect the unmasked
+text or obtain a complete export. Keep the earlier original.
+
 ## Recordings
 
 Audio evidence and call recordings offer native playback without prior analysis.
@@ -169,6 +206,8 @@ continuous timestamps from zero.
 Every route requires a verified, currently authorized case member. Viewers may
 inspect archived originals. Call playback checks the attachment's exact case and
 parent. Preview and playback requests verify file size and SHA-256 before parsing.
+Document previews recheck the verified account, current case access and
+original identity after the queue wait and before returning, including on error.
 Responses use private/no-store and `nosniff` and omit storage paths.
 The Linux release image requires Landlock ABI 3 or later (Linux 6.2 or newer
 with Landlock enabled) and libseccomp for file decoding. The child can read

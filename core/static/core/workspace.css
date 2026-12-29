@@ -663,6 +663,22 @@ mark#cited-passage {
 .file-original summary:hover { color:var(--accent); }
 .file-original p { margin:0; }
 #document-preview { container:document-reader / inline-size; }
+.bank-rows { overflow-wrap:anywhere; }
+.bank-rows article { border-block-start:1px solid var(--divider); padding-block:.75rem; }
+.bank-rows h3, .bank-rows article p { margin:0; }
+.bank-rows .metadata-grid { grid-template-columns:repeat(4,minmax(0,1fr)); margin:.75rem 0 0; gap:.25rem 1rem; }
+.bank-rows .record-link { white-space:pre-wrap; }
+.bank-rows .original-text { margin:0; }
+.bank-source { margin-block:1rem; }
+.bank-rows [id] { scroll-margin-block:15dvh; }
+.bank-rows :target { outline:2px solid var(--accent); outline-offset:2px; }
+.bank-rows span:target:empty::before { content:"Blank"; }
+@container document-reader (max-width:40rem) {
+  .bank-rows .metadata-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@container document-reader (max-width:19rem) {
+  .bank-rows .metadata-grid { grid-template-columns:minmax(0,1fr); }
+}
 .document-page-controls {
   display:flex;
   gap:.25rem 1rem;

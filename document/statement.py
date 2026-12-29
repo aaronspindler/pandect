@@ -1,4 +1,4 @@
-"""One native statement profile. Only the isolated PDF parser reads page objects."""
+"""Native statement profiles. Only the isolated PDF parser reads page objects."""
 
 import json
 from contextlib import closing
@@ -8,10 +8,24 @@ from core.parser_contract import valid_region
 
 TITLE = "Statement activity"
 COLUMNS = ["Line", "Posted", "Authorized", "Reference", "Party", "Kind"]
-UNITS = {"Amount (CAD)": "CAD", "Amount (USD)": "USD"}
+BOOKED = ["Line", "Booked", "Authorized", "Reference", "Vendor", "Kind"]
+UNITS = {"Amount (CAD)": "CAD", "Amount (USD)": "USD", "Net (CAD)": "CAD"}
 MAX_LAYOUT_BYTES = 512 * 1024
 LAYOUT_LIMIT = "Statement layout limit reached. Check the original page."
 UNCLEAR = "Could not verify statement headings or reading order. Check the page."
+
+
+def statement_unit(columns):
+    """Keep each heading set intact, including when checking saved reviews."""
+    labels = [cell["text"] for cell in columns[:-1]]
+    amount = columns[-1]["text"]
+    if labels not in (COLUMNS, BOOKED) or not (
+        amount.split()[:1] == ["Amount"]
+        or labels == BOOKED
+        and amount.split()[:1] == ["Net"]
+    ):
+        raise ValueError
+    return UNITS.get(amount)
 
 
 def _lines(page, text):
@@ -96,12 +110,7 @@ def _statement(lines, next_line):
     else:
         raise ValueError
     positions, columns = zip(*next(lines), strict=True)
-    if [col["text"] for col in columns[:-1]] != COLUMNS:
-        raise ValueError
-    amount = columns[-1]["text"]
-    if amount.split()[0] != "Amount":
-        raise ValueError
-    unit = UNITS.get(amount)
+    unit = statement_unit(columns)
     if not unit:
         issues.append("Currency unclear on this page. Check the amount heading.")
     rows, footnote = [], None
@@ -150,7 +159,10 @@ def _statement(lines, next_line):
 
 
 def add_statement_layout(content, pages, budget):
-    if not any(TITLE in page["text"] and "Amount" in page["text"] for page in pages):
+    if not any(
+        TITLE in page["text"] and ("Amount" in page["text"] or "Net" in page["text"])
+        for page in pages
+    ):
         return
     import pypdfium2 as pdfium
 

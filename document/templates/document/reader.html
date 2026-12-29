@@ -3,7 +3,14 @@
     {% if page_error %}<a class="button button-secondary" href="{{ first_page_url }}">Open first page</a>{% endif %}
   {% elif preview.format == 'UTF-8' %}
     {% if preview.bom %}<p class="muted">Byte-order mark omitted from preview.</p>{% endif %}
-    <div class="original-text" tabindex="0" role="region" aria-label="Decoded document text">{{ preview.text }}</div>
+    {% if preview.bank %}
+      {% if preview.text %}
+        <a class="record-link" href="{% querystring bank_text=None %}#document-preview">Return to masked preview</a>
+      {% else %}
+        {% include "document/bank_csv.html" with bank=preview.bank %}
+      {% endif %}
+    {% endif %}
+    {% if not preview.bank or preview.text %}<div class="original-text" tabindex="0" role="region" aria-label="Decoded document text">{{ preview.text }}</div>{% endif %}
   {% elif preview.format == 'Email' %}
     {% if preview.partial %}<p class="notice">{{ preview.coverage }}</p>{% endif %}
     {% include 'document/email_manifest.html' with manifest=preview.email_manifest only %}

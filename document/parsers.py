@@ -94,7 +94,15 @@ def _document(content, layout_budget=None):
 
 def _preview(content, options):
     if not content.startswith(b"%PDF-"):
-        return _document(content)
+        parsed = _document(content)
+        if options.get("bank_csv") and parsed.get("format") == "UTF-8":
+            from document.bank_csv import bank_preview
+
+            if bank := bank_preview(parsed["text"]):
+                parsed["bank"] = bank
+                if not options.get("bank_text"):
+                    del parsed["text"]
+        return parsed
     reader = _pdf_reader(content)
     if reader.is_encrypted:
         return {"status": "unsupported", "reason": "encrypted_pdf"}

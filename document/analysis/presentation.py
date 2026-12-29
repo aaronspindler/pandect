@@ -8,7 +8,7 @@ from core.analysis.published import published_passages
 from core.analysis.sources import source_id
 from core.parser_contract import valid_region
 from document.analysis.transactions import add_transactions
-from document.statement import COLUMNS, TITLE, UNITS
+from document.statement import COLUMNS, TITLE, statement_unit
 
 
 def _statement_cells(layout):
@@ -56,8 +56,7 @@ def _verified_pages(saved):
             if layout and (
                 not _statement_cells(layout)
                 or layout["heading"]["text"] != TITLE
-                or [c["text"] for c in layout["columns"][:-1]] != COLUMNS
-                or UNITS.get(layout["columns"][-1]["text"]) != layout["unit"]
+                or statement_unit(layout["columns"]) != layout["unit"]
             ):
                 return None
             pages.append(

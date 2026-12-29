@@ -162,6 +162,9 @@ Vehicle headers place **Add a location** and **Import vehicle locations** beside
 - Keep canonical readers and source downloads usable without JavaScript.
   Preview failure leaves metadata and download recovery available. See
   [original previews](original-previews.md) for format and page navigation.
+  For a [bank CSV](original-previews.md#supplied-bank-csv), open the masked
+  rows first. Keep the source field, return link and held rows reachable by
+  keyboard. Offer an explicit way to read the unmasked text.
 
 Archiving keeps the selected reader open with the **Archived** label and
 **Restore**, while removing the record from ordinary case work. Evidence

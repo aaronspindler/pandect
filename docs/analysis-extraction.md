@@ -31,7 +31,7 @@ footnote to [see its position on the original page](original-previews.md#documen
 unresolved cell. Check the page warnings before using a row. **Native page text**
 retains the content-stream order used for search and text analysis.
 
-The local check supports one text-only layout. Each page has optional
+The local check supports two text-only heading sets. Each page has optional
 **Account:** and **Period:** labels above a merged **Statement activity** heading,
 then seven left-aligned columns in this order.
 
@@ -41,7 +41,10 @@ then seven left-aligned columns in this order.
 
 Line numbers start at 1 and continue across pages. **Authorized** can be blank.
 Each row stays separate, including repeats, subtotals and carried balances.
-Only a same-page **Amount (CAD)** or **Amount (USD)** supplies a unit. A bare
+New **Extract document text** runs (version 7) also accept **Booked** for
+**Posted** and **Vendor** for **Party** together, in the same positions. In
+that layout **Net (CAD)** also supplies the unit. Both layouts recognize
+**Amount (CAD)** and **Amount (USD)** on the same page. A bare
 **Amount**, a dollar sign or a currency on the next page leaves the unit
 unknown. A single trailing footnote beginning with an asterisk and a space
 stays with its page. Review the literal marker against the original. The layout
@@ -123,6 +126,112 @@ the original cell view. All four now link to that purchase, covering a posted
 replacement, a partial refund, a duplicate and an amount conflict. None of
 the three unrelated lines on page 2 linked to it. These counts apply only
 to this fixture.
+
+### Bank CSV review
+
+[Bank activity](original-previews.md#supplied-bank-csv) is an on-demand
+Document preview. It needs permission to inspect the original. It creates no
+saved transaction result, inference request or timeline entry. Use only a
+permitted file with the stated column meanings. This Canadian CAD pilot
+does not identify a bank or infer its conventions.
+
+- Version 1 uses the [Python CSV reader](https://docs.python.org/3/library/csv.html)
+  in the existing isolated preview process. Supply UTF-8, optional BOM, commas,
+  standard double quotes and one record per LF or CRLF line. Limits are
+  64 KiB of decoded UTF-8, 100 data rows, eight fields per row and 160
+  printable characters per field. Formulas and URLs stay literal.
+- Supply an 8–16 digit account, a reference of up to 40 ASCII letters, digits
+  and hyphens beginning with a letter or digit, a description and `CAD`.
+  The placeholder `Unknown` cannot identify a transaction.
+  Use an explicit sign, up to 12 whole digits and two decimals. Amounts must
+  be nonzero. **Pending**, **Purchase** and **Posted replacement** are
+  negative. **Partial refund**, **Refund** and **Reversal** are positive.
+- A pending entry requires authorization and no posting. Other rows require
+  posting. Keep each clock as printed, with its own precision. Use
+  `YYYY-MM-DD` or add `THH:MM` or `THH:MM:SS` and a known offset such as
+  `-04:00` or `Z`. Compare timestamps at the coarser reported precision,
+  accounting for offsets. A date alone supports the printed day only.
+  A later posting cannot prove when the card was used. The PDF checks
+  retain dates only.
+- Within one file, compare exact references, full accounts and descriptions.
+  An explicit replacement also needs the same authorization literal and
+  signed amount. A refund or reversal needs one posted charge, an equal
+  magnitude (smaller for a partial refund) and no earlier posting. Hold a
+  credit if either of its clocks precedes the charge authorization, even if
+  the charge posting has only a date. Missing counterparts, conflicting
+  fields and multiple plausible sequences stay
+  unresolved. Exact repeated fields link to the first occurrence when
+  otherwise clear. Different references can represent equal purchases.
+  Evaluate balances, invoices and transfers in the PDF layout or by hand.
+
+The [generated statement](../document/tests/test_bank_csv.py) preserves
+nine lines and all 72 fields including blanks, with masking. One pending
+entry links to its replacement, the partial refund to that posting, the
+reversal to its purchase and a repeated line to its first occurrence.
+Two further equal purchases stay separate. An unsigned amount needs review.
+The preview avoids retyping the fields and supplies four two-way comparisons.
+Ordinary text requires the reviewer to find these rows by hand.
+
+### Statement coverage decision
+
+The [generated PDF checks](../document/tests/test_booked.py) compare
+the original layout, renamed headings, a five-row net statement, switched
+columns with shifted amounts and two amounts drawn over each other.
+There are 12 clear rows and one unreadable amount row. Counts include
+a total and a carried balance as context.
+
+| Local method | Clear rows found | Missed | Misplaced amounts | Fields to type | Scripted review |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Earlier PDF headings | 2 | 10 | 0 | 57 | 920 ms |
+| Paired heading aliases | 9 | 3 | 0 | 19 | 919 ms |
+| Experimental overlap with known grid | 12 | 0 | 0 | 0 | 868 ms |
+
+Each method withheld the ambiguous amount. The first two withheld the
+whole affected page. The experiment used the [largest overlap step in Statistics Canada's SLICEmyPDF](https://github.com/StatCan/SLICEmyPDF/blob/d135ad2133451e1d2cf4b63bb479dbf6a2edbfbc/slicemypdf/slicemypdf.py#L883-L919)
+with PDFium text objects. Given the table location and regular spacing,
+use each heading start minus two points as a column edge. Place row edges
+15 points above and five below each numbered baseline. Assign each object
+by the largest fraction of its area inside a cell, sort by row and column,
+reject a row with multiple amounts and check each signed amount against
+the original. The full SLICE tool and automatic grid detection were not
+tested. Keep the small heading change. Reconsider reconstruction only
+with representative authorized layouts and a way to verify the grid.
+No new PDF tool or service is required.
+
+For a repeatable comparison, use the five PDF pages in the order above
+and the nine CSV rows separately. Start with a review form prefilled from
+each method, or empty for manual CSV entry. In Chromium, check every field
+against the fixture, fill each missing nonblank value, then check or hold
+the row. Skip the conflicting amount row's fields and mark the row for
+review. Rotate the methods, warm up once and take five runs per method.
+Medians above exclude loading and parsing. The same script needed 65 entries
+and 684 ms for manual CSV input, versus zero entries and 602 ms with the
+preview. The useful difference was fewer fields to type. The PDF timing
+difference between the two heading sets was negligible. These automated
+checks do not measure human review time or accuracy on real statements.
+
+A supplied file covers only the rows and dates the exporter included.
+It cannot show a pending entry that disappeared before export. Preserve
+the file, source date and supplier under the case's retention rules.
+There is no provider quota or per-file charge. Supporting a different
+bank requires a new sample, mapping and regression checks.
+
+A supplied OFX file could improve repeat detection. Scope the
+[transaction ID](https://financialdataexchange.org/wp-content/uploads/2025/12/OFX-Banking-Specification-v2.3.pdf#page=86)
+to institution and account. [OFXTree](https://ofxtools.readthedocs.io/en/stable/parser.html)
+also exposes reported posting dates and amounts. Defer until there is a
+permitted sample and review the exact parser and its
+[GPL-3.0-only package metadata](https://pypi.org/project/ofxtools/) before
+distribution. No OFX parser was installed.
+
+Do not connect a live account for this trial. [Plaid Transactions](https://plaid.com/docs/api/products/transactions/)
+can return changes and removals. Its [developer policy](https://plaid.com/developer-policy/)
+prohibits spying. Require an approved purpose, written terms, authorization,
+[Canadian institution and product coverage](https://plaid.com/docs/institutions/),
+retention and revocation controls and a known ongoing price before considering
+a connection. Check [monthly Item billing](https://plaid.com/docs/account/billing/)
+and the [production quote](https://support.plaid.com/hc/en-us/articles/16110502116887-What-are-Plaid-s-prices-and-pricing-plans-and-how-do-they-differ).
+These sources were reviewed on 29 December 2026. No account was connected.
 
 ## Reviewing image metadata and OCR
 

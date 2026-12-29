@@ -227,6 +227,10 @@ Categories describe submitted material; parsers do not verify them. Text capture
 one browser-submitted original. Upload a text file as Document to preserve exact
 bytes: textareas may normalize line endings, though the server never trims or
 normalizes received text.
+For an offline [bank CSV review](original-previews.md#supplied-bank-csv),
+turn off external services **before** adding the file as a Document.
+Masking in the preview does not redact the original or its text extraction.
+
 Add a single-message `.eml` export as a Document through either upload flow.
 Pandect preserves the entire email file, including any embedded attachments, and
 extracts selected headers and body text for search. Add relevant attachments as

@@ -137,6 +137,115 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
                 self.capture(page, capture, "email-forced")
                 self.assertEqual(remote, [])
 
+    def test_bank_preview_uses_masked_source_fields_and_returns_to_rows(self):
+        from document.tests.test_bank_csv import ACCOUNT, sample
+
+        source = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Card activity",
+            file=ContentFile(sample(), name="activity.csv"),
+        )
+        for engine, javascript in product(self.engines, (True, False)):
+            with (
+                self.subTest(engine=engine, javascript=javascript),
+                self.browser_page(engine, java_script_enabled=javascript) as (_, page),
+            ):
+                self.authenticate(page)
+                page.goto(self.detail_url(source))
+                capture = engine if javascript else f"{engine}-no-js"
+                preview = page.get_by_role("region", name="Bank activity")
+                expect(preview).not_to_contain_text(ACCOUNT)
+                expect(preview).to_contain_text("1 held for review")
+                preview.get_by_role("link", name="1 held for review").press("Enter")
+                held = page.locator("#bank-row-10:target")
+                expect(held).to_be_in_viewport()
+                expect(held).to_contain_text("Check amount sign")
+                link = preview.get_by_role("link", name="Possible replacement · Row 3")
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+                    link.focus()
+                    expect(link).to_be_focused()
+                    self.assert_viewport_reflow(page, capture, f"bank-{theme}")
+                link.press("Enter")
+                expect(page.locator("#bank-row-3:target")).to_be_in_viewport()
+                amount = preview.get_by_role("link", name="Row 3, Amount · -12.30")
+                amount.press("Enter")
+                target = page.locator(f"#bank-{source.sha256}-3-7:target")
+                expect(target).to_be_in_viewport()
+                expect(target).to_have_text("-12.30")
+                self.capture(page, capture, "bank-source")
+                preview.get_by_role("link", name="Back to row 3").press("Enter")
+                expect(page.locator("#bank-row-3:target")).to_be_in_viewport()
+                page.evaluate("document.documentElement.style.fontSize='200%'")
+                page.emulate_media(forced_colors="active")
+                amount.focus()
+                expect(amount).to_be_in_viewport()
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+                self.capture(page, capture, "bank-zoom")
+                preview.get_by_role("link", name="Show unmasked text").press("Enter")
+                expect(
+                    page.get_by_role("region", name="Decoded document text")
+                ).to_contain_text(ACCOUNT)
+                page.get_by_role("link", name="Return to masked preview").press("Enter")
+                expect(preview).to_be_visible()
+                expect(preview).not_to_contain_text(ACCOUNT)
+
+    def test_booked_amount_and_heading_open_original_page(self):
+        from document.tests.test_booked import net_page
+        from document.tests.test_statement import statement_pdf
+
+        source = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Booked amounts",
+            file=ContentFile(statement_pdf(net_page()), name="booked.pdf"),
+        )
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "native_text",
+            [{"kind": "document", "id": str(source.pk)}],
+        )
+        process_run(run.pk)
+        url = self.url("core:analysis:detail", case_id=self.case.pk, run_id=run.pk)
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.authenticate(page)
+                page.goto(url)
+                table = page.get_by_role("table", name="Statement activity")
+                expect(table).to_contain_text("Total only")
+                expect(table).to_contain_text("Balance only")
+                for name, label, x, y in (
+                    ("Booked", "heading", 68, 670),
+                    ("2026-08-29", "date", 148, 650),
+                    ("Net (CAD)", "unit", 575, 670),
+                    ("+2.00", "refund", 575, 610),
+                ):
+                    table.get_by_role("link", name=name, exact=True).press("Enter")
+                    expect(page.locator("#document-preview")).to_contain_text(name)
+                    expect(page.locator("#document-preview img")).to_have_js_property(
+                        "naturalWidth", 1360
+                    )
+                    mark = page.locator("#document-preview rect")
+                    expect(mark).to_be_visible()
+                    mark.scroll_into_view_if_needed()
+                    self.assertAlmostEqual(
+                        float(mark.get_attribute("x")) * 6.8 + 3.4, x, delta=3
+                    )
+                    bottom = float(mark.get_attribute("y")) + float(
+                        mark.get_attribute("height")
+                    )
+                    self.assertAlmostEqual((100 - bottom) * 7.92 + 3.96, y, delta=3)
+                    self.capture(page, engine, f"booked-{label}")
+                    page.get_by_role("link", name="Back to statement").press("Enter")
+                    expect(table).to_be_visible()
+
     def test_statement_cell_opens_exact_page_and_returns(self):
         source = DocumentEvidence.objects.create(
             case=self.case,
