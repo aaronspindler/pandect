@@ -34,6 +34,8 @@ RESULT_VIEWS = {
         (image.present, "image/analysis/results.html"),
     ),
     "native_text": (document.present, GROUPED_RESULTS),
+    "email_references": (document.present, GROUPED_RESULTS),
+    "exhibit_inventory": (document.present, GROUPED_RESULTS),
     "document_comparison": (pdf_comparison.present, GROUPED_RESULTS),
     **dict.fromkeys(
         ("audio_metadata", "transcription", TRANSCRIPTION_COMPARISON),

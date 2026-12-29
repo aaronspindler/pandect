@@ -16,6 +16,7 @@ from core.evidence.types import KINDS
 from core.evidence.types import LOCATION_KINDS as LOCATIONS
 from document.analysis import comparison as pdf_comparison
 from document.analysis import deterministic as documents
+from document.analysis import exhibits, references
 from geo.analysis.deterministic import journey_claims, locations, movement
 from geo.analysis.external import geocoding, geographic_context
 from image.analysis import ai as image_ai
@@ -100,6 +101,15 @@ INPUT_GUIDANCE = {
         "can separately read PDF pages without a text layer. Inspect "
         "uncertain or skipped pages against the original. Office formats "
         "are unsupported."
+    ),
+    "email_references": (
+        "Choose up to 16 original .eml documents, 16 MiB together. Check exact "
+        "Message-ID, In-Reply-To and References fields locally."
+    ),
+    "exhibit_inventory": (
+        "Choose one PDF with native text, its IPED CSV and up to 16 documents, "
+        "images or audio files. Use at most 16 MiB together. The CSV can have "
+        "up to 128 entries in English or Brazilian Portuguese and 256 KiB."
     ),
     "document_comparison": (
         "Choose one saved text extraction from each of two unencrypted PDFs. "
@@ -212,6 +222,18 @@ OPERATIONS = {
     ),
     "native_text": Operation(
         "Extract document text", documents.native_text, ("document",), version="5"
+    ),
+    "email_references": Operation(
+        "Check email references",
+        references.email_references,
+        ("document",),
+        context_required=True,
+    ),
+    "exhibit_inventory": Operation(
+        "Check report exhibits",
+        exhibits.exhibit_inventory,
+        ("document", "image", "audio"),
+        context_required=True,
     ),
     "document_comparison": Operation(
         "Compare PDF text",
@@ -497,6 +519,12 @@ def get_operation(name):
 OPERATION_GROUPS = {
     "What is in these files?": {
         "native_text": "Read document and email text with page or line references.",
+        "email_references": (
+            "Find missing or conflicting message IDs across selected emails."
+        ),
+        "exhibit_inventory": (
+            "Check a report’s exhibit labels against its IPED list and supplied files."
+        ),
         "document_comparison": (
             "Choose two saved PDF text extractions to check wording and order "
             "against the original pages."

@@ -50,6 +50,13 @@ attributes and remote content. **Skipped email parts** lists omissions and
 Both work without JavaScript. **Download original** preserves the entire email file.
 See [email extraction](analysis-extraction.md#email-extraction) for coverage.
 
+[Email reference checks](analysis-extraction.md#check-email-references)
+open the cited raw header, even if the full body exceeds the reading limit.
+The original preview also lists In-Reply-To and References when supplied.
+[Exhibit checks](analysis-extraction.md#check-report-exhibits) open the cited
+PDF page or highlight the original CSV row as text. Return to the comparison
+or focused finding to inspect the other sources.
+
 PDFs render local page images with Previous/Next navigation and a **Page number**
 field with **Go to page**, including without JavaScript. Page changes retain the
 evidence-list filters. On unmarked pages, use **Zoom in**, **Zoom out** and

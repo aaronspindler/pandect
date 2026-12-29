@@ -104,6 +104,7 @@ def reader_location(request, kind):
     params = list_params(request)
     for key, limit in (
         ("document_page", 100),
+        ("reference_line", 65536),
         ("source_page", 999999999),
         ("message_source_page", 999999999),
         ("findings_page", 999999999),
@@ -114,7 +115,7 @@ def reader_location(request, kind):
         ("attachment_page", 999999999),
     ):
         value = request.GET.get(key, "")
-        if key == "document_page" and kind != "document":
+        if key in {"document_page", "reference_line"} and kind != "document":
             continue
         if (
             len(value) <= 9

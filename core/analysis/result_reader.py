@@ -445,9 +445,17 @@ class ResultReader:
             if source_id in self.source_map
         ]
         item["sources"] = links
-        if self.run.operation == "document_comparison" and not self.selection.focused:
+        if (
+            self.run.operation
+            in {"document_comparison", "email_references", "exhibit_inventory"}
+            and not self.selection.focused
+        ):
             origin = f"{self.request.get_full_path()}#finding-link-{item['number']}"
             for link in links:
+                for position in link.get("more_positions", []):
+                    position["url"] = citation_link(
+                        position["url"], origin, self.case.pk, "Back to comparison"
+                    )
                 for key in ("url", "original_url"):
                     link[key] = citation_link(
                         link[key], origin, self.case.pk, "Back to comparison"
@@ -515,6 +523,13 @@ class ResultReader:
             ),
             "observed_at": getattr(source.item, "observed_at", None),
         }
+        if self.run.operation in {"email_references", "exhibit_inventory"}:
+            from document.analysis.presentation import reference_links
+
+            if positions := reference_links(source, anchors):
+                link["url"] = positions[0]["url"]
+                link["label"] += " · " + positions[0]["label"]
+                link["more_positions"] = positions[1:]
         if self.run.operation == "recording_comparison" and source.derived_result_id:
             link["label"] = f"Transcript {source.derived_result_id[:8]}"
             link["derived_label"] = source.item.title

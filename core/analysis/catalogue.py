@@ -112,17 +112,13 @@ def _passage_items(case, findings, runs):
 @transaction.atomic
 def project_result(result):
     """Publish a rebuildable projection atomically alongside its canonical result."""
-    from core.analysis.report_index import measurements_v1, timing_values_v1
+    from core.analysis.report_index import report_index_fields
     from core.models import AnalysisReportIndex
 
-    metrics = result.data.get("metrics")
-    AnalysisReportIndex.objects.update_or_create(
-        result=result,
-        defaults={
-            "text": measurements_v1(result.run.operation, metrics),
-            "timing_values": timing_values_v1(result.run.operation, metrics),
-        },
-    )
+    fields = report_index_fields(result)
+    if fields is None:
+        return
+    AnalysisReportIndex.objects.update_or_create(result=result, defaults=fields)
     inputs = {source["id"]: source for source in result.run.inputs}
     operation = result.run.operation
     if operation == "comm_patterns":

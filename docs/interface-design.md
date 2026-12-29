@@ -423,6 +423,11 @@ visible and put tuning under **Options**. Explain unavailable sources beside
 their selection and link
 preparation where applicable. All actions have ordinary form fallbacks.
 
+[Reference checks](analysis-extraction.md#check-email-references) link the
+literal header, report page or inventory row and return to the gap. Keep
+IPED assignments beside their originals, require inventory confirmation
+and offer a fresh email selection from a focused gap or a complete result.
+
 Use explicit quotation selection for **Compare a claim**. **Compare plans with
 locations** initially checks an eligible focused source and respects later
 changes. It uses separate statement and observation pickers, quotes in context,

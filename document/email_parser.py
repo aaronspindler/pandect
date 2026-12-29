@@ -151,9 +151,12 @@ def _raw_headers(part, names, issues):
     return "\n".join(fields)
 
 
-def _manifest(message, records, body):
+def _manifest(message, records, body, preview):
     issues = set()
-    headers = _raw_headers(message, MESSAGE_FIELDS | MIME_FIELDS, issues)
+    names = MESSAGE_FIELDS | MIME_FIELDS
+    if preview:
+        names |= _IDENTITY.keys()
+    headers = _raw_headers(message, names, issues)
     skipped = []
     for part, path in records:
         if part is body:
@@ -205,7 +208,7 @@ def _text_body(part):
     return text, clean_decode
 
 
-def parse_email(content):
+def parse_email(content, *, preview=False):
     boundary = HEADER_END.search(content, 0, MAX_HEADER_BYTES + 4)
     if boundary is None:
         if len(content) > MAX_HEADER_BYTES:
@@ -232,7 +235,7 @@ def parse_email(content):
 
     records, defects = _inspect_parts(message)
     body = message.get_body(preferencelist=("plain", "html"))
-    manifest, coverage = _manifest(message, records, body)
+    manifest, coverage = _manifest(message, records, body, preview)
     skipped = len(manifest["skipped"])
     body_format = "Unavailable"
     text = "\n".join(headers)
@@ -272,3 +275,79 @@ def parse_email(content):
         "partial": bool(coverage),
         "coverage": " ".join(coverage) or "Listed headers and plain-text body decoded.",
     }
+
+
+# Check just the top-level physical lines. Do not look for identifiers in the
+# subject, quoted messages, attached originals, address fields or MIME bodies.
+_IDENTITY = {
+    "message-id": "Message-ID",
+    "in-reply-to": "In-Reply-To",
+    "references": "References",
+}
+_ATOM = rb"[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+"
+_DOT_ATOM = _ATOM + rb"(?:\." + _ATOM + rb")*"
+_MESSAGE_ID = re.compile(rb"<" + _DOT_ATOM + rb"@" + _DOT_ATOM + rb">")
+_MAX_IDS = 16
+
+
+def _identifiers(value):
+    """RFC 5322 §3.6.4, conservative dot-atoms with folding whitespace only."""
+    data = value.strip(b" \t\r\n")
+    ids = []
+    while data:
+        match = _MESSAGE_ID.match(data)
+        if not match or match.end() > 254 or len(ids) == _MAX_IDS:
+            return []
+        ids.append(match[0].decode("ascii"))
+        data = data[match.end() :].lstrip(b" \t\r\n")
+    return ids
+
+
+def reference_headers(content):
+    boundary = HEADER_END.search(content, 0, MAX_HEADER_BYTES + 4)
+    if boundary is None or boundary.start() > MAX_HEADER_BYTES:
+        return {"fields": [], "issues": ["Missing or oversized header block."]}
+    lines = content[: boundary.start()].splitlines(keepends=True)
+    fields = []
+    index = 0
+    while index < len(lines):
+        start = index
+        index += 1
+        while index < len(lines) and lines[index].startswith((b" ", b"\t")):
+            index += 1
+        key, colon, _ = lines[start].partition(b":")
+        if not colon or not re.fullmatch(rb"[!-9;-~]+", key):
+            return {"fields": [], "issues": ["Malformed header block."]}
+        name = _IDENTITY.get(key.decode("ascii").lower())
+        if not name:
+            continue
+        raw = b"".join(lines[start:index]).rstrip(b"\r\n")
+        if len(raw) > 1024 or len(fields) >= 8:
+            return {"fields": [], "issues": ["Identifier header limit reached."]}
+        ids = _identifiers(raw[len(key) + 1 :])
+        fields.append(
+            {
+                "header": name,
+                "line_start": start + 1,
+                "line_end": index,
+                "raw_header": raw.decode("ascii", "backslashreplace").replace(
+                    "\0", r"\x00"
+                ),
+                "ids": ids,
+            }
+        )
+    issues = []
+    for name in _IDENTITY.values():
+        matches = [field for field in fields if field["header"] == name]
+        if name == "Message-ID" and not matches:
+            issues.append("Missing Message-ID.")
+        elif len(matches) > 1:
+            issues.append(f"Repeated {name} fields.")
+            for field in matches:
+                field["ids"] = []
+        elif matches:
+            ids = matches[0]["ids"]
+            if not ids or (name == "Message-ID" and len(ids) != 1):
+                issues.append(f"Unsupported or malformed {name}.")
+                matches[0]["ids"] = []
+    return {"fields": fields, "issues": issues}

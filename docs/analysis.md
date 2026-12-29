@@ -642,6 +642,9 @@ Confirm an interrupted worker stopped before recovery. See
 
 - [Extraction](analysis-extraction.md): formats, parser isolation, anchors, partial
   coverage and synthetic evaluation for documents/images/audio/OCR/transcription.
+- [Email references](analysis-extraction.md#check-email-references) and
+  [report exhibits](analysis-extraction.md#check-report-exhibits) compare
+  selected originals locally and keep each earlier review.
 - [Communications](analysis-communications.md): text spans, sample adequacy,
   native/inferred sessions, participant review, and CSV imports for iMessage and WhatsApp.
 - [Locations](analysis-locations.md): gaps, grouping, dwell, proximity, co-location,

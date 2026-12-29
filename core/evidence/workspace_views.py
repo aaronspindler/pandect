@@ -262,13 +262,21 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
             reader_fragment = "call-content-heading"
     if "document_page" in reader_params:
         reader_fragment = "document-preview"
+    if "reference_line" in reader_params:
+        reader_fragment = "reference-line"
     if context["info_open"]:
         reader_params["info"] = "1"
     context.update(citation_navigation_context(request))
     source_url = context.get("citation_reader_url")
     if (
         reader_params.keys()
-        & {"document_page", "source_context", "source_page", "message_source_page"}
+        & {
+            "document_page",
+            "reference_line",
+            "source_context",
+            "source_page",
+            "message_source_page",
+        }
         or (
             kind in CALL_KINDS
             and reader_params.keys() & {"audio_attachment", "attachment_page"}

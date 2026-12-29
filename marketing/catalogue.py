@@ -214,6 +214,42 @@ ANALYSES = {
         ),
         "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
     },
+    "email_references": {
+        "label": "Check email references",
+        "description": (
+            "See which replies point to the same missing email. Inspect each "
+            "header and every original that claims the referenced ID."
+        ),
+        "example": (
+            "Two replies name a message missing from the export. Add the next "
+            "export to check again while keeping the earlier result."
+        ),
+        "setup": "Included. Choose up to 16 individual EML documents.",
+        "limit": (
+            "Only explicit, supported header IDs count. A missing ID cannot "
+            "establish deletion or reveal what an earlier email said."
+        ),
+        "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
+    },
+    "exhibit_inventory": {
+        "label": "Check report exhibits",
+        "description": (
+            "Compare exhibit labels on PDF pages with a confirmed IPED list. "
+            "Check the listed files against retained originals."
+        ),
+        "example": (
+            "Page 3 cites Exhibit B. The list names A and C. Open the page "
+            "and review the inventory before recording the gap."
+        ),
+        "setup": (
+            "Included. Choose a PDF and its English or Brazilian Portuguese IPED CSV."
+        ),
+        "limit": (
+            "Scans and ambiguous labels need review. A legacy digest can suggest "
+            "a match. Only supplied files can be compared byte for byte."
+        ),
+        "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
+    },
     "document_comparison": {
         "label": "Compare PDF text",
         "description": (

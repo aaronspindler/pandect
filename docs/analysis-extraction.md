@@ -9,6 +9,8 @@ calls have nothing to decode/transcribe; supplied transcripts remain independent
 | Operation | Supported input | Output and important limits |
 | --- | --- | --- |
 | Extract document text | UTF-8 with optional BOM, individual `.eml` files, or unencrypted PDF | Line/page anchors. UTF-8 BOM removal is recorded. PDF pages with usable text retain native text. Pages without native text are flagged for the separate OCR operation. Office formats are unsupported. |
+| [Check email references](#check-email-references) | Selected `.eml` originals | Claimed parents and thread context, grouped by exact ID. |
+| [Check report exhibits](#check-report-exhibits) | PDF report, its IPED CSV and optional files | Cited exhibit labels, missing rows, candidate files and byte comparisons. |
 | Inspect image metadata | JPEG and single-frame PNG | Decoded dimensions, raw EXIF/XMP, orientation, device/software claims, capture-time and GPS candidates. An absent timezone is left absent. Raw values stay available alongside interpretations. Multi-picture JPEGs inspect only the primary image with explicitly partial coverage. |
 | [Compare two images](#comparing-two-images) | Two retained JPEG or single-frame PNG originals | Exact byte match, possible visual reuse with outlined regions, or an inconclusive comparison. |
 | Inspect audio metadata | [Supported WAV or AAC-in-M4A recording](original-previews.md#recordings) | Decoded duration, sample rate, channels and codec. Includes numerical RMS and one-second digital-zero/full-scale sample observations. Supplied values remain separate, with discrepancies disclosed. |
@@ -214,6 +216,92 @@ for analysis. Mailboxes (`.mbox`, `.pst`) and Outlook `.msg` are unsupported.
 The isolated parser bounds originals to 16 MiB, top-level headers to 64 KiB,
 MIME structure to 128 parts and 12 levels, and decoded text to 2 MiB. The usual
 case settings govern any later AI analysis of the retained text.
+
+## Check email references
+
+From **Analyze evidence → Check email references**, choose 1–16 retained
+`.eml` documents. One entry groups each exact referenced ID. Open the cited
+line to see the header and compare every original claiming that ID. **Download
+results** includes the selected headers, line ranges, source IDs and SHA-256
+checksums. Non-ASCII bytes and nulls in unsupported fields appear as escapes.
+
+Following [RFC 5322 §3.6.4](https://datatracker.ietf.org/doc/html/rfc5322#section-3.6.4),
+**In-Reply-To** names one or more claimed parents. **References** supplies
+thread context only. Version 1 accepts angle-bracketed ASCII dot-atom IDs up
+to 254 bytes with folding whitespace. Case and punctuation matter. Subjects,
+quoted text, attachments, comments and obsolete ID forms supply no matches.
+The isolated reader checks the top 64 KiB header block and up to eight ID
+fields, each at most 1,024 bytes with up to 16 IDs. Repeated or malformed
+fields, missing Message-ID and exceeded limits leave coverage incomplete.
+
+Separate acquisitions with matching SHA-256 remain separate. Conflicting
+claims and direct parent cycles stay open. In the [seven-message example](../document/tests/test_reference_checks.py),
+two replies cite one missing ID, another finds one candidate and another
+finds two different claimants. Missing from this selection says nothing about
+deletion, sender identity or the contents of a missing message.
+
+Open a gap, **Mark important** and add a dated note to record your review.
+**Add emails and recheck** starts a new selection with the earlier sources
+checked. Add the later export and open the candidate’s **Message-ID** before
+revisiting the note. This leaves the earlier selection, method version and
+review intact. No follow-up closes automatically.
+
+## Check report exhibits
+
+From **Analyze evidence → Check report exhibits**, assign one PDF report and
+its IPED inventory. Confirm which list belongs to this report and whether
+**Bookmark** or **Marcador** identifies exhibits. Enter physical row numbers
+separated by commas to restrict the comparison. Row 1 contains the headings.
+Leave the field blank to check the whole inventory.
+
+Version 1 checks up to 128 explicit references in native text from one
+unencrypted PDF within the [document limits](#resource-and-privacy-bounds).
+Use a single uppercase Latin letter or number 1–999, such as **Exhibit B**
+or **Exhibit 12**. The inventory may omit the word Exhibit. Open the page
+and each cited row. Duplicate or compound labels, scans and missing pages or
+rows need review. In the generated test, the report cites A, B and C. The
+selected rows contain A and two entries for C. B remains missing even with
+a B elsewhere. C stays ambiguous.
+
+The supported CSV follows the [IPED FileList exporter](https://github.com/sepinf-inc/IPED/blob/1d3117ec2219effa8beffc9690328bf98046854b/iped-engine/src/main/java/iped/engine/task/ExportCSVTask.java#L103-L208)
+at `1d3117ec` and its [English](https://github.com/sepinf-inc/IPED/blob/1d3117ec2219effa8beffc9690328bf98046854b/iped-app/resources/localization/iped-engine-messages.properties)
+and [Brazilian Portuguese](https://github.com/sepinf-inc/IPED/blob/1d3117ec2219effa8beffc9690328bf98046854b/iped-app/resources/localization/iped-engine-messages_pt_BR.properties)
+headers. Use UTF-8, up to 256 KiB, 128 rows and 1,024 characters per cell.
+The [reader](../document/iped_parser.py) requires all 15 quoted fields in
+order with a comma in English or semicolon in Portuguese. It retains the
+export checksum, selected row, exhibit field, name, size, MD5, SHA1, path
+and TrackId when present. Links, formulas and paths remain inert. The method
+ignores times, extension, category and deletion or carving flags. This export
+has no SHA-256 field. The tests use generated rows for these two profiles.
+
+Choose up to 16 original documents, images or audio files. Pandect computes
+SHA-256 locally for each acquisition. A name or a matching MD5 or SHA-1 can
+suggest a candidate after a rename. Reported size or digest disagreements
+and different candidate bytes flag conflicts. When two supplied files are
+identical but disagree with the row, the result shows both observations. Paths and tracking IDs cannot
+verify bytes. A row without a usable comparison stays unchecked. No file
+match means no candidate among the files chosen for this run.
+
+If you have a known original for one row, choose **Reference file for one
+row** and enter its row number. **Verified identical bytes** means another
+supplied file matches that original byte for byte. The link between the
+original and that row depends on your review. This check cannot validate a
+package or establish a chain of custody.
+
+Both checks run locally on active same-case originals, up to 16 MiB together
+or the lower configured analysis limit. No provider, key, download or model
+is needed. Results remain in case analysis history, outside search and
+Evidence Chat. **Run again** retries the exact inputs. Restore archived files
+and check permissions and storage if results are withheld. A busy verification
+can be retried shortly. For a rate limit, wait one minute. Interactive
+inspection, download and retry share a five-second checksum deadline per
+selection and fixed minute limits of 36 requests per account, 72 per case
+and 144 per installation. The worker allows 45 seconds to verify the original
+bytes again before publication, then rechecks case access and active sources.
+Important lists show saved labels without rehashing the full selection.
+After a file or format limit, start a new check with a
+smaller or supported selection. [Case transfer](operations.md#case-transfer)
+verifies saved results against the packaged originals.
 
 ## Compare PDF text
 

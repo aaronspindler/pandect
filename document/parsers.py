@@ -140,10 +140,36 @@ def _render_page(document, number, *, max_side, max_scale):
 
 
 def parse(operation, content, options):
-    if options.get("email") is True:
-        from document.email_parser import parse_email
+    if operation == "exhibit_inventory":
+        from document.iped_parser import inventory
 
-        return parse_email(content)
+        return inventory(content)
+    if operation == "email_references":
+        from document.email_parser import reference_headers
+
+        return reference_headers(content)
+    if options.get("email") is True:
+        from document.email_parser import parse_email, reference_headers
+
+        preview = operation == "document_preview"
+        if preview and options.get("reference_line"):
+            fields = reference_headers(content)["fields"]
+            try:
+                parsed = parse_email(content, preview=True)
+            except ParserFailure:
+                parsed = {}
+            if parsed.get("status") != "complete":
+                parsed = {
+                    "status": "complete",
+                    "format": "Email",
+                    "partial": True,
+                    "coverage": (
+                        "Only reference headers available. "
+                        "Download the original to inspect the full message."
+                    ),
+                }
+            return parsed | {"reference_fields": fields}
+        return parse_email(content, preview=preview)
     return (
         _preview(content, options)
         if operation == "document_preview"

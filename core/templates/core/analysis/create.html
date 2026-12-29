@@ -99,12 +99,12 @@
   </div>
   {% if operation == 'claim_comparison' %}<p>Choose the message or call transcript with the claim and up to five sources to compare with it.</p>{% endif %}
   {% if case_sources_url %}<p class="muted">Showing material for this record. <a href="{{ case_sources_url }}">Choose from all case evidence</a>.</p>{% endif %}
-  {% if input_guidance %}<details class="disclosure"{% if not source_options or operation == 'source_dependence' %} open{% endif %}><summary>Supported sources</summary><p>{{ input_guidance }}</p></details>{% endif %}
+  {% if input_guidance %}<details class="disclosure"{% if not source_options or operation == 'source_dependence' or operation == 'email_references' or operation == 'exhibit_inventory' %} open{% endif %}><summary>Supported sources</summary><p>{{ input_guidance }}</p></details>{% endif %}
 
   <fieldset class="analysis-sources{% if form.sources.errors %} field-error{% endif %}" id="{{ form.sources.auto_id }}_group"{% if source_options or form.sources.aria_describedby %} aria-describedby="{% if source_options %}analysis-source-guidance{% endif %}{% if source_options and form.sources.aria_describedby %} {% endif %}{{ form.sources.aria_describedby }}"{% endif %} tabindex="-1">
     <legend class="sr-only">{{ form.sources.label }}</legend>
     {% if assignment_options %}
-      <p>{% if form.group_a %}Assign each source to one of the two writing samples. Choose at least one for each sample.{% else %}Choose which sources to include. Keep the inferred grouping or set the session boundary for a source.{% endif %}</p>
+      <p>{% if operation == 'exhibit_inventory' %}Assign the report and its inventory. Include the files to compare. If you have a known original for one row, choose it as the reference file.{% elif form.group_a %}Assign each source to one of the two writing samples. Choose at least one for each sample.{% else %}Choose which sources to include. Keep the inferred grouping or set the session boundary for a source.{% endif %}</p>
       {% for field in assignment_fields %}{% if field.errors %}<div tabindex="-1" id="{{ field.auto_id }}">{{ field.label }}{{ field.errors }}</div>{% endif %}{% endfor %}
     {% endif %}
     {% if source_options %}
@@ -164,9 +164,9 @@
 
   <h2 id="analysis-next" tabindex="-1">{% if form.task_fields or form.assumptions %}Analysis options{% else %}Review selection{% endif %}</h2>
   {% if operation == 'proximity' %}{% include 'geo/analysis/area_picker.html' %}{% endif %}
-  {% if form.task_fields and not assignment_options %}
+  {% if form.task_fields and not assignment_options or operation == 'exhibit_inventory' %}
   <fieldset class="form-layout analysis-task-fields">
-    <legend>{% if operation == 'proximity' %}Choose an area{% else %}Describe the comparison{% endif %}</legend>
+    <legend>{% if operation == 'proximity' %}Choose an area{% elif operation == 'exhibit_inventory' %}Confirm this inventory{% else %}Describe the comparison{% endif %}</legend>
     {% if operation == 'proximity' %}<p class="help-text">Enter the centre coordinates and radius, or supply an area boundary.</p>{% endif %}
     {% for field in form.task_fields %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}
   </fieldset>

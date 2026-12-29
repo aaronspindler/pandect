@@ -8,13 +8,133 @@ from playwright.sync_api import expect
 
 from audio.models import AudioEvidence
 from cases.models import Case, CaseMembership
-from config.tests.browser_base import BrowserTestCase
+from config.tests.browser_base import BrowserTestCase, CaseBrowserTestCase
 from core.analysis.services import start_run
 from core.analysis.tests.testing import wav_bytes
 from core.analysis.worker import process_run
 from document.models import DocumentEvidence
 from document.tests.test_analysis import pdf_bytes
+from document.tests.test_references import iped_csv, iped_row, message
 from document.tests.test_transactions import reviewed_statement
+
+
+class ReferenceBrowserTests(CaseBrowserTestCase):
+    artifact_subdirectory = "reference-browser"
+
+    def original(self, name, content):
+        return DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title=name,
+            file=ContentFile(content, name=name),
+        )
+
+    def finish(self, page, javascript):
+        page.get_by_role("button", name="Start analysis").press("Enter")
+        expect(page.get_by_role("button", name="Cancel processing")).to_be_visible()
+        self.db(process_run, urlsplit(page.url).path.rstrip("/").split("/")[-1])
+        if not javascript:
+            page.get_by_role("link", name="Refresh status").press("Enter")
+
+    def test_keyboard_recheck_opens_the_newly_supplied_message(self):
+        for name in ("alpha", "beta"):
+            self.original(
+                name + ".eml", message(name, "In-Reply-To: <absent@test>\r\n")
+            )
+        self.original("arrival.eml", message("absent"))
+        chooser = self.url("core:analysis:create", case_id=self.case.pk)
+        for engine, javascript in product(self.engines, (True, False)):
+            with (
+                self.subTest(engine=engine, javascript=javascript),
+                self.browser_page(engine, java_script_enabled=javascript) as (_, page),
+            ):
+                self.authenticate(page)
+                capture = engine if javascript else engine + "-no-js"
+                page.goto(chooser)
+                page.get_by_role(
+                    "link", name="Check email references", exact=True
+                ).press("Enter")
+                for label in ("alpha.eml", "beta.eml"):
+                    page.get_by_role("checkbox", name=label).press("Space")
+                self.finish(page, javascript)
+                expect(
+                    page.get_by_role("heading", name="No match in selection")
+                ).to_be_visible(timeout=15000)
+                expect(page.locator(".analysis-source-excerpt")).to_have_count(2)
+                self.assert_viewport_reflow(page, capture, "missing")
+                page.get_by_role("link", name="alpha.eml · Line 3").press("Enter")
+                line = page.locator("#reference-line")
+                expect(line).to_be_focused()
+                expect(line).to_contain_text("In-Reply-To: <absent@test>")
+                self.capture(page, capture, "header")
+                page.get_by_role("link", name="Back to finding").press("Enter")
+                page.get_by_role("button", name="Add emails and recheck").press("Enter")
+                for label in ("alpha.eml", "beta.eml"):
+                    expect(page.get_by_role("checkbox", name=label)).to_be_checked()
+                addition = page.get_by_role("checkbox", name="arrival.eml")
+                expect(addition).not_to_be_checked()
+                addition.press("Space")
+                self.finish(page, javascript)
+                expect(page.get_by_role("heading", name="One candidate")).to_be_visible(
+                    timeout=15000
+                )
+                page.get_by_role("link", name="arrival.eml · Line 2").press("Enter")
+                expect(line).to_be_focused()
+                expect(line).to_contain_text("Message-ID: <absent@test>")
+
+    def test_report_inventory_page_row_and_return(self):
+        self.original("report.pdf", pdf_bytes("Exhibit A", "Exhibit B"))
+        self.original(
+            "list.csv",
+            iped_csv(iped_row("A", "proof.txt", path="=<script>"), iped_row("C")),
+        )
+        self.original("proof.txt", b"synthetic receipt")
+        chooser = self.url("core:analysis:create", case_id=self.case.pk)
+        for engine, javascript in product(self.engines, (True, False)):
+            with (
+                self.subTest(engine=engine, javascript=javascript),
+                self.browser_page(engine, java_script_enabled=javascript) as (_, page),
+            ):
+                self.authenticate(page)
+                capture = engine if javascript else engine + "-no-js"
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                page.goto(chooser + "?operation=exhibit_inventory")
+                for filename, role in (
+                    ("report.pdf", "report"),
+                    ("list.csv", "inventory"),
+                    ("proof.txt", "auto"),
+                ):
+                    page.get_by_role("combobox", name=filename).select_option(role)
+                self.assert_viewport_reflow(page, capture, "inventory")
+                page.get_by_role(
+                    "checkbox", name="I checked that this inventory"
+                ).press("Space")
+                self.finish(page, javascript)
+                gap = page.get_by_role(
+                    "article", name="Missing from selected inventory"
+                )
+                expect(gap).to_be_visible(timeout=15000)
+                gap.scroll_into_view_if_needed()
+                self.capture(page, capture, "exhibit-gap")
+                gap.get_by_role("link", name="report.pdf · Page 2").press("Enter")
+                expect(page.locator("#document-preview")).to_contain_text("Page 2 of 2")
+                page.get_by_role("link", name="Back to comparison").press("Enter")
+                expect(
+                    gap.get_by_role("link", name="Missing from selected inventory")
+                ).to_be_focused()
+                row = page.get_by_role("article", name="Possible match")
+                row.scroll_into_view_if_needed()
+                self.assert_viewport_reflow(page, capture, "possible")
+                row.get_by_role("link", name="list.csv · Row 2").press("Enter")
+                line = page.locator("#reference-line")
+                expect(line).to_be_focused()
+                expect(line).to_contain_text("=<script>")
+                expect(
+                    page.locator("#document-preview a, #document-preview script")
+                ).to_have_count(0)
+                self.capture(page, capture, "csv")
+                page.get_by_role("link", name="Back to comparison").press("Enter")
+                expect(row.get_by_role("link", name="Possible match")).to_be_focused()
 
 
 class OriginalPreviewBrowserTests(BrowserTestCase):

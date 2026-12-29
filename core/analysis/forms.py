@@ -6,6 +6,7 @@ from django import forms
 
 from core.analysis.form_base import BaseAnalysisForm
 from core.analysis.report_forms import BaseReportForm
+from document.analysis_forms import DocumentAnalysisForm
 from geo.analysis_forms import GeoAnalysisForm
 from geo.report_forms import VehicleReportForm
 from image.analysis_forms import ImageAnalysisForm
@@ -33,6 +34,7 @@ def analysis_form(*args, case, operation, query="", evidence=None, **kwargs):
     """Build the ordinary Django form owned by the selected operation's domain."""
     form_class = BaseAnalysisForm
     for candidate in (
+        DocumentAnalysisForm,
         ImageAnalysisForm,
         GeoAnalysisForm,
         PhoneAnalysisForm,

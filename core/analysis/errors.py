@@ -7,6 +7,9 @@ class AnalysisError(Exception):
         super().__init__(code)
 
 
+VERIFICATION_STATUS = {"reference_review_rate_limit": 429, "preview_busy": 503}
+
+
 MODEL_CITATION_FAILURE = (
     "The AI suggestions did not have verifiable source citations. "
     "Try again or choose fewer sources."
@@ -247,6 +250,8 @@ ERROR_MESSAGES = {
         "the source and start a new selection."
     ),
     "input_limit": "A selected file exceeds the size limit for this check.",
+    "reference_review_rate_limit": "Too many reference checks. Try again in a minute.",
+    "preview_busy": "Original verification is busy. Try again shortly.",
     "audio_duration_limit": "A recording exceeds the duration limit for this check.",
     "writing_evidence_changed": (
         "Case evidence changed while this result was being verified."

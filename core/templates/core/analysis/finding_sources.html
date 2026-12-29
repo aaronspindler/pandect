@@ -5,6 +5,7 @@
   <li>
     <div class="analysis-source-links">
       <a href="{% citation_link source.url finding_citation_origin case.pk 'Back to finding' %}">{% if focused_finding and source.import_row and not source.original %}Imported message · Export row {{ source.import_row }}{% else %}{{ source.label }}{% endif %}</a>
+      {% for position in source.more_positions %}<a href="{% citation_link position.url finding_citation_origin case.pk 'Back to finding' %}">{{ position.label }}</a>{% endfor %}
       {% if source.attachment_label %}<span class="muted">{{ source.attachment_label }}</span>{% endif %}
       {% if source.derived %}<span class="muted">{{ source.derived_label }}</span><a href="{% citation_link source.original_url finding_citation_origin case.pk 'Back to finding' %}">Open original</a>{% endif %}
       {% for passage in source.audio_passages %}{% if not forloop.first %}<a href="{% citation_link passage.url finding_citation_origin case.pk 'Back to finding' %}">Open recording at {{ passage.start }}–{{ passage.end }} seconds</a>{% endif %}{% endfor %}
@@ -27,7 +28,9 @@
     {% if source.reviewed_coordinates %}
     <p class="muted">Address estimate · {{ source.reviewed_coordinates.0 }}, {{ source.reviewed_coordinates.1 }}</p>
     {% endif %}
-    {% if source.anchors %}<div class="analysis-source-anchors muted">{% include 'core/analysis/anchors.html' with anchors=source.anchors locators_only=focused_finding import_row=source.import_row %}</div>{% endif %}
+    {% if run.operation == 'email_references' or run.operation == 'exhibit_inventory' %}
+      {% include 'document/reference_details.html' with anchors=source.anchors only %}
+    {% elif source.anchors %}<div class="analysis-source-anchors muted">{% include 'core/analysis/anchors.html' with anchors=source.anchors locators_only=focused_finding import_row=source.import_row %}</div>{% endif %}
     {% if focused_finding and run.operation == 'claim_comparison' and item.text %}
       <blockquote class="analysis-source-excerpt">{{ item.text }}</blockquote>
     {% elif source.difference %}

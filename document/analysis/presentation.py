@@ -93,9 +93,46 @@ def verify_statement_reviews(items, saved):
                 )
 
 
+def reference_links(source, anchors):
+    """One returnable link for each distinct page, header or physical CSV row."""
+    if source.kind != "document":
+        return []
+    links = {}
+    for anchor in anchors:
+        page = anchor.get("page")
+        line = anchor.get("line_start") or anchor.get("source_row")
+        if type(page) is int and 1 <= page <= 100:
+            links[f"Page {page}"] = (
+                f"{source.url}?document_page={page}#document-preview"
+            )
+        elif type(line) is int and 1 <= line <= 65536:
+            end = anchor.get("line_end")
+            label = f"Row {line}" if anchor.get("source_row") else f"Line {line}"
+            if type(end) is int and line < end <= 65536:
+                label = f"Lines {line}–{end}"
+            links[label] = f"{source.url}?reference_line={line}#reference-line"
+    return [{"label": label, "url": url} for label, url in links.items()]
+
+
 def present(operation, items, formatter):
     for item in items:
-        prioritize_measurements(item, "Coverage", "Status", "Reason")
+        if operation == "email_references":
+            prioritize_measurements(item, "Referenced ID", "Role", "Review", "Reason")
+        elif operation == "exhibit_inventory":
+            prioritize_measurements(
+                item,
+                "Exhibit",
+                "Report text",
+                "IPED row",
+                "Bookmark",
+                "Marcador",
+                "Reported name",
+                "Reason",
+                "Repeated label",
+                "Repeated TrackId",
+            )
+        else:
+            prioritize_measurements(item, "Coverage", "Status", "Reason")
         if layout := item.get("statement"):
             if not _statement_cells(layout):
                 item.pop("statement")
@@ -115,6 +152,8 @@ def present(operation, items, formatter):
                 (list(zip(layout["columns"], row, strict=True)), entry)
                 for row, entry in zip(rows, entries, strict=True)
             ]
+    if operation in {"email_references", "exhibit_inventory"}:
+        return [{"items": items}]
     return group_by_source(items)
 
 

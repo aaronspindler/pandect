@@ -52,6 +52,11 @@ def check_operation_source_limits(case, operation, parameters, selections):
     from core.analysis.operations import OPERATIONS
     from phone.analysis.screenshot_messages import OPERATION, validate_selection
 
+    if operation in {"email_references", "exhibit_inventory"}:
+        from document.analysis.references import check_count
+
+        check_count(operation, len(selections))
+
     if operation == "source_dependence":
         from core.analysis.source_dependence import MAX_ORIGINALS
 

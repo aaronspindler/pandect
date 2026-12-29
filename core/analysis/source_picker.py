@@ -260,6 +260,8 @@ def _source_choices(
             .filter(is_archived=False)
             .only("id", "title", "created_at")
         )
+        if operation == "email_references":
+            queryset = queryset.filter(original_filename__iendswith=".eml")
         if evidence is not None:
             queryset = queryset.filter(pk=evidence[1].pk)
         if query:
@@ -454,6 +456,8 @@ def source_choices(
     extractions_by_kind=EXTRACTIONS_BY_KIND,
 ):
     if operation in {
+        "email_references",
+        "exhibit_inventory",
         "plate_ocr",
         "qr_codes",
         "image_similarity",

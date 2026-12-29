@@ -178,7 +178,7 @@ def start_run(
         case, operation, parameters, approved_execution, external_grant_revision
     )
     external = bool(execution and execution["location"] == "external")
-    if operation == "image_similarity":
+    if operation in {"image_similarity", "email_references", "exhibit_inventory"}:
         require_retained_inputs = True
     if operation == "claim_comparison":
         from text.analysis.claim_comparison import MAX_SOURCES, validate_selection

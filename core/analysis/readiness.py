@@ -195,6 +195,8 @@ def source_readiness(case, operation, choices):
     records = {}
     for kind in {x["kind"] for x in selected.values()}:
         fields = ["pk", "sha256", "is_archived"]
+        if operation in {"email_references", "exhibit_inventory"}:
+            fields.append("original_filename")
         if kind == "audio":
             fields.append("byte_size")
         queryset = scoped_evidence(case, kind)
@@ -301,6 +303,10 @@ def source_readiness(case, operation, choices):
             state, blocking = "Source unavailable", True
         elif item.is_archived:
             state, blocking = "Archived source", True
+        elif operation in {"email_references", "exhibit_inventory"}:
+            state = item.original_filename
+            if operation == "email_references" and not state.lower().endswith(".eml"):
+                state, blocking = "Choose an .eml document", True
         elif operation == "source_dependence" and kind in CALL_KINDS and not addition:
             state, blocking = "Choose a recording or supplied transcript", True
         elif operation in TEXT_OPERATIONS:

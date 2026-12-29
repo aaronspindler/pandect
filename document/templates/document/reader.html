@@ -1,4 +1,12 @@
 <section id="document-preview" aria-label="Document preview">
+  {% if reference_line and not error %}
+    <div id="reference-line" tabindex="-1" data-workspace-anchor-focus>
+      {% if reference_text %}
+        <p>{% if preview.format == 'Email' %}Header at line{% else %}Inventory row{% endif %} {{ reference_line }}</p>
+        <div class="original-text"><mark>{{ reference_text }}</mark></div>
+      {% else %}<p class="notice">This line is unavailable. Check the original.</p>{% endif %}
+    </div>
+  {% endif %}
   {% if error %}<p class="notice">{{ error }}{% if source_problem %} Ask your administrator to check the retained original and storage.{% endif %}</p>
     {% if page_error %}<a class="button button-secondary" href="{{ first_page_url }}">Open first page</a>{% endif %}
   {% elif preview.format == 'UTF-8' %}
@@ -6,8 +14,8 @@
     <div class="original-text" tabindex="0" role="region" aria-label="Decoded document text">{{ preview.text }}</div>
   {% elif preview.format == 'Email' %}
     {% if preview.partial %}<p class="notice">{{ preview.coverage }}</p>{% endif %}
-    {% include 'document/email_manifest.html' with manifest=preview.email_manifest only %}
-    <div class="original-text" tabindex="0" role="region" aria-label="Decoded email text">{{ preview.text }}</div>
+    {% if preview.email_manifest %}{% include 'document/email_manifest.html' with manifest=preview.email_manifest only %}{% endif %}
+    {% if preview.text %}<div class="original-text" tabindex="0" role="region" aria-label="Decoded email text">{{ preview.text }}</div>{% endif %}
   {% elif preview.format == 'PDF' %}
     <div class="document-page-controls">
     <nav class="actions" aria-label="Document pages">
