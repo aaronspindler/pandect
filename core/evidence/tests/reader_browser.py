@@ -407,6 +407,29 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                 pending.pop().continue_()
                 expect(selected).to_be_in_viewport()
 
+    def test_selected_original_when_results_styles_arrive_last(self):
+        record = self.make_text_record("Earliest receipt")
+        for number in range(24):
+            self.make_text_record(f"Source {number}")
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.authenticate(page)
+                # The workspace sheet can arrive before the reader styles.
+                pending = []
+                results = "**/*analysis-results*.css*"
+                page.route(results, pending.append, times=1)
+                with (
+                    page.expect_request(results),
+                    page.expect_response("**/*workspace*.css*") as workspace,
+                ):
+                    page.goto(self.evidence_url(record), wait_until="commit")
+                workspace.value.finished()
+                selected = page.locator('.evidence-row[aria-current="true"]')
+                expect(selected).to_have_text(record.title)
+                pending.pop().continue_()
+                page.wait_for_load_state("load")
+                expect(selected).to_be_in_viewport()
+
     def test_evidence_table_metadata_and_responsive_navigation(self):
         sender = Person.objects.create(case=self.case, first_name="Jordan Smith")
         DocumentEvidence.objects.create(

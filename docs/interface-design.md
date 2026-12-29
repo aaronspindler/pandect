@@ -132,7 +132,9 @@ Vehicle headers place **Add a location** and **Import vehicle locations** beside
   has focus, Up and Down move focus within the page. Enter opens it. The selected
   original takes the page heading, with the collection as a lower-level
   heading. When opening a source from a finding, bring the selected row into
-  view once the split layout is ready. Offer **Show in list** if the record
+  view once the split layout is ready. A direct link can load the reader styles
+  after the list styles. Check the row against the finished pane on a full
+  page load as well as a workspace visit. Offer **Show in list** if the record
   falls outside the current page. When the reader hides the collection, offer
   the same action in the reader and open the list at that row.
   Keep search and structured filters in the URL.
