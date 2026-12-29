@@ -20,6 +20,15 @@
 .packet-private code { font-size:.875rem; }
 .packet-confirm { flex-basis:100%; }
 .packet-walkthrough { margin-inline:auto; }
+.brief-comparison {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr));
+  gap:1.5rem 2rem;
+}
+.brief-jumps { display:grid; margin-bottom:1rem; }
+.brief-jumps a { display:flex; align-items:center; min-height:2.75rem; }
+.brief-comparison details { margin-block:.5rem 1rem; }
+.brief-comparison summary { min-height:2.75rem; padding-block:.5rem; cursor:pointer; }
 .packet-walkthrough .packet-excerpt { font-size:clamp(1.125rem, 2vw, 1.5rem); }
 @media print { .packet-private, .packet-confirm { display:none; } }
 .packet-preview nav { border-block:1px solid var(--divider); padding-block:1rem; margin-block:1.5rem; }

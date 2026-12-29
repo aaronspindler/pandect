@@ -84,8 +84,10 @@ def _ranges(original, excerpt, wording, first):
     return ranges
 
 
-def _attribution(case, kind, item, start, end):
+def _attribution(case, kind, item, start, end, through):
     if kind == "text-message":
+        if through and item.sender.created_at > item.created_at:
+            raise ValidationError(UNAVAILABLE)
         return [f"Recorded sender · {item.sender}"], []
     labels = [f"Reported source · {item.source}"] if item.source else []
     history = []
@@ -103,6 +105,13 @@ def _attribution(case, kind, item, start, end):
     for row in authors[:13]:
         if (
             len(history) == 12
+            or (
+                through
+                and not max(item.created_at, row.person.created_at)
+                <= row.created_at
+                <= row.updated_at
+                <= through
+            )
             or row.source_sha256 != item.sha256
             or row.end > len(item.body)
             or row.text_sha256
@@ -120,7 +129,7 @@ def _attribution(case, kind, item, start, end):
     return labels or ["No speaker or attribution recorded"], history
 
 
-def quotation_context(case, source, fields):
+def quotation_context(case, source, fields, *, through=None):
     """Rebuild context from the current authorized original. Store only its digest."""
     if fields["wording"] == "paraphrase":
         return None
@@ -129,7 +138,7 @@ def quotation_context(case, source, fields):
         raise ValidationError(
             "Direct wording requires a retained text or written message."
         )
-    rows = active_at_cutoff(scoped_evidence(case, kind), kind, None)
+    rows = active_at_cutoff(scoped_evidence(case, kind), kind, through)
     if kind == "text-message":
         rows = rows.select_related("sender")
     item = (
@@ -149,7 +158,7 @@ def quotation_context(case, source, fields):
         int(fields.get("quote_start") or 0),
     )
     start, end = ranges[0][0], ranges[-1][1]
-    labels, history = _attribution(case, kind, item, start, end)
+    labels, history = _attribution(case, kind, item, start, end, through)
     identity = [source["ref"], source["version"], ranges, labels, history]
     digest = sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
     pieces = []

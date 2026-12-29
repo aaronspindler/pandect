@@ -17,6 +17,7 @@
   <section class="content-section" aria-labelledby="private-references">
     <h2 id="private-references">Case references</h2>
     <p>Names, review history and these private links stay in the case.</p>
+    {% if revision.reviewed_at %}<a class="record-link" data-workspace-document href="{% url 'cases:brief_history' case.pk revision.pk %}">Reconstruct review</a>{% endif %}
     <ol>
       {% for exhibit,source in items %}
       <li>

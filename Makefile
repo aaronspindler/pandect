@@ -9,6 +9,7 @@ BROWSER_GROUP_1 = \
 	request_activity.tests.browser \
 	accounts.tests.preferences_browser \
 	cases.tests.collaboration_browser \
+	cases.tests.brief_history_browser \
 	geo.tests.vehicle_import_browser \
 	geo.tests.records_browser \
 	people.tests.social_accounts_browser \

@@ -199,6 +199,63 @@ copies are outside Pandect's access controls. Whole-case transfers include the
 private drafts, review history and unavailable references. Request auditing
 can retain submitted form bodies.
 
+#### Reconstruct a review
+
+From an issued revision choose **Reconstruct review**. **Available by** is
+the recorded issue instant in UTC, including fractional seconds. The
+investigator’s coverage date and reported event dates answer different
+questions. For example, a log added on 13 March may describe a handover
+on 12 March. That log cannot enter a review issued the night before.
+
+The earlier view shows just that revision, its reviewer, interpretation,
+open questions and ordered citations. Reviewer names use current account
+labels or imported attribution. The account reference stays with the review.
+Expand **Source version** to check when the original entered the case and
+which version was selected. The original must still be active in this case
+and match the version saved with the draft. Pandect checks the retained
+bytes, the order of case creation, intake, edits and archiving, and any
+quotation and attribution fingerprint. A changed speaker name, a withdrawn
+attribution or a restored original can leave a gap. Check the remaining
+verified exhibits individually. The title, interpretation and questions are
+withheld when the full selection cannot be verified. The issued revision
+remains intact.
+
+**Compare with current evidence** checks the same originals today and, when
+available, compares the most recent subsequent review of this brief. Jump to
+a citation to compare its role, wording, date, source reference and any
+checksum explicitly included in the brief. A new citation can refer to an
+original already in the case. An omitted citation
+does not establish a retraction. Unchanged support means the same cited
+version and disclosure still verify. The investigator judges whether the
+accounts agree. For example, a gate clock adjusted from 17:56 to 18:03 falls
+after a scheduled handover at 18:00 and before a logged handover at 18:10.
+
+To check an original before issuing another revision, owners and editors
+can select up to 12 originals in the packet picker, choose **Use selected
+originals in a case brief**, then **Compare without saving** next to the
+brief. This opens its latest issued revision even when a newer draft exists.
+**Selected now** shows the current, verified selection separately. Those
+links require the selecting account and current owner or editor access.
+**Show earlier review only** leaves out this selection.
+
+For cited documents the comparison also links the earliest verifiable
+completed or partial local, single-document native text run. Its recorded
+inputs, method and execution route must match the result. Its start, result
+and finish times must be in order. Publication can follow intake. A brief
+cites the original. This comparison excludes drafts, unrelated records,
+search suggestions, request history and any interpretation generated on
+demand. It makes no analysis or search requests. It cannot establish who
+read a record or extraction, or who drove a vehicle.
+
+Both screens are read-only for current case members. Private source links
+leave the historical view and recheck access and versions. **Back to review**
+returns to the citation or selected row. **Inspect current original** can
+open a different version outside the reconstruction. The same 16 MiB and
+five-second limits apply across all distinct files in the comparison,
+including **Selected now**.
+If the comparison is too large, open the individual revisions. No history,
+private links or additional material are added to downloaded packets.
+
 ## Investigator workflow
 
 Owners/editors open **Add evidence** to jump directly to uploads, manual records,

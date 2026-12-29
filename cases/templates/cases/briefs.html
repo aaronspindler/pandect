@@ -12,7 +12,7 @@
   <section class="content-section" aria-labelledby="selected-heading">
     <h2 id="selected-heading">Selected originals</h2>
     <ul>{% for source in sources %}<li><a href="{{ source.url }}" target="_blank" rel="noopener">{{ source.title }} · {{ source.short_id }} (opens in a new tab)</a></li>{% endfor %}</ul>
-    <p>Choose a brief below to add these originals, or start a new one. Check any new source version and enter the wording you can disclose.</p>
+    <p>Compare with the latest review, add these originals to a draft or start a new brief. Check any new source version and enter the wording you can disclose.</p>
     <a class="button button-primary" href="{% url 'cases:brief_new' case.pk %}?selection={{ selection|urlencode }}">Start a new brief</a>
   </section>
   {% elif can_edit %}
@@ -31,7 +31,12 @@
           <a class="record-link" href="{% url 'cases:brief_revision' case.pk row.pk %}">{{ row.title }}</a>
           <p class="muted">Revision {{ row.number }} · {% if row.reviewed_at %}Reviewed{% else %}Draft{% endif %} · {{ row.author|history_name:case }} · {{ row.created_at|date:"j M Y, H:i T" }}</p>
         </div>
-        {% if selection %}<a class="button button-secondary" href="{% url 'cases:brief_edit' case.pk row.pk %}?selection={{ selection|urlencode }}">Add to {{ row.title }}</a>{% endif %}
+        {% if selection %}
+          <div class="actions">
+            {% if row.last_review %}<a class="record-link" data-workspace-document href="{% url 'cases:brief_history' case.pk row.last_review %}?compare=now&amp;selection={{ selection|urlencode }}">Compare without saving<span class="visually-hidden"> · {{ row.title }}</span></a>{% endif %}
+            <a class="button button-secondary" href="{% url 'cases:brief_edit' case.pk row.pk %}?selection={{ selection|urlencode }}">Add to {{ row.title }}</a>
+          </div>
+        {% endif %}
       </li>
       {% empty %}<li>No briefs saved yet.</li>{% endfor %}
     </ul>

@@ -2,6 +2,7 @@ from django.urls import path
 
 from . import (
     activity,
+    brief_history,
     briefs,
     collaboration_views,
     settings_views,
@@ -63,6 +64,11 @@ urlpatterns = [
         "<uuid:case_id>/briefs/<uuid:revision_id>/",
         briefs.revision,
         name="brief_revision",
+    ),
+    path(
+        "<uuid:case_id>/briefs/<uuid:revision_id>/history/",
+        brief_history.review,
+        name="brief_history",
     ),
     path(
         "<uuid:case_id>/briefs/<uuid:revision_id>/revise/",

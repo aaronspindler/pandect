@@ -1,5 +1,6 @@
 """Private case briefs and explicit, version-checked packet disclosures."""
 
+import re
 from datetime import date
 from time import monotonic
 from typing import NamedTuple
@@ -9,6 +10,7 @@ from django import forms
 from django.core import signing
 from django.core.paginator import InvalidPage, Paginator
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.defaultfilters import filesizeformat
@@ -72,6 +74,29 @@ class BriefExhibitForm(ExhibitForm):
         help_text="Copy the passage, marking omissions and redactions.",
     )
 
+    @classmethod
+    def valid_snapshot(cls, row):
+        if (
+            type(row) is not dict
+            or set(row) != set(cls.base_fields) | {"ref", "version", "context_hash"}
+            or type(row["include_checksum"]) is not bool
+            or any(
+                type(v) is not str for k, v in row.items() if k != "include_checksum"
+            )
+            or not re.fullmatch("[0-9a-f]{64}", row["version"])
+        ):
+            return False
+        form = cls(row, source={"ref": row["ref"], "checksum": True})
+        digest = row["context_hash"]
+        if (
+            not form.is_valid()
+            or (bool(digest) != (row["wording"] != "paraphrase"))
+            or (digest and not re.fullmatch("[0-9a-f]{64}", digest))
+            or form.snapshot(row["ref"], row["version"], digest) != row
+        ):
+            return False
+        return True
+
     def snapshot(self, ref, version, context_hash=""):
         fields = self.cleaned_data
         day = fields.get("date")
@@ -98,13 +123,17 @@ class VerificationProblem(NamedTuple):
     status: int
 
 
-def _brief_sources(case, refs, actor, *, removed=()):
+def _brief_sources(case, refs, actor, *, removed=(), through=None):
     """Check the entire brief against one interactive read budget."""
     files = {}
-    selected = packet_sources(case, refs, active_only=True, file_rows=files)
+    selected = packet_sources(
+        case, refs, active_only=True, file_rows=files, through=through
+    )
     sources = {source["ref"]: source for source in selected}
     for ref, row in files.items():
         sources[ref]["byte_size"] = row.byte_size
+        if through:
+            sources[ref]["file_key"] = row.file.name
     for ref in removed:
         files.pop(ref, None)
     if actor is None or not files:
@@ -174,6 +203,11 @@ def index(request, case_id):
         .defer("exhibits", "questions", "conclusion")
         .order_by("-created_at", "pk")
     )
+    if sources:
+        reviewed = case.brief_revisions.filter(
+            brief_id=OuterRef("brief_id"), reviewed_at__isnull=False
+        ).order_by("-number")
+        rows = rows.annotate(last_review=Subquery(reviewed.values("pk")[:1]))
     return render(
         request,
         "cases/briefs.html",
@@ -358,6 +392,14 @@ def _editor(
     )
 
 
+def _checked_quote(case, source, item, *, through=None):
+    try:
+        quote = quotation_context(case, source, item, through=through)
+    except forms.ValidationError:
+        return None
+    return quote if quote and quote["digest"] == item["context_hash"] else None
+
+
 def _review_sources(case, items, actor):
     refs = {item["ref"]: item["version"] for item in items}
     sources, problem = _brief_sources(case, refs, actor)
@@ -368,11 +410,8 @@ def _review_sources(case, items, actor):
         source = sources.get(item["ref"])
         if source is None or item["wording"] == "paraphrase":
             continue
-        try:
-            quote = quotation_context(case, source, item)
-        except forms.ValidationError:
-            quote = None
-        if not quote or quote["digest"] != item["context_hash"]:
+        quote = _checked_quote(case, source, item)
+        if not quote:
             del sources[item["ref"]]
             continue
         quotations.append((number, quote))

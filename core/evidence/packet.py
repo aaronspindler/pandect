@@ -134,23 +134,29 @@ def _source_ref(value):
     return kind, UUID(identifier)
 
 
-def packet_sources(case, refs, *, active_only=False, file_rows=None):
+def source_version(row):
+    return sha256(
+        f"{row.sha256}:{row.edited_at}:{row.archive_changed_at}".encode()
+    ).hexdigest()
+
+
+def packet_sources(case, refs, *, active_only=False, file_rows=None, through=None):
     """Match versions and optionally collect files for a single verification budget."""
     sources = []
     for ref in refs:
         kind, pk = _source_ref(ref)
         rows = scoped_evidence(case, kind).filter(pk=pk, is_archived=False)
         fields = ["title", "sha256", "edited_at", "archive_changed_at"]
-        if active_only:
-            rows = active_at_cutoff(rows, kind, None)
+        if active_only or through:
+            rows = active_at_cutoff(rows, kind, through)
+        if through:
+            rows = rows.filter(created_at__gte=case.created_at, edited_at__lte=through)
         if file_rows is not None and kind in FILE_KINDS:
             fields.extend(("case_id", "file", "byte_size"))
         row = rows.only(*fields).first()
         if row is None:
             continue
-        version = sha256(
-            f"{row.sha256}:{row.edited_at}:{row.archive_changed_at}".encode()
-        ).hexdigest()
+        version = source_version(row)
         if refs[ref] and refs[ref] != version:
             continue
         if file_rows is not None and kind in FILE_KINDS:

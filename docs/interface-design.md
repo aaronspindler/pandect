@@ -178,6 +178,13 @@ Changing the source list preserves exhibit edits for unchanged records.
 Review the current preview before download. Findings, notes and generated
 answers stay outside this selection.
 
+From an issued brief, **Reconstruct review** opens a focused private
+reader. Keep the issue instant, coverage date and reported event dates
+distinct. Leave live suggestions and activity counts out of this reader.
+The separate [comparison](evidence.md#reconstruct-a-review) aligns citations
+by original, labels each revision when stacked on a phone and links back to
+the selected exhibit after checking the source.
+
 ## Conversation reading
 
 The **All channels** pair view includes direct Instagram messages in the count,

@@ -180,9 +180,11 @@ deletion removes all case marks and notes.
 ### Case briefs
 
 Use [Case briefs](evidence.md#case-briefs) under Reports on the case overview
-to prepare a handoff. Case members can read revision history. Owners and
-editors save, issue and download reviewed copies. Whole-case transfers and case
-deletion include all saved revisions.
+to prepare a handoff. Case members can read revision history and
+[reconstruct an issued review](evidence.md#reconstruct-a-review). Owners
+and editors can also compare a new selection without saving, save a draft,
+issue a revision and download reviewed copies. Whole-case transfers and
+case deletion include all saved revisions.
 
 ## Case settings
 

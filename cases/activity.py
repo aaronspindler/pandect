@@ -34,6 +34,12 @@ def stream_unavailable(request, case_id):
 @require_safe
 def status(request, case_id):
     case, role = get_case_with_role(request.user, case_id)
+    if request.GET.get("access") == "1":
+        # A historical reader needs revocation checks without today's case activity.
+        return JsonResponse(
+            {"role": role, "versions": {}},
+            headers={"Cache-Control": "private, no-store"},
+        )
     counts = status_counts(
         AnalysisRun.objects.filter(case=case, status__in=ACTIVE_RUNS)
     )
