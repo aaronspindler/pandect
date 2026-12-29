@@ -904,7 +904,10 @@ class PersonWritingBrowserTests(BrowserTestCase):
                     .text_content()
                 )
                 source.press("Enter")
-                expect(page.locator("mark#cited-passage")).to_have_text(excerpt)
+                passage = page.locator("mark#cited-passage")
+                expect(passage).to_have_text(excerpt)
+                # Fragment focus can arrive after the text and take Enter from Back.
+                expect(passage).to_be_focused()
                 page.get_by_role("link", name="Back to writing comparison").first.press(
                     "Enter"
                 )
