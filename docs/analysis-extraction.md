@@ -272,6 +272,18 @@ If a file has changed, check storage before retrying. Existing reports
 stay available with external services off. [Case import](cases.md) rechecks
 the report against the verified originals.
 
+The worker allows 45 seconds for a final check of all selected files.
+It then locks the case and rechecks the editor, active originals and run
+status before saving the report. **Retry eligible failed checks** checks
+active records and saved checksums when scheduling. Each worker verifies
+the file contents.
+
+Opening or downloading a saved report and retrying it each use one
+preview slot and allow five seconds to verify the selected emails.
+Per minute, Pandect allows 36 checks per account, 72 per case and 144
+per installation. If a check is busy, try again shortly. After a rate
+limit, wait one minute.
+
 In the [generated comparison](../document/tests/test_travel.py), ordinary
 email previews showed the 18:20 confirmation, 20:30 amendment and subsequent
 cancellation. The comparison also exposed the earlier 18:20 still embedded

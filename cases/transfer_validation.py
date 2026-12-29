@@ -4,6 +4,8 @@ from collections import OrderedDict
 from contextlib import nullcontext
 from datetime import datetime
 from functools import lru_cache
+from hashlib import sha256
+from time import monotonic
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -11,6 +13,7 @@ from django.utils.functional import SimpleLazyObject
 from django.utils.timezone import is_naive
 
 from core.analysis.errors import AnalysisError
+from core.storage import canonical_bytes
 
 from .transfer_archive import MAX_FILES, MAX_MANIFEST, MAX_RECORDS, TransferError
 from .transfer_attribution import actor_records
@@ -39,6 +42,9 @@ from .transfer_records import (
 from .transfer_references import missing_references, reference_list
 
 RELATED_RECORD_CACHE_BYTES = 2 * MAX_MANIFEST
+MAX_FLIGHT_FILES = 128
+MAX_FLIGHT_BYTES = 256 * 1024**2
+FLIGHT_SECONDS = 45
 
 
 def validate_data(value, depth=0):
@@ -453,15 +459,16 @@ def _check_flight_report(run, result, documents, read_email):
     from document.email_parser import is_email_filename
 
     inputs = run["inputs"]
-    provenance = result["provenance"]
+    provenance = {
+        "method_version": "1",
+        "operation": run["operation"],
+        "external_processing": False,
+        "source_inputs": inputs,
+    }
     if (
         not 2 <= len(inputs) <= MAX_EMAILS
         or run["method_version"] != "1"
-        or run["external_processing"]
-        or provenance.get("source_inputs") != inputs
-        or provenance.get("operation") != run["operation"]
-        or provenance.get("method_version") != run["method_version"]
-        or provenance.get("external_processing") is not False
+        or canonical_bytes(result["provenance"]) != canonical_bytes(provenance)
         or len({entry["id"] for entry in inputs}) != len(inputs)
     ):
         raise GraphError("Invalid flight comparison in case package.")
@@ -490,11 +497,61 @@ def _check_flight_report(run, result, documents, read_email):
     if sum(source.item["byte_size"] for source in sources) > MAX_BYTES:
         raise GraphError("Flight comparison exceeds the size limit.")
     try:
-        expected = build_report(sources, [read_email(s.item["file"]) for s in sources])
+        expected = build_report(
+            sources,
+            [
+                read_email(s.item["file"], s.item["byte_size"], s.item["sha256"])
+                for s in sources
+            ],
+        )
     except AnalysisError, OSError:
         raise GraphError("A flight email could not be verified.") from None
-    if result["data"] != expected or run["status"] != expected["outcome"]:
+    if (
+        canonical_bytes(result["data"]) != canonical_bytes(expected)
+        or run["status"] != expected["outcome"]
+    ):
         raise GraphError("The flight report does not match the original emails.")
+
+
+def _check_flight_reports(records, runs, results, open_file):
+    """Keep bounded parsed fields for this import only, never the original bytes."""
+    from document.analysis.travel import read_message
+
+    documents = records.get("document.documentevidence", {})
+    if not isinstance(records, DiskRecords):
+        documents = {row["id"]: row for row in documents}
+    reads = total = 0
+    remaining = FLIGHT_SECONDS
+
+    @lru_cache(maxsize=64)
+    def read_email(file_id, size, checksum):
+        nonlocal reads, total
+        reads += 1
+        total += size
+        if (
+            reads > MAX_FLIGHT_FILES
+            or total > MAX_FLIGHT_BYTES
+            or monotonic() >= deadline
+        ):
+            raise TransferError("flight_limit")
+        with open_file(file_id) as handle:
+            raw = handle.read(size + 1)
+        if len(raw) != size or sha256(raw).hexdigest() != checksum:
+            raise GraphError("The retained email does not match its citation.")
+        if monotonic() >= deadline:
+            raise TransferError("flight_limit")
+        return read_message(raw)
+
+    for result in results:
+        run = runs.get(result["run_id"])
+        if run["operation"] != "travel_history":
+            continue
+        started = monotonic()
+        deadline = started + remaining
+        _check_flight_report(run, result, documents, read_email)
+        remaining -= monotonic() - started
+        if remaining <= 0:
+            raise TransferError("flight_limit")
 
 
 def validate_files(graph, open_file):
@@ -516,23 +573,7 @@ def validate_files(graph, open_file):
     if not isinstance(records, DiskRecords):
         runs = {row["id"]: row for row in runs}
     if flights:
-        from core.parser_contract import MAX_BYTES
-        from document.analysis.travel import read_message
-
-        documents = records.get("document.documentevidence", {})
-        if not isinstance(records, DiskRecords):
-            documents = {row["id"]: row for row in documents}
-
-        # Keep only bounded parsed fields, never the raw bytes, across repeated runs.
-        @lru_cache(maxsize=64)
-        def read_email(file_id):
-            with open_file(file_id) as handle:
-                return read_message(handle.read(MAX_BYTES + 1))
-
-        for result in results:
-            run = runs.get(result["run_id"])
-            if run["operation"] == "travel_history":
-                _check_flight_report(run, result, documents, read_email)
+        _check_flight_reports(records, runs, results, open_file)
 
     if not artifacts:
         return

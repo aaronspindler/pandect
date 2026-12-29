@@ -470,6 +470,10 @@ def _check_saved_chats(instances):
 
 def _check_saved_analysis(instances):
     for row in instances["core.analysisrun"].values():
+        if row.operation == "travel_history" and (
+            row.external_processing or "_execution" in row.parameters
+        ):
+            raise GraphError("Flight comparisons require local processing.")
         if (
             row.status in {"queued", "running"}
             or historical_fields(

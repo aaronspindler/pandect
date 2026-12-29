@@ -7,26 +7,32 @@ from email.policy import SMTP
 from html import escape
 from io import BytesIO
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.base import ContentFile
 from django.http import Http404
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from cases.models import CaseMembership
+from cases.permissions import get_case_for_verified_user
+from cases.transfer_archive import TransferError
 from cases.transfer_graph import capture
 from cases.transfer_large_records import DiskRecords
 from cases.transfer_publication import insert
 from cases.transfer_records import GraphError, graph_file_id
-from cases.transfer_validation import validate_files
+from cases.transfer_validation import validate, validate_files
+from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.errors import AnalysisError
-from core.analysis.retries import retry_analysis
+from core.analysis.retries import retry_analysis, start_failed_retries
 from core.analysis.services import start_run
 from core.analysis.worker import process_run
 from core.evidence.retention import set_evidence_archive
-from core.models import AnalysisReportIndex, AnalysisResult
+from core.models import AnalysisReportIndex, AnalysisResult, AnalysisRun
 from core.parsers import run_parser
+from core.storage import open_private_file
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 
@@ -432,7 +438,6 @@ class TravelHistoryTests(EvidenceViewTestMixin, TestCase):
         self.assertIn(
             b"reservationFor.departureTime", self.client.get(download).content
         )
-        from core.storage import open_private_file
 
         changed = False
 
@@ -486,6 +491,233 @@ class TravelHistoryTests(EvidenceViewTestMixin, TestCase):
             "source_archived",
         )
 
+    def test_review_and_download_recheck_access_after_success_and_failure(self):
+        saved = self.complete(self.first, self.update)
+        self.login("viewer")
+        viewer = self.users["viewer"]
+        reader = self.url("detail", self.update, "document") + "?travel_field=departure"
+
+        def revoke(*args, **kwargs):
+            CaseMembership.objects.filter(case=self.case, user=viewer).delete()
+            if fail:
+                raise OSError
+            return open_private_file(*args, **kwargs)
+
+        for url in (*self.urls(saved), reader):
+            for fail in (False, True):
+                with (
+                    self.subTest(url=url, fail=fail),
+                    patch("core.storage.open_private_file", side_effect=revoke),
+                ):
+                    response = self.client.get(url)
+                    self.assertEqual(response.status_code, 404)
+                    self.assertNotIn(REFERENCE.encode(), response.content)
+                CaseMembership.objects.create(
+                    case=self.case, user=viewer, role="viewer"
+                )
+
+    def test_disabling_the_editor_during_final_verification_blocks_publication(self):
+        run = self.start(self.first, self.update)
+        actor = self.users["editor"]
+        reads = []
+
+        def deactivate(record, case_id, **kwargs):
+            reads.append((record.pk, kwargs.get("deadline")))
+            if len(reads) == 4:
+                actor.is_active = False
+                actor.save(update_fields=["is_active"])
+            return open_private_file(record, case_id, **kwargs)
+
+        with patch("core.storage.open_private_file", side_effect=deactivate):
+            self.assertEqual(process_run(run.pk), "access_removed")
+        self.assertFalse(AnalysisResult.objects.exists())
+        self.assertIsNotNone(reads[-1][1])
+        self.assertEqual(reads[-1][1], reads[-2][1])
+
+    def test_retry_and_report_recheck_active_sources_after_read(self):
+        saved = self.complete(self.first, self.update)
+        self.login("owner")
+        actor = self.users["editor"]
+
+        def archive(record, case_id, **kwargs):
+            if record.pk == self.update.pk:
+                set_evidence_archive(
+                    self.case.owner, case_id, "document", record.pk, archived=True
+                )
+            return open_private_file(record, case_id, **kwargs)
+
+        for url in self.urls(saved):
+            with (
+                self.subTest(url=url),
+                patch("core.storage.open_private_file", side_effect=archive),
+            ):
+                self.assertNotIn(LATE.encode(), self.client.get(url).content)
+            set_evidence_archive(
+                self.case.owner,
+                self.case.pk,
+                "document",
+                self.update.pk,
+                archived=False,
+            )
+
+        def revoke(*args, **kwargs):
+            CaseMembership.objects.filter(case=self.case, user=actor).delete()
+            return open_private_file(*args, **kwargs)
+
+        with (
+            patch("core.storage.open_private_file", side_effect=revoke),
+            self.assertRaises(Http404),
+        ):
+            retry_analysis(actor, self.case.pk, saved.pk)
+        self.assertFalse(AnalysisRun.objects.filter(previous_run=saved).exists())
+
+    def test_only_bounded_checks_run_on_interactive_review_and_retry(self):
+        saved = self.complete(self.first, self.update)
+        self.login("owner")
+        detail, download = self.urls(saved)
+        with (
+            patch("core.analysis.source_resolution.original_exists") as exists,
+            patch("core.storage.open_private_file", wraps=open_private_file) as opened,
+        ):
+            with patch("document.analysis.travel.reserve_request", return_value=False):
+                for url in (detail, download):
+                    response = self.client.get(url)
+                    self.assertContains(
+                        response, "Try again in a minute", status_code=429
+                    )
+                    self.assertEqual(response["Retry-After"], "60")
+                    self.assertNotIn(REFERENCE.encode(), response.content)
+                self.assertEqual(
+                    retry_analysis(self.case.owner, self.case.pk, saved.pk)[2],
+                    "original_review_rate_limit",
+                )
+            with patch(
+                "document.analysis.travel.preview_slot",
+                side_effect=AnalysisError("preview_busy"),
+            ):
+                for url in (detail, download):
+                    self.assertContains(
+                        self.client.get(url), "Try again shortly", status_code=503
+                    )
+            opened.assert_not_called()
+            self.assertFalse(AnalysisRun.objects.filter(previous_run=saved).exists())
+            for url in (detail, download):
+                opened.reset_mock()
+                self.assertEqual(self.client.get(url).status_code, 200)
+                first, second = opened.call_args_list
+                self.assertIsNotNone(first.kwargs["deadline"])
+                self.assertEqual(first.kwargs["deadline"], second.kwargs["deadline"])
+            opened.reset_mock()
+            retry, created, error = retry_analysis(
+                self.case.owner, self.case.pk, saved.pk
+            )
+            self.assertTrue(created, error)
+            self.assertEqual(retry.inputs, saved.inputs)
+            self.assertEqual(opened.call_count, len(saved.inputs))
+            exists.assert_not_called()
+
+    def test_archive_between_verification_and_retry_lock_prevents_dispatch(self):
+        saved = self.complete(self.first, self.update)
+
+        def archive(*args, **kwargs):
+            set_evidence_archive(
+                self.case.owner, self.case.pk, "document", self.first.pk, archived=True
+            )
+            return get_case_for_verified_user(*args, **kwargs)
+
+        with patch(
+            "core.analysis.retries.get_case_for_verified_user", side_effect=archive
+        ):
+            self.assertEqual(
+                retry_analysis(self.case.owner, self.case.pk, saved.pk)[2],
+                "source_archived",
+            )
+        self.assertFalse(AnalysisRun.objects.filter(previous_run=saved).exists())
+
+    def test_failed_page_checks_pins_without_storage_and_worker_checks_bytes(self):
+        saved = self.start(self.first, self.update)
+        changed = self.start(self.first, self.update)
+        AnalysisRun.objects.filter(pk__in=[saved.pk, changed.pk]).update(
+            status="failed", finished_at=timezone.now()
+        )
+        changed.inputs[1]["sha256"] = "0" * 64
+        AnalysisRun.objects.filter(pk=changed.pk).update(inputs=changed.inputs)
+        batch, _ = start_failed_retries(
+            self.users["editor"],
+            self.case.pk,
+            submission_id=uuid4(),
+            after_batch_id=None,
+        )
+        with (
+            patch("core.analysis.source_resolution.original_exists") as exists,
+            patch("core.storage.open_private_file", wraps=open_private_file) as opened,
+        ):
+            self.assertEqual(prepare_case_analysis_batch(batch.pk), "complete")
+            self.assertEqual((exists.call_count, opened.call_count), (0, 0))
+        batch.refresh_from_db()
+        self.assertEqual((batch.queued_runs, batch.unavailable_sources), (1, 1))
+        self.assertFalse(AnalysisRun.objects.filter(previous_run=changed).exists())
+        retry = AnalysisRun.objects.get(previous_run=saved)
+        self.assertEqual(retry.inputs, saved.inputs)
+        with patch("core.storage.open_private_file", return_value=BytesIO(b"changed")):
+            self.assertEqual(process_run(retry.pk), "source_changed")
+        self.assertFalse(AnalysisResult.objects.exists())
+
+    def test_import_rejects_provider_claims_for_local_runs_even_without_results(self):
+        self.complete(self.first, self.update)
+        failed = self.start(self.first, self.last)
+        AnalysisRun.objects.filter(pk=failed.pk).update(
+            status="failed", error_code="parser_timeout", finished_at=timezone.now()
+        )
+        graph, _ = capture(self.case)
+        validate(graph)
+        execution = {"location": "external", "model": "Example"}
+        for run in graph["records"]["core.analysisrun"]:
+            for key, value in (
+                ("parameters", {"_execution": execution}),
+                ("external_processing", True),
+            ):
+                original = run[key]
+                run[key] = value
+                with (
+                    self.subTest(status=run["status"], field=key),
+                    self.assertRaises(GraphError),
+                ):
+                    validate(graph)
+                run[key] = original
+        (result,) = graph["records"]["core.analysisresult"]
+        result["provenance"]["execution"] = execution
+        with self.assertRaises(GraphError):
+            validate_files(graph, self.open_file)
+
+    def test_import_uses_the_checked_bytes_even_if_the_visible_fields_match(self):
+        self.complete(self.first, self.update)
+        graph, _ = capture(self.case)
+
+        def changed(key):
+            with self.open_file(key) as source:
+                return BytesIO(b"X-Changed: yes\r\n" + source.read())
+
+        with self.assertRaises(GraphError):
+            validate_files(graph, changed)
+
+    def test_import_caps_file_count_bytes_and_time_across_reports(self):
+        self.complete(self.first, self.update)
+        self.complete(self.first, self.last)
+        graph, _ = capture(self.case)
+        for name, limit in (
+            ("MAX_FLIGHT_FILES", 2),
+            ("MAX_FLIGHT_BYTES", self.first.byte_size + self.update.byte_size),
+            ("FLIGHT_SECONDS", 0),
+        ):
+            with (
+                self.subTest(limit=name),
+                patch("cases.transfer_validation." + name, limit),
+                self.assertRaises(TransferError) as raised,
+            ):
+                validate_files(graph, self.open_file)
+            self.assertEqual(raised.exception.code, "flight_limit")
+
     def open_file(self, key):
         for source in (self.first, self.update, self.last):
             if graph_file_id("document.documentevidence", source.pk) == key:
@@ -515,6 +747,7 @@ class TravelHistoryTests(EvidenceViewTestMixin, TestCase):
             (result["provenance"], "source_inputs", []),
             (result["provenance"], "method_version", "2"),
             (result["provenance"], "external_processing", True),
+            (result["provenance"], "external_processing", 0),
         ):
             original = record[field]
             record[field] = value

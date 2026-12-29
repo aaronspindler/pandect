@@ -235,6 +235,10 @@ def start_run(
         and (previous_run.operation != operation or previous_run.inputs != snapshots)
     ):
         raise AnalysisError("source_changed")
+    if operation == "travel_history" and previous_run and prepared:
+        # A failed-checks page holds the case lock. Verify active snapshots
+        # here and let each worker read its files outside the transaction.
+        cache = SourceResolutionCache(case, active_only=True, check_files=False)
     run = AnalysisRun(
         case=case,
         requested_by=actor,

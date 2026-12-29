@@ -26,7 +26,9 @@ from cases.transfer_large_archive import LARGE_MAGIC
 from cases.transfer_large_records import MAX_INDEX_BYTES
 from cases.transfer_storage import exclusive_writer, original_path, workspace
 from cases.transfer_tasks import dispose_transfer, run_case_transfer
-from core.models import AnalysisRun
+from core.analysis.services import start_run
+from core.analysis.worker import process_run
+from core.models import AnalysisReportIndex, AnalysisRun
 from document.models import DocumentEvidence
 from people.models import Person
 from phone.instagram_parser import PARSER_VERSION
@@ -151,6 +153,52 @@ class CaseTransferLifecycleTests(TransactionTestCase):
             package.seek(0)
             with decrypted_package(package, code, transfer.upload_limit()) as plain:
                 self.assertEqual(plain.readline(), expected)
+
+    def test_standard_package_preserves_verified_flight_fields(self):
+        self._round_trip_flights(MAGIC)
+
+    def test_large_package_preserves_verified_flight_fields(self):
+        self._round_trip_flights(LARGE_MAGIC)
+
+    def _round_trip_flights(self, format_header):
+        from document.tests.test_travel import EARLY, LATE, email_bytes, reservation
+
+        sources = []
+        for name, data in (
+            ("confirmation.eml", email_bytes()),
+            (
+                "amendment.eml",
+                email_bytes(2, status="Amended", depart=LATE, markup=reservation()),
+            ),
+        ):
+            item = DocumentEvidence.objects.create(
+                case=self.source,
+                uploaded_by=self.source_editor,
+                title=name,
+                file=SimpleUploadedFile(name, data),
+            )
+            sources.append({"kind": "document", "id": str(item.pk)})
+        run, _ = start_run(self.source_editor, self.case_id, "travel_history", sources)
+        self.assertEqual(process_run(run.pk), str(run.result.pk))
+        saved = run.result.data
+        if format_header == LARGE_MAGIC:
+            with patch("cases.transfer_graph.MAX_MANIFEST", 1024):
+                export, code, ciphertext = self._export()
+        else:
+            export, code, ciphertext = self._export()
+        self._assert_package_header(ciphertext, code, format_header)
+        delete_case_record(self.source, self.case_id)
+        self.assertTrue(dispose_transfer(export.pk))
+        self._assert_fresh_attempt_can_import(ciphertext, code)
+        restored = AnalysisRun.objects.get(case_id=self.case_id, pk=run.pk).result
+        self.assertEqual(restored.data, saved)
+        anchor = next(
+            a for a in restored.data["items"][1]["anchors"] if a["field"] == "departure"
+        )
+        self.assertEqual(anchor["value"], LATE)
+        self.assertEqual(anchor["markup"], EARLY)
+        self.assertFalse(restored.findings.exists())
+        self.assertFalse(AnalysisReportIndex.objects.filter(result=restored).exists())
 
     def test_restoring_to_same_owner_allows_encrypted_reexport(self):
         _, code, ciphertext = self._export()

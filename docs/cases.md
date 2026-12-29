@@ -99,8 +99,17 @@ For screenshot messages, it verifies the sent-time source checksum when the
 original is included, including archived originals.
 For [flight itineraries](analysis-extraction.md#compare-flight-itineraries),
 the destination rebuilds the comparison locally from the verified emails.
-Import stops if the fields or history disagree or the reader fails. When
-an original is unavailable, the saved history remains withheld.
+Import stops if the fields or history disagree or the reader fails.
+Every run, including a failed attempt, must record local processing without
+a model route. When an original is unavailable, the saved history remains
+withheld.
+
+Allow up to 128 email reads and 256 MiB for these comparisons per package
+and 45 seconds of verification, checked between reads and reports. Repeated
+selections can reuse the last 64 parsed messages within one import. If
+a limit stops the import, keep the original case and package and check
+the receiving installation’s limits before retrying.
+
 Saved writing comparisons preserve their private pasted samples in the encrypted
 package. Packages with passage author assignments require a destination release
 that supports those assignments.
