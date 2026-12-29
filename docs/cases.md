@@ -97,6 +97,11 @@ For imported call history, transfer verifies that retained calls match
 published CSV rows and any saved investigator links match the call parties.
 For screenshot messages, it verifies the sent-time source checksum when the
 original is included, including archived originals.
+For [app order history](analysis-extraction.md#app-order-history), import
+replays the extraction locally in its original document order. It checks all
+pages, source regions, summaries, warnings, coverage and comparisons together,
+including competing bank entries. A mismatch stops import. If an original is missing, the saved
+review stays unavailable.
 Saved writing comparisons preserve their private pasted samples in the encrypted
 package. Packages with passage author assignments require a destination release
 that supports those assignments.

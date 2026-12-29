@@ -8,7 +8,7 @@ from core.parser_contract import MAX_TEXT
 from core.parsers import read_source, run_parser
 from document.analysis.transactions import add_transactions
 from document.email_parser import is_email_filename
-from document.statement import MAX_LAYOUT_BYTES
+from document.statement import MAX_LAYOUT_BYTES, ORDER_TITLE
 
 MAX_EMAIL_MANIFEST_BYTES = 512 * 1024
 
@@ -25,8 +25,12 @@ def _pdf_item(source, page, common):
         )
     if page.get("layout_gap") and page["native_text"]:
         values["Coverage"] = "Native text found. " + page["layout_gap"]
-    if page.get("statement"):
-        label = "statement rows"
+    if layout := page.get("statement"):
+        label = (
+            "app order rows"
+            if layout["heading"]["text"] == ORDER_TITLE
+            else "statement rows"
+        )
     item = source_item(
         source,
         f"Page {page['page']} · {label}",
@@ -55,6 +59,11 @@ def _email_item(source, parsed, common):
 
 
 def native_text(sources, parameters):
+    return extract_documents(sources, read_source)
+
+
+def extract_documents(sources, read):
+    """Replay the same ordered extraction from retained or verified staged files."""
     items = []
     warnings = []
     unsupported = 0
@@ -68,9 +77,13 @@ def native_text(sources, parameters):
     total_text_bytes = 0
     supported = 0
     for source in sources:
-        if source.kind != "document" or source.attachment is not None:
+        if (
+            source.kind != "document"
+            or source.attachment is not None
+            or source.derived_result_id
+        ):
             raise AnalysisError("unsupported_input")
-        content, checksum = read_source(source)
+        content, checksum = read(source)
         email = is_email_filename(getattr(source.item, "original_filename", ""))
         try:
             parsed = run_parser(
@@ -167,6 +180,11 @@ def native_text(sources, parameters):
     transaction_gap = add_transactions(items)
     if transaction_gap:
         warnings.append(transaction_gap)
+    incomplete_orders = any(
+        item.get("transactions", {}).get("incomplete_orders") for item in items
+    )
+    if incomplete_orders:
+        warnings.append("Check the flagged app orders against the receipt.")
     if layout_gaps:
         warnings.append(
             "Some statement rows or fields could not be verified. "
@@ -188,6 +206,7 @@ def native_text(sources, parameters):
         or incomplete_email
         or layout_gaps
         or transaction_gap
+        or incomplete_orders
         or (has_text and unsupported)
         else "complete"
         if has_text

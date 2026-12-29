@@ -99,7 +99,8 @@ INPUT_GUIDANCE = {
         "UTF-8 text, .eml email, or unencrypted PDF, up to 16 MiB. Cloudflare OCR "
         "can separately read PDF pages without a text layer. Inspect "
         "uncertain or skipped pages against the original. Office formats "
-        "are unsupported."
+        "are unsupported. Select app order history and statement PDFs together "
+        "to check for the same payment."
     ),
     "document_comparison": (
         "Choose one saved text extraction from each of two unencrypted PDFs. "
@@ -211,7 +212,7 @@ OPERATIONS = {
         max_text_characters=LEAD_CHARACTERS,
     ),
     "native_text": Operation(
-        "Extract document text", documents.native_text, ("document",), version="5"
+        "Extract document text", documents.native_text, ("document",), version="6"
     ),
     "document_comparison": Operation(
         "Compare PDF text",

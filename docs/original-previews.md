@@ -62,9 +62,9 @@ Preview images stay local and are generated per request.
 Links from [statement rows](analysis-extraction.md#native-pdf-statement-rows)
 mark the selected text on the original page. The reader checks the saved
 extraction, current document checksum and page before drawing the outline.
-Changing pages clears the selection. **Back to statement** returns to the
-value in the saved extraction. A missing or mismatched reference leaves the
-page unmarked.
+Changing pages clears the selection. **Back to statement** or **Back to app
+orders** returns to the value in the saved extraction. A missing or mismatched
+reference leaves the page unmarked.
 
 Document previews allow up to 16 MiB per original, 2 MiB decoded text and
 100 PDF pages. Each PDF image request renders one page at up to 2,048 pixels

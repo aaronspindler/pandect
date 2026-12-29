@@ -3,6 +3,7 @@
 from collections import OrderedDict
 from contextlib import nullcontext
 from datetime import datetime
+from types import SimpleNamespace
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -444,25 +445,107 @@ def validate(graph):
     return graph
 
 
+def _check_order_report(run, result, documents, open_file):
+    """Rebuild the complete comparison, including competing or skipped pages."""
+    from django.conf import settings
+
+    from core.analysis.reprocessing import describe_reprocessing_selection
+    from core.analysis.sources import Source, source_id
+    from core.parser_contract import MAX_BYTES
+    from document.analysis.deterministic import extract_documents
+
+    inputs = run["inputs"]
+    provenance = result["provenance"]
+    if (
+        not 1 <= len(inputs) <= settings.PANDECT_ANALYSIS_MAX_SOURCES
+        or len({entry["id"] for entry in inputs}) != len(inputs)
+        or run["external_processing"]
+        or run["method_version"] != "6"
+        or provenance.get("source_inputs") != inputs
+        or provenance.get("operation") != run["operation"]
+        or provenance.get("method_version") != run["method_version"]
+        or provenance.get("external_processing") is not False
+    ):
+        raise GraphError("Invalid app order extraction history.")
+    sources = []
+    for entry in inputs:
+        pk = record_uuid(entry.get("evidence_id"))
+        if (
+            entry["kind"] != "document"
+            or entry.get("attachment_id")
+            or entry.get("result_id")
+            or entry.get("geocode_candidate") is not None
+            or entry["id"] != source_id({"kind": "document", "id": pk})
+        ):
+            raise GraphError("Invalid order history citation.")
+        original = documents.get(str(pk))
+        if original is None:
+            continue  # Missing references keep the entire review unavailable.
+        if entry["sha256"] != original["sha256"]:
+            raise GraphError("The document does not match its citation.")
+        sources.append(Source(entry["id"], "document", SimpleNamespace(**original)))
+
+    if len(sources) != len(inputs):
+        return
+
+    def read(source):
+        with open_file(source.item.file) as stream:
+            return stream.read(MAX_BYTES + 1), source.item.sha256
+
+    expected = extract_documents(sources, read)
+    describe_reprocessing_selection(
+        expected, SimpleNamespace(parameters=run["parameters"])
+    )
+    if expected != result["data"] or expected["outcome"] != run["status"]:
+        raise GraphError("The app order review does not match the original documents.")
+
+
 def validate_files(graph, open_file):
-    """Validate profiles of opaque retained artifacts after archive byte checks."""
+    """Validate retained artifacts and order citations after archive byte checks."""
     import base64
     from io import BytesIO
 
     from PIL import Image, UnidentifiedImageError
 
     from core.analysis.artifacts import MAX_ARTIFACT_BYTES, decode_artifact
+    from document.analysis.transactions import has_order_history
 
     records = graph["records"]
     artifacts = records.get(ARTIFACT, ())
-    if not artifacts:
+    runs = records.get("core.analysisrun", ())
+    extracts = any(run["operation"] == "native_text" for run in runs)
+    if not artifacts and not extracts:
         return
-    runs = records["core.analysisrun"]
-    results = records["core.analysisresult"]
+    results = records.get("core.analysisresult", ())
     if not isinstance(records, DiskRecords):
         runs = {row["id"]: row for row in runs}
-        results = {row["id"]: row for row in results}
+    if extracts:
+        documents = records.get("document.documentevidence", {})
+        if not isinstance(records, DiskRecords):
+            documents = {row["id"]: row for row in documents}
+        for result in results:
+            run = runs.get(result["run_id"])
+            if run["operation"] != "native_text":
+                continue
+            try:
+                if has_order_history(result["data"].get("items", ())):
+                    _check_order_report(run, result, documents, open_file)
+            except GraphError:
+                raise
+            except (
+                AnalysisError,
+                AttributeError,
+                KeyError,
+                OSError,
+                TypeError,
+                ValueError,
+            ):
+                raise GraphError("An app order report could not be verified.") from None
 
+    if not artifacts:
+        return
+    if not isinstance(records, DiskRecords):
+        results = {row["id"]: row for row in results}
     for artifact in artifacts:
         run = runs.get(results.get(artifact["result_id"])["run_id"])
         source_ids = {item["id"] for item in run["inputs"]}

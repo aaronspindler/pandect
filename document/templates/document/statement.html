@@ -5,11 +5,19 @@
   {% if item.review_count %}<p><strong>{{ item.review_count }} line{{ item.review_count|pluralize }} to review.</strong> Totals withheld.</p>{% endif %}
 {% endif %}
 {% if focused_finding %}
+  {% if item.app_orders %}
+    <p>Check for shared accounts and duplicate payments. Orders and installations cannot establish who used the app, account activity or a meeting.</p>
+  {% endif %}
   {% if item.transactions %}
+    {% if item.transactions.version == '2' and not item.app_orders %}<p>Store and bank rows can describe the same payment. Check linked rows before counting a charge or refund.</p>{% endif %}
     {% if not item.review_count %}<p>Reported amounts only. No total calculated.</p>{% endif %}
     <details class="disclosure">
       <summary>How to review transactions</summary>
-      <p>Only rows in this run are compared. Check the same account and reference across pages. Purchases, replacements and refunds stay separate. Dates use year-month-day. Merchant labels alone cannot establish location or app use.</p>
+      {% if item.transactions.version == '2' %}
+        <p>Compare the order reference, signed amount, currency and date across these documents. Use the bank authorization date when present, otherwise the posting date. Review account details separately. A possible match cannot identify the payer.</p>
+        {% if item.app_orders %}<p>Masked account labels may be ambiguous. The service period gives the reported start and end dates. Check the items listed under the same order and date on this page against the bill.</p>{% endif %}
+      {% endif %}
+      {% if not item.app_orders %}<p>Only rows in this run are compared. Check the same account and reference across pages. Purchases, replacements and refunds stay separate. Dates use year-month-day. Merchant labels alone cannot establish location or app use.</p>{% endif %}
       {% if can_edit %}<p>{% if not important_marked %}Choose <strong>Mark important</strong> on this page. {% endif %}Use <strong>Add note</strong> with the line number and reference to record a correction or reconciliation.</p>{% endif %}
       {% if important_note_count %}<p>Open <strong>Notes</strong> on this page to read earlier decisions.</p>{% endif %}
     </details>
@@ -23,7 +31,7 @@
   <table class="analysis-metadata-table statement-table" role="table">
     <caption>{% with cell=statement.heading %}{% partial cell_link %}{% endwith %}</caption>
     <thead role="rowgroup"><tr role="row">
-      {% for cell in statement.columns %}<th role="columnheader" scope="col">{% partial cell_link %}</th>{% endfor %}
+      {% for cell in statement.columns %}<th role="columnheader" scope="col"{% if item.app_orders and cell.text == 'Service period' %} class="statement-period"{% endif %}>{% partial cell_link %}</th>{% endfor %}
       {% if item.transactions %}<th class="statement-review" role="columnheader" scope="col">Review</th>{% endif %}
     </tr></thead>
     <tbody role="rowgroup">
@@ -49,10 +57,10 @@
   </table>
   {% if statement.footnote %}{% with cell=statement.footnote %}{% partial cell_link %}{% endwith %}{% endif %}
 {% else %}
-  <a class="record-link" href="{{ item.url }}">Review {{ statement.rows|length }} statement row{{ statement.rows|pluralize }}</a>
+  <a class="record-link" href="{{ item.url }}">Review {{ statement.rows|length }} {% if item.app_orders %}app order{% else %}statement{% endif %} row{{ statement.rows|pluralize }}</a>
 {% endif %}
 <details class="disclosure"><summary>Native page text</summary><div class="original-text">{{ item.text }}</div></details>
 
 {% partialdef cell_link %}
-  {% if cell %}<a class="record-link" id="statement-cell-{{ cell.object }}" data-workspace-anchor-focus href="{% statement_link cell %}">{{ cell.text }}</a>{% else %}—{% endif %}
+  {% if cell %}<a class="record-link" id="statement-cell-{{ cell.object }}" data-workspace-anchor-focus{% if entry.period and column.text == 'Service period' %} aria-label="{{ cell.text }}"{% endif %} href="{% statement_link cell %}">{% if entry.period and column.text == 'Service period' %}<span>{{ entry.period.0 }}/<span class="statement-end-date">{{ entry.period.1 }}</span></span>{% else %}{{ cell.text }}{% endif %}</a>{% else %}—{% endif %}
 {% endpartialdef %}

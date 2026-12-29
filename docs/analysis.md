@@ -554,7 +554,9 @@ for fresh review. A request that can run entirely locally can still proceed
 when services are paused. Retrying a saved request returns its original runs.
 
 The source picker shows 25 sources per page and keeps selections during
-search and paging. It includes exact extractions and call additions.
+search and paging. Eligible methods include exact extractions and call
+additions. **Extract document text** accepts original documents only.
+To compare saved PDF extractions, choose **Compare PDF text**.
 **Find evidence** checks eligible sources locally. When related search is
 enabled, it also sends the submitted query to Cloudflare AI Search unless you
 choose **Local only**. Check coverage and inspect the passage before choosing
@@ -631,7 +633,9 @@ Workers check current verified edit access and exact source integrity before
 work, transfer and publication. Cancellation prevents publication. Requests
 already sent remain with their recipients. Duplicate delivery cannot reclaim
 running or completed runs. **Run again** retains the original processing backend.
-Review its current destination and material before retrying. For an automatic
+For **Extract document text**, a changed source snapshot blocks a rerun.
+Choose the current documents in a new run to review them together.
+Review the current destination and material before retrying. For an automatic
 extraction, the notice also covers eligible text checks from the original batch
 and any lookup of up to eight words in the case search index. If a destination
 or the case setting changes, reopen the notice before sending anything externally.

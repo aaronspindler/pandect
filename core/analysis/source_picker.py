@@ -454,6 +454,7 @@ def source_choices(
     extractions_by_kind=EXTRACTIONS_BY_KIND,
 ):
     if operation in {
+        "native_text",
         "plate_ocr",
         "qr_codes",
         "image_similarity",

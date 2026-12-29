@@ -33,13 +33,15 @@ ROWS = (
 )
 
 
-def statement_page(rows, amount="Amount (CAD)", *, footnote=None):
+def statement_page(
+    rows, amount="Amount (CAD)", *, footnote=None, period="September 2026"
+):
     headers = ("Line", "Posted", "Authorized", "Reference", "Party", "Kind", amount)
     cells = [
         (25, 750, "Account:"),
         (148, 750, "AC-012"),
         (25, 730, "Period:"),
-        (148, 730, "September 2026"),
+        (148, 730, period),
         (290, 700, "Statement activity"),
     ]
     for i, row in enumerate((headers, *rows)):
@@ -189,7 +191,7 @@ class StatementReaderTests(EvidenceViewTestMixin, TestCase):
         gateway.assert_not_called()
         run.refresh_from_db()
         self.assertEqual(run.status, "partial", run.error_code)
-        self.assertEqual(run.result.provenance["method_version"], "5")
+        self.assertEqual(run.result.provenance["method_version"], "6")
         self.assertEqual(run.result.passages.count(), 2)
         rerun = self.start(run)
         process_run(rerun.pk)

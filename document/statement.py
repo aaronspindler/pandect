@@ -1,4 +1,4 @@
-"""One native statement profile. Only the isolated PDF parser reads page objects."""
+"""Read supported statement and app order layouts only in the isolated parser."""
 
 import json
 from contextlib import closing
@@ -8,6 +8,9 @@ from core.parser_contract import valid_region
 
 TITLE = "Statement activity"
 COLUMNS = ["Line", "Posted", "Authorized", "Reference", "Party", "Kind"]
+ORDER_TITLE = "App order history"
+ORDER_COLUMNS = ["Line", "Date", "Service period", "Order", "Product", "Event"]
+HEADINGS = {TITLE: COLUMNS, ORDER_TITLE: ORDER_COLUMNS}
 UNITS = {"Amount (CAD)": "CAD", "Amount (USD)": "USD"}
 MAX_LAYOUT_BYTES = 512 * 1024
 LAYOUT_LIMIT = "Statement layout limit reached. Check the original page."
@@ -81,7 +84,7 @@ def _statement(lines, next_line):
     fields, issues = [], []
     for line in lines:
         label = line[0][1]
-        if len(line) == 1 and label["text"] == TITLE:
+        if len(line) == 1 and label["text"] in HEADINGS:
             break
         if label["text"] not in ("Account:", "Period:") or any(
             field["label"]["text"] == label["text"] for field in fields
@@ -96,7 +99,12 @@ def _statement(lines, next_line):
     else:
         raise ValueError
     positions, columns = zip(*next(lines), strict=True)
-    if [col["text"] for col in columns[:-1]] != COLUMNS:
+    title = label["text"]
+    if title == ORDER_TITLE and not any(
+        f["label"]["text"] == "Account:" for f in fields
+    ):
+        issues.append("No store account label on this page.")
+    if [col["text"] for col in columns[:-1]] != HEADINGS[title]:
         raise ValueError
     amount = columns[-1]["text"]
     if amount.split()[0] != "Amount":
@@ -129,7 +137,14 @@ def _statement(lines, next_line):
         if next_line is not None and number != next_line:
             issues.append(f"Expected line {next_line} but found line {number}.")
         next_line = number + 1
-        if any(cell is None for i, cell in enumerate(cells) if i != 2):
+        optional = {2}
+        if title == ORDER_TITLE and cells[5]:
+            event = cells[5]["text"]
+            if event == "Installation":
+                optional.add(6)
+            elif event.startswith("Bundle of "):
+                optional.add(4)
+        if any(cell is None for i, cell in enumerate(cells) if i not in optional):
             issues.append(f"Missing fields on line {number}.")
         rows.append(cells)
     if not rows:
@@ -150,7 +165,10 @@ def _statement(lines, next_line):
 
 
 def add_statement_layout(content, pages, budget):
-    if not any(TITLE in page["text"] and "Amount" in page["text"] for page in pages):
+    if not any(
+        "Amount" in page["text"] and any(title in page["text"] for title in HEADINGS)
+        for page in pages
+    ):
         return
     import pypdfium2 as pdfium
 

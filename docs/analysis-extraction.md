@@ -31,7 +31,7 @@ footnote to [see its position on the original page](original-previews.md#documen
 unresolved cell. Check the page warnings before using a row. **Native page text**
 retains the content-stream order used for search and text analysis.
 
-The local check supports one text-only layout. Each page has optional
+Bank statements use one supported text-only layout. Each page has optional
 **Account:** and **Period:** labels above a merged **Statement activity** heading,
 then seven left-aligned columns in this order.
 
@@ -108,9 +108,10 @@ or under [Important items](cases.md#important-items) for dated decisions and
 authors. Add a new note for a revision. Earlier entries stay on that exact
 page result across reruns. They never change the statement or its extraction.
 
-**Download results** retains transaction interpretation version 1 under
-`transactions` on each checked page. Entries follow `statement.rows` in order
-and identify the line cell by its page object number. Above 1,000 retained
+**Download results** keeps `transactions` on each checked page. Bank-only
+runs use version 1. Runs with [app orders](#app-order-history) use version 2
+for both kinds of rows. Entries follow `statement.rows` in order and identify
+the line cell by its page object number. Above 1,000 retained
 rows per run, Pandect skips transaction checks and reports partial coverage.
 The existing layout limits can leave fewer rows available. If saved reviews
 or comparison links disagree with the retained rows, Pandect withholds the
@@ -123,6 +124,77 @@ the original cell view. All four now link to that purchase, covering a posted
 replacement, a partial refund, a duplicate and an amount conflict. None of
 the three unrelated lines on page 2 linked to it. These counts apply only
 to this fixture.
+
+### App order history
+
+Add an authorized order history PDF as a **Document**. To check a charge or
+refund, select it and the bank statement for one **Extract document text** run.
+Open **app order rows**, then **Compare** to inspect the other record. Select
+any printed value to see its source. **Back to app orders** returns to it.
+Record your decision in a dated note on the relevant Important page.
+Pandect rechecks the contributing PDF checksums before publication, when
+opening or downloading the review and on retry. A changed file withholds
+the comparison. Check the original and start a new run with the intended
+documents.
+
+Extraction version 6 recognizes one text-only layout with the same position,
+line and size limits as [statement rows](#native-pdf-statement-rows).
+The heading **App order history** follows **Account:** and any **Period:**
+label. The seven columns appear in this order.
+
+| Line | Date | Service period | Order | Product | Event | Amount (CAD) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 2027-03-01 | 2027-03-01/2027-03-31 | AP-34 | Harbor Plus | Renewal | -8.50 |
+
+Keep the original even if another layout yields only native text. Check
+shared, masked or missing account labels on the page. A purchase, installation,
+renewal or refund cannot establish who paid, who used the app, whether an
+account was active or whether anyone met. [Removing an app can leave a
+subscription in place](https://www.help.tinder.com/hc/en-us/articles/115003554466-Cancel-your-subscription).
+
+- A service period gives the reported start and end dates. A renewal with a
+  missing or invalid period needs review. An **Installation** can omit the
+  amount. It never counts as a charge.
+- A **Bundle of 2** expects two **Included item** rows for the same order and
+  date on this page. Check missing, repeated or unclear items against the
+  bill. Only the bill can match a charge. Pandect never fills in a missing
+  product, allocates an amount to it or totals the rows.
+- **Possible same payment** and **Possible same refund** link one order and
+  one eligible bank row sharing the exact reference, signed nonzero amount,
+  CAD or USD unit and date. Use the authorization date when printed, otherwise
+  the posting date. Check both dates, the account and the parties. Multiple
+  candidates get a warning instead of a chosen link. Missing links can also
+  reflect different references or billing dates. Check before counting either
+  record as another payment.
+
+The [synthetic example](../document/tests/test_app_orders.py) places six
+events in columns. Native text alone has no intact renewal line. Three of
+the six rows link to bank records, covering the renewal, refund and incomplete
+bill. The purchase, installation and individual item stay separate. These
+counts apply only to the generated layout. Neither an [Apple purchase
+history](https://support.apple.com/en-ca/118212) nor a [Google Play order
+history](https://support.google.com/googleplay/answer/2850369?hl=en) is
+guaranteed to use it.
+
+#### Store access and retention
+
+The local check needs no store login, token, provider request or per-row
+fee. Existing [external services settings](cases.md#external-ai-and-hosted-search)
+still govern hosted search and separate model checks on extracted text.
+Keep only records authorized for the case, including in downloads and backups.
+
+No portability API is enabled. Before considering one, reassess these limits
+against the intended case use. Neither eligibility list below includes Canada.
+
+| Question | [Apple Account Data Transfer](https://developer.apple.com/support/account-data-transfer-api/) | [Google Play portability](https://developers.google.com/data-portability/schema-reference/play) |
+| --- | --- | --- |
+| Region | EU, UK and Japan | Check the [eligible countries](https://support.google.com/accounts/answer/14452558?hl=en), including Switzerland and the UK. |
+| Review | The Developer Program Account Holder requests access. Apple reviews the intended use. The user authorizes the transfer. | Obtain user authorization after disclosure and complete [app verification](https://developers.google.com/data-portability), including a security assessment when required. |
+| Sharing | Verify permission for each recipient, including case collaborators and export recipients. Apple places responsibility for processing on the recipient. | [Limited Use](https://developers.google.com/data-portability/policy) restricts onward transfers. Human review needs documented, explicit consent for the specific data unless a listed exception applies. |
+| Retention | Establish permitted storage periods and deletion procedures for originals and copies before collection. | Provide management and deletion instructions. Verify storage, access expiry and deletion for copies separately. |
+
+A transfer authorization alone cannot establish permission for indefinite
+case retention or sharing with every case member.
 
 ## Reviewing image metadata and OCR
 

@@ -31,6 +31,10 @@ def download(request, case_id, run_id):
             sources = ()
         else:
             sources = resolve_active_inputs(run, case, require_current_review=False)
+            if run.operation == "native_text":
+                from document.analysis.transactions import verify_order_originals
+
+                verify_order_originals(sources, result.data)
     except AnalysisError, AnalysisResult.DoesNotExist:
         raise Http404("Result not found.") from None
     source_map = {source.id: source for source in sources}

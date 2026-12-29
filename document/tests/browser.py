@@ -137,6 +137,91 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
                 self.capture(page, capture, "email-forced")
                 self.assertEqual(remote, [])
 
+    def test_app_orders_link_to_the_receipt_and_bank_without_combining_payments(self):
+        from document.tests.test_app_orders import documents
+
+        orders, bank = documents(self.case)
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "native_text",
+            [{"kind": "document", "id": str(doc.pk)} for doc in (orders, bank)],
+        )
+        process_run(run.pk)
+        url = self.url("core:analysis:detail", case_id=self.case.pk, run_id=run.pk)
+        for engine, javascript in product(self.engines, (True, False)):
+            with (
+                self.subTest(engine=engine, javascript=javascript),
+                self.browser_page(engine, java_script_enabled=javascript) as (_, page),
+            ):
+                self.authenticate(page)
+                capture = engine if javascript else f"{engine}-no-js"
+                picker = self.url("core:analysis:create", case_id=self.case.pk)
+                page.goto(f"{picker}?operation=native_text")
+                for title in (orders.title, bank.title):
+                    choice = page.get_by_role("checkbox", name=title)
+                    expect(choice).to_have_count(1)
+                    choice.press("Space")
+                    expect(choice).to_be_checked()
+                self.capture(page, capture, "order-selection")
+                page.goto(url)
+                page.get_by_role("link", name="Review 6 app order rows").press("Enter")
+                table = page.get_by_role("table", name="App order history")
+                expect(table).to_be_visible()
+                expect(table).to_contain_text("1 of 2 items listed")
+                expect(table).to_contain_text("Possible same refund")
+                renewal = table.get_by_role("row").filter(has_text="Renewal")
+                period = renewal.get_by_role("link", name="2027-03-01/2027-03-31")
+                period.focus()
+                expect(period).to_be_focused()
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+                    self.assert_viewport_reflow(page, capture, f"order-{theme}")
+                period.scroll_into_view_if_needed()
+                self.capture(page, capture, "order-renewal")
+                page.emulate_media(forced_colors="active")
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+                period.scroll_into_view_if_needed()
+                self.capture(page, capture, "order-zoom")
+                page.evaluate("document.documentElement.style.fontSize = ''")
+                page.emulate_media(forced_colors="none")
+                period.press("Enter")
+                expect(page.locator("#document-preview rect")).to_have_count(1)
+                expect(
+                    page.get_by_text("Marked on page 1", exact=False)
+                ).to_be_visible()
+                preview = page.get_by_role(
+                    "img",
+                    name="Original PDF page with the selected statement text marked",
+                )
+                expect(preview).to_have_js_property("naturalWidth", 1360)
+                mark = page.locator("#document-preview rect")
+                expect(mark).to_be_visible()
+                mark.scroll_into_view_if_needed()
+                self.capture(page, capture, "order-period")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                mark.scroll_into_view_if_needed()
+                self.capture(page, capture, "order-period-wide")
+                page.get_by_role("link", name="Back to app orders").press("Enter")
+                expect(period).to_be_focused()
+                page.set_viewport_size({"width": 1440, "height": 900})
+                renewal.get_by_role("link", name="Compare item 2, line 1").press(
+                    "Enter"
+                )
+                other = page.get_by_role("table", name="Statement activity")
+                charge = other.get_by_role("row").filter(has_text="Recurring charge")
+                expect(charge).to_contain_text("Possible same payment")
+                expect(charge.get_by_role("link", name="1", exact=True)).to_be_focused()
+                self.capture(page, capture, "order-bank")
+                charge.get_by_role("link", name="Compare item 1, line 3").press("Enter")
+                expect(
+                    renewal.get_by_role("link", name="3", exact=True)
+                ).to_be_focused()
+                self.capture(page, capture, "order-return")
+
     def test_statement_cell_opens_exact_page_and_returns(self):
         source = DocumentEvidence.objects.create(
             case=self.case,

@@ -22,7 +22,7 @@ def statement_link(context, cell):
         f"{page}&statement_cell={address}#document-preview",
         f"{origin}#statement-cell-{cell['object']}",
         context["case"].pk,
-        "Back to statement",
+        "Back to app orders" if item.get("app_orders") else "Back to statement",
     )
 
 

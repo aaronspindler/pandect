@@ -317,7 +317,7 @@ class EmailIntakeTests(EvidenceViewTestMixin, TestCase):
         gateway.assert_not_called()
         run.refresh_from_db()
         self.assertEqual(run.status, "partial", run.error_code)
-        self.assertEqual(run.result.provenance["method_version"], "5")
+        self.assertEqual(run.result.provenance["method_version"], "6")
         (entry,) = run.result.data["items"]
         self.assertIn("email", entry["values"]["Parser"])
         self.assertEqual(

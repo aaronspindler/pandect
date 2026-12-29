@@ -511,6 +511,13 @@ def _detail(request, case, run, *, review_form=None, status=200):
             return response
         if writing is None:
             inputs.result = _saved_result(case, run)
+            if run.operation == "native_text" and inputs.result:
+                from document.analysis.transactions import verify_order_originals
+
+                try:
+                    verify_order_originals(inputs.sources, inputs.result.data)
+                except AnalysisError as error:
+                    inputs = _RunInputs([], error=error)
     navigation, history, finding_history = _navigation(
         request.GET, case.pk, run, reader_url, history, history_back
     )

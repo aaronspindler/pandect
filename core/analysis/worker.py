@@ -256,6 +256,10 @@ def _publish_result(
         verify_membership(case, writing, run.inputs)
     from core.storage import retain_uploaded_originals
 
+    if run.operation == "native_text":
+        from document.analysis.transactions import verify_order_originals
+
+        verify_order_originals(sources, data)
     with retain_uploaded_originals() as originals:
         case = authorize_run(run, lock=True, check_sources=not writing)
         current = AnalysisRun.objects.select_for_update().get(pk=run.pk)

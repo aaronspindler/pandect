@@ -8,7 +8,7 @@ from core.analysis.published import published_passages
 from core.analysis.sources import source_id
 from core.parser_contract import valid_region
 from document.analysis.transactions import add_transactions
-from document.statement import COLUMNS, TITLE, UNITS
+from document.statement import COLUMNS, HEADINGS, ORDER_TITLE, UNITS
 
 
 def _statement_cells(layout):
@@ -55,8 +55,8 @@ def _verified_pages(saved):
             layout = item.get("statement")
             if layout and (
                 not _statement_cells(layout)
-                or layout["heading"]["text"] != TITLE
-                or [c["text"] for c in layout["columns"][:-1]] != COLUMNS
+                or [c["text"] for c in layout["columns"][:-1]]
+                != HEADINGS.get(layout["heading"]["text"])
                 or UNITS.get(layout["columns"][-1]["text"]) != layout["unit"]
             ):
                 return None
@@ -101,6 +101,7 @@ def present(operation, items, formatter):
                 item.pop("statement")
                 item["measurement_note"] = "The saved statement layout is unavailable."
                 continue
+            item["app_orders"] = layout["heading"]["text"] == ORDER_TITLE
             item["short_value"] = ""
             rows = layout["rows"]
             if reviews := item.get("transactions"):
