@@ -159,6 +159,10 @@ group and one in the second. Removing the writer produced the same errors.
 
 ### Evaluation still needed
 
+- The [invoice revision study](analysis-extraction.md#invoice-revision-study)
+  found three links in ten generated pairs. Defer PDF history and signature
+  report import until multiple writers and supplied reports are qualified.
+  Native text and the rendered page disagreed after a second update.
 - For [plate readings #113](https://github.com/aaronspindler/pandect/issues/113),
   [the filter #327](https://github.com/aaronspindler/pandect/pull/327) excludes
   partial and ambiguous readings from new exact matches. The

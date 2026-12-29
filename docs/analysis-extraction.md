@@ -258,6 +258,109 @@ two reordered passages, one unmatched passage in each document and a missing
 text layer. These checks cover the fixture only. They do not estimate
 accuracy on case material.
 
+### Invoice revision study
+
+**Defer a revision viewer and signature report import.** In the
+[generated trial](../document/tests/test_pdf_revisions.py) for
+[#392](https://github.com/aaronspindler/pandect/issues/392), B, D and E all
+read CAD 480. Only B preserved the complete CAD 420 file A. C was a separate
+edit of A. E retained D, a fresh export. The ten comparisons found no evidence
+for B → C or B → D. A rewrite, absent predecessor or ambiguous acquisition
+leaves the history unresolved.
+
+All five were separate originals. These are the one-page fixtures on Python
+3.14.9 and pypdf 7.4.2. Offsets count bytes from zero. Regenerate checksums
+when changing the writer or compression library.
+
+| File | Page 1 CAD | Bytes | Last xref | SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| A | 420 | 648 | 453 | `0b612fae80647f9d9356412b4fc57a3ce3af9fb3cf794ab4d8d1c9e9eb40d978` |
+| B | 480 | 934 | 759 | `9254c1067c7de6825e7b6ef4f06e5f9b34d31692d615e9e6180f1e05bfd6cba5` |
+| C | 450 | 934 | 759 | `fdbb42eaffa964b6359ce77e44a9cf9fb762cc83079da5a4966212090ee1e18d` |
+| D | 480 | 648 | 453 | `19811b5bc9ea024ec22f5f298c8e801d4620f7e0c9997a968bfdd1d722135e5e` |
+| E | 480 | 901 | 714 | `628b83b6c183307598af3ab2aba94efbc8499c9abd435171dcfa20ccb1fa5501` |
+
+- **A → B and A → C.** Each prefix ends at byte 648, exclusive. Each new
+  cross-reference stream points back to 453 through `/Prev` and locates the
+  replacement of page 1's content stream, object 5, at 648. The amounts change
+  to 480 and 450 respectively.
+- **D → E.** The same boundary and earlier offset occur in *different* bytes.
+  Only the document information dictionary, object 1, was replaced. The
+  fixture adds a title. A control changed object 5 with extra whitespace and
+  kept the same native text. Unchanged wording alone cannot establish a
+  metadata-only edit.
+- **Second update.** After another title update to B, strict pypdf extraction
+  returned CAD 420 while the page image from pypdfium2 5.16.0 matched B and D
+  byte for byte. Both readers reported success. Check the cited page against
+  native text and leave disagreements unresolved. This control falls outside
+  the supported pair trial.
+
+| Review of the five files | Correct links | Incorrect | Missed | Review work |
+| --- | ---: | ---: | ---: | --- |
+| Compare PDF text alone | 0 | 0 | 3 | Ten saved comparisons, seven changes and three shared passages. The method makes no structural claims. |
+| Treat equal wording as a link | 1 | 2 | 2 | Reviewing just B/D, B/E and D/E misses both branches. |
+| Manual byte checks | 3 | 0 | 0 | Ten pair checks plus inspection of the three matching prefixes and earlier offsets. |
+| Isolated trial | 3 | 0 | 0 | Select the originals once and review three structural links together with page 1 of each pair. |
+
+The manual baseline reproduces the inspection steps in code. These counts
+measure work on the fixtures. No human review time or case accuracy was
+measured. A structural relationship establishes neither author, circulation
+order, edit time nor intent.
+
+The [test-only reader](../document/tests/pdf_revisions.py) checks a pair
+before expanding to five files and ten pairs. It accepts the generated
+single-page LF layout, a classic table with up to 15 objects and at most one
+incremental replacement with a Flate cross-reference stream. It checks table
+offsets, entry bytes, exact prefix, end markers and backward pointer. Encrypted
+files, ambiguous boundaries, extra updates, broken references and resource
+failures stop the comparison. It never recovers earlier exhibits. The limit is
+512 KiB per PDF with the [standard process limits](#resource-and-privacy-bounds).
+Archive, source changes and access loss prevent publication in the comparison
+worker trial. A permitted explicit retry uses the same selection and publishes
+once.
+
+#### Reported outcome and byte coverage
+
+One separately retained XML original accompanies one selected PDF. These
+are generated fields from the
+[DSS ETSI report schema](https://github.com/esig/dss/blob/83af6c8bab2ea6882ed4901d5cdcb6893b53c8f7/specs-validation-report/src/main/resources/xsd/TS119102-2-v141.xsd)
+and [example](https://github.com/esig/dss/blob/83af6c8bab2ea6882ed4901d5cdcb6893b53c8f7/dss-cookbook/src/main/asciidoc/_samples/etsi-validation-report-example.xml#L86-L140).
+No validation service runs. Paths below start at
+`/ValidationReport/SignatureValidationReport` in
+`http://uri.etsi.org/19102/v1.4.1#`. The `ds` prefix denotes
+`http://www.w3.org/2000/09/xmldsig#`.
+
+| Observation | XML field |
+| --- | --- |
+| Validation time | `ValidationTimeInfo/ValidationTime` |
+| Named policy | `ValidationConstraintsEvaluationReport/SignatureValidationPolicy/PolicyName` |
+| Reported status | `SignatureValidationStatus/MainIndication` |
+| Document digest | `SignersDocument/DigestAlgAndValue/ds:DigestMethod/@Algorithm` and sibling `ds:DigestValue` |
+| Reported ranges | `SignatureAttributes/ByteRange` and `SignatureAttributes/MessageDigest[@Signed='true']/Digest` |
+
+For A, report `f4c49fc05c78cdaaf2962f6d35ea1578d05f1d9d7358d3df204a760c15fcb6de`
+names *Fixture policy*, gives `2026-03-02T12:30:00Z` and reports
+`urn:etsi:019102:mainindication:total-passed`. Its SHA-256 matches A alone.
+B and D receive no status. An indeterminate indication stays indeterminate
+even when the bytes match.
+
+In DSS the [signer's document can refer to a preceding revision](https://github.com/esig/dss/blob/83af6c8bab2ea6882ed4901d5cdcb6893b53c8f7/dss-pades/src/main/java/eu/europa/esig/dss/pades/PAdESUtils.java#L102-L110).
+The separate range control uses a synthetic placeholder, a declared
+`0 340 374 250` range and a fixed SHA-256 comparison against the two runs
+[0, 340) and [374, 624). It checks the PDF field, excluded contents and file
+end. Changing the excluded bytes preserves this match. This establishes
+coverage of just those bytes. Mixed scopes and absent or ambiguous bindings
+remain unresolved. The trial authenticates neither report nor signature and
+cannot establish authorship or truth.
+
+XML is limited to 16 KiB, 128 elements and one signature report. The UTF-8
+profile rejects DTDs, entity declarations and external retrieval. The study
+adds no runtime settings or uploads. Run `make check` with
+`TEST_ARGS='--noinput document.tests.test_pdf_revisions'` in a
+[disposable environment](validation.md#local-checks). Before proceeding,
+qualify independent writers, explain the two-reader disagreement and test
+genuine, authorized reports with known coverage.
+
 ## Source anchors and interpretation
 
 ### Visible structure in images
