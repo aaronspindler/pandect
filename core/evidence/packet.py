@@ -205,17 +205,19 @@ def packet_refs(token, case, actor, *, salt=SELECTION_SALT):
     return refs
 
 
-def _picker_url(case, token, params=None, *, review=False, path=None):
+def _picker_url(case, token, params=None, *, review=False, route=None):
     query = QueryDict(mutable=True)
     for name in ("q", "type", "page", "important", "local_only"):
         if params and params.get(name):
             query[name] = params[name]
     if token:
         query["selection"] = token
-    if path:
-        return path + ("?" + query.urlencode() if query else "")
-    route = "core:evidence:packet_review" if review else "core:evidence:packet"
-    return reverse(route, args=[case.pk], query=query)
+    if route:
+        name, args = route
+    else:
+        name = "core:evidence:packet_review" if review else "core:evidence:packet"
+        args = [case.pk]
+    return reverse(name, args=args, query=query)
 
 
 def _checked_sources(case, actor, data, selected):
@@ -258,7 +260,7 @@ def packet_picker(request, case_id):
 
 def pick_sources(request, case, *, follow_up=None):
     """Carry pending selections, versions and filters across local case workflows."""
-    path = request.path if follow_up else None
+    route = follow_up["route"] if follow_up else None
     data = request.POST
     token = data.get("selection", request.GET.get("selection", ""))
     action = data.get("action", "page" if "page" in data else "add")
@@ -321,7 +323,7 @@ def pick_sources(request, case, *, follow_up=None):
         and not checked
         and not search
     ):
-        return redirect(_picker_url(case, token, filters, path=path))
+        return redirect(_picker_url(case, token, filters, route=route))
     # Draft text and pending choices travel only in POST bodies.
     draft = _remaining_draft(data, refs, sources) if editing else None
     important_only = filters.get("important") == "1"
@@ -383,7 +385,7 @@ def pick_sources(request, case, *, follow_up=None):
             if checked
             else "",
             "checked_elsewhere": elsewhere,
-            "picker_url": _picker_url(case, token, filters, path=path),
+            "picker_url": _picker_url(case, token, filters, route=route),
             "follow_up": follow_up,
             "review_url": _picker_url(case, token, filters, review=True),
             "limit": MAX_EXHIBITS,

@@ -194,6 +194,7 @@ def sources(request, case_id, task_id=None):
         task = get_object_or_404(case.follow_ups, pk=task_id)
         picker = {
             "title": "Choose completion evidence",
+            "route": ("cases:follow_up_replacement", [case.pk, task.pk]),
             "question": task.question,
             "back": reverse("cases:follow_up", args=[case.pk, task.pk]),
             "back_label": "Back to follow-up",
@@ -203,6 +204,7 @@ def sources(request, case_id, task_id=None):
     else:
         picker = {
             "title": "Choose evidence for a follow-up",
+            "route": ("cases:follow_up_sources", [case.pk]),
             "back": reverse("cases:follow_ups", args=[case.pk]),
             "back_label": "Back to follow-ups",
             "next": reverse("cases:follow_up_new", args=[case.pk]),

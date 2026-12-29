@@ -7,8 +7,8 @@ from uuid import uuid4
 
 from django.core.files.base import ContentFile
 from django.db import transaction
-from django.test import TestCase, override_settings
-from django.urls import reverse
+from django.test import RequestFactory, TestCase, override_settings
+from django.urls import resolve, reverse
 
 from cases.deletion import case_deletion_review
 from cases.models import CaseMembership, FollowUp, FollowUpChange
@@ -125,6 +125,19 @@ class FollowUpTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertContains(self.client.get(detail), "gate.eml")
         self.assertEqual(task.changes.count(), 2)
+
+    def test_picker_redirects_use_the_named_case_routes(self):
+        task, _ = self.create()
+        for target in (self.link("_sources"), self.link("_replacement", task.pk)):
+            with self.subTest(target=target):
+                match = resolve(target)
+                request = RequestFactory().post(
+                    self.list, {"action": "page", "page": "2"}
+                )
+                request.user = self.users["editor"]
+                request.resolver_match = match
+                response = match.func(request, **match.kwargs)
+                self.assertEqual(response.url, target + "?page=2")
 
     def test_every_assignment_rechecks_membership_and_stale_submissions(self):
         for role in ("viewer", "outsider"):
