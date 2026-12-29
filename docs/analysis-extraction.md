@@ -215,6 +215,70 @@ The isolated parser bounds originals to 16 MiB, top-level headers to 64 KiB,
 MIME structure to 128 parts and 12 levels, and decoded text to 2 MiB. The usual
 case settings govern any later AI analysis of the retained text.
 
+## Compare flight itineraries
+
+Use **Analyze evidence → Compare flight itineraries** to check a reported
+reschedule against an earlier confirmation. Choose two to eight original
+`.eml` Documents you have permission to use, up to 16 MiB combined or the
+lower installation limit. Protect passenger names and booking references,
+including in downloaded reports. The picker searches locally. This check
+needs no provider, credential or fee. It makes no airline inquiry.
+
+Version 1 accepts one generated layout per selected message body. The first
+line is `Flight itinerary`. Each remaining field has its own line, for
+example `Departure: 2027-06-01T20:30:00-04:00`. The labels are **Booking
+reference**, **Status** (Confirmed, Amended or Cancelled), **Traveler**,
+**Leg** (`1 of 2`, up to 12), **Airline**, **Flight**, **From**, **To**,
+**Departure** and **Arrival**. Supply a single leg per message. Use ISO dates
+and times with minutes, optional seconds and a numeric offset or `Z`.
+The original spelling stays visible. An unresolved zone or invalid time can
+show a wording difference but cannot establish a shift in time.
+
+The [email reader](#email-extraction) selects one body, preferring plain
+text. HTML line numbers refer to the decoded text after conversion, with
+no styling or visibility checks. A label opens the [original email](original-previews.md#documents)
+at its Date header or numbered part and line. The limit is 128 decoded
+lines and 256 characters per field. Check coverage for missing, repeated
+or invalid fields, discarded lines, skipped MIME parts and unsupported
+messages. The original preserves alternate bodies and attachments.
+
+In the selected HTML body only, Pandect also checks one inline
+`application/ld+json` script of up to 32,768 characters. It reads literal
+paths from a [FlightReservation](https://developers.google.com/workspace/gmail/markup/reference/flight-reservation)
+with a schema.org context and one `Flight`. Check the path and value in
+the reader. Conflicting markup appears alongside the wording. Offsets that
+describe the same instant can differ. The reader recognizes the confirmed
+and cancelled [reservation statuses](https://schema.org/ReservationStatusType).
+Other fields are skipped. Ambiguous or malformed blocks cannot replace
+missing wording. Scripts, images, links and contexts remain inert.
+
+Review each revision. Ordering uses the reported Date headers only when
+all are distinct and match the supported form, such as
+`Sat, 01 May 2027 16:00:00 +0000`. The weekday and seconds are optional.
+A weekday must agree with the date. A numeric offset is required. Unknown
+(`-0000`), repeated or invalid offsets leave the order unresolved. Then the
+report keeps the selection order and withholds directional comparisons. Changes refer
+to the previous message with the same literal booking reference, traveler,
+airline and leg. Shared references with differing names or airlines and
+inconsistent leg totals require separate review. Missing legs refer only to
+this selection. Check traveler associations yourself. No person is linked.
+A booking, change or cancellation alone establishes neither payment nor
+boarding nor arrival.
+
+The worker saves the report with its sources and checksums. It creates no
+searchable findings or report index. After interruption, retry against
+the same originals. Restore archived inputs before opening the report.
+If a file has changed, check storage before retrying. Existing reports
+stay available with external services off. [Case import](cases.md) rechecks
+the report against the verified originals.
+
+In the [generated comparison](../document/tests/test_travel.py), ordinary
+email previews showed the 18:20 confirmation, 20:30 amendment and subsequent
+cancellation. The comparison also exposed the earlier 18:20 still embedded
+in the amendment and flagged the missing second leg. This removes a manual
+markup check on that example. Other airline and hotel layouts remain
+deferred pending a comparable benefit on authorized examples.
+
 ## Compare PDF text
 
 From **Case overview → Analyze evidence → Compare PDF text**, choose one saved

@@ -162,7 +162,7 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         context["filter_query"] = coordinates
         fragment = (
             "cited-passage"
-            if {"passage", "cited_finding"} & coordinates.keys()
+            if {"passage", "cited_finding", "travel_field"} & coordinates.keys()
             else None
         )
         context["filter_url"] = reverse(
@@ -253,7 +253,7 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         context["image_metadata"] = image_metadata_panel(item)
     context["edit_suffix"] = "?" + reader_params.urlencode() if reader_params else ""
     reader_fragment = "evidence-reader"
-    if "passage" in reader_params or "cited_finding" in reader_params:
+    if {"passage", "cited_finding", "travel_field"} & reader_params.keys():
         reader_fragment = "cited-passage"
     elif kind in CALL_KINDS:
         if attachment_id := reader_params.get("audio_attachment"):

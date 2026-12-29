@@ -50,6 +50,12 @@ attributes and remote content. **Skipped email parts** lists omissions and
 Both work without JavaScript. **Download original** preserves the entire email file.
 See [email extraction](analysis-extraction.md#email-extraction) for coverage.
 
+A link from [Compare flight itineraries](analysis-extraction.md#compare-flight-itineraries)
+reopens the checked email and highlights the decoded field line or Date
+header. Where supplied, the matching JSON-LD path and literal value appear
+separately. **Back to itineraries** returns to that field. If the field is
+unavailable, compare the original before relying on the saved report.
+
 PDFs render local page images with Previous/Next navigation and a **Page number**
 field with **Go to page**, including without JavaScript. Page changes retain the
 evidence-list filters. On unmarked pages, use **Zoom in**, **Zoom out** and

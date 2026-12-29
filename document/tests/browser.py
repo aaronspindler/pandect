@@ -60,6 +60,106 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
             "core:evidence:detail", case_id=self.case.pk, kind=kind, evidence_id=item.pk
         )
 
+    def test_itinerary_review_returns_from_inert_email_fields(self):
+        from document.tests.test_travel import (
+            EARLY,
+            LATE,
+            document,
+            email_bytes,
+            reservation,
+        )
+
+        document(self.case, "First.eml", email_bytes(plain=True))
+        document(
+            self.case,
+            "Later.eml",
+            email_bytes(
+                2,
+                status="Amended",
+                depart=LATE,
+                markup=reservation(),
+                extra='<img src="https://example.test/track"><a href="https://example.test/flight">Open</a>',
+            ),
+        )
+        document(
+            self.case, "Final.eml", email_bytes(3, status="Cancelled", depart=LATE)
+        )
+        chooser = self.url("core:analysis:create", case_id=self.case.pk)
+        remote = []
+
+        def block(route):
+            remote.append(route.request.url)
+            route.abort()
+
+        for engine, javascript in product(self.engines, (True, False)):
+            with (
+                self.subTest(engine=engine, javascript=javascript),
+                self.browser_page(engine, java_script_enabled=javascript) as (_, page),
+            ):
+                self.authenticate(page)
+                capture = engine if javascript else f"{engine}-no-js"
+                page.route("https://**/*", block)
+                page.goto(chooser)
+                page.get_by_role(
+                    "link", name="Compare flight itineraries", exact=True
+                ).press("Enter")
+                expect(
+                    page.get_by_role("checkbox", name="Two-page original")
+                ).to_have_count(0)
+                for title in ("Final.eml", "First.eml", "Later.eml"):
+                    choice = page.get_by_role("checkbox", name=title)
+                    choice.press("Space")
+                    expect(choice).to_be_checked()
+                self.capture(page, capture, "flight-selection")
+                page.get_by_role("button", name="Start analysis").press("Enter")
+                expect(
+                    page.get_by_role("button", name="Cancel processing")
+                ).to_be_visible()
+                self.db(process_run, urlsplit(page.url).path.rstrip("/").split("/")[-1])
+                if not javascript:
+                    page.get_by_role("link", name="Refresh status").press("Enter")
+                revision = page.locator("#finding-2")
+                expect(revision).to_contain_text("Amended itinerary", timeout=15000)
+                expect(revision).to_contain_text("Departure changed")
+                expect(revision).to_contain_text("Conflicting markup")
+                expect(page.locator("#finding-3")).to_contain_text(
+                    "Cancelled itinerary"
+                )
+                departure = revision.get_by_role("link", name="Departure", exact=True)
+                departure.focus()
+                self.assert_viewport_reflow(page, capture, "flight-comparison")
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                departure.scroll_into_view_if_needed()
+                self.capture(page, capture, "flight-dark")
+                page.emulate_media(forced_colors="active")
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+                self.capture(page, capture, "flight-zoom")
+                page.emulate_media(forced_colors="none")
+                page.evaluate("document.documentElement.style.fontSize = ''")
+                departure.press("Enter")
+                cited = page.locator("#cited-passage")
+                expect(cited).to_be_in_viewport()
+                expect(cited.locator("mark")).to_have_text(f"Departure: {LATE}")
+                expect(cited).to_contain_text("reservationFor.departureTime")
+                expect(cited).to_contain_text(EARLY)
+                expect(page.locator('[href^="https://example.test"]')).to_have_count(0)
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+                self.capture(page, capture, "flight-source")
+                page.get_by_role("link", name="Back to itineraries").press("Enter")
+                expect(departure).to_be_focused()
+                page.set_viewport_size({"width": 1440, "height": 900})
+                revision.get_by_role("link", name="Message date", exact=True).press(
+                    "Enter"
+                )
+                expect(cited.locator("mark")).to_contain_text("02 May 2027")
+                self.capture(page, capture, "flight-date")
+                self.assertEqual(remote, [])
+
     def test_email_inspection_uses_inert_keyboard_disclosures(self):
         from document.tests.test_email import manifest_email
 

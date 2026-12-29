@@ -301,7 +301,7 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
     navigation = posted if posted is not None else request.GET
     allow_search = not fixed and operation != "image_similarity"
     query = literal_query(navigation.get("q", "")) if allow_search else ""
-    local_only = navigation.get("local_only") == "1"
+    local_only = operation == "travel_history" or navigation.get("local_only") == "1"
     related = None
     if browse == "search" and query and not local_only:
         related = related_sources(case, request.user, query)
@@ -341,6 +341,8 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
         else "",
         "choose_call_recording": choose_retained and call_recording,
     }
+    if operation == "travel_history":
+        context["search_permitted"] = False
     return context, source_update
 
 

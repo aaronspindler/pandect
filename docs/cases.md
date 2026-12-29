@@ -97,6 +97,10 @@ For imported call history, transfer verifies that retained calls match
 published CSV rows and any saved investigator links match the call parties.
 For screenshot messages, it verifies the sent-time source checksum when the
 original is included, including archived originals.
+For [flight itineraries](analysis-extraction.md#compare-flight-itineraries),
+the destination rebuilds the comparison locally from the verified emails.
+Import stops if the fields or history disagree or the reader fails. When
+an original is unavailable, the saved history remains withheld.
 Saved writing comparisons preserve their private pasted samples in the encrypted
 package. Packages with passage author assignments require a destination release
 that supports those assignments.

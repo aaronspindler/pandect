@@ -182,7 +182,7 @@ def _manifest(message, records, body):
     return {"headers": headers, "skipped": skipped}, sorted(issues)
 
 
-def _text_body(part):
+def _text_body(part, html=None):
     payload = part.get_payload(decode=True)
     if payload is None:
         return "", False
@@ -196,7 +196,7 @@ def _text_body(part):
         text = payload.decode("utf-8", errors="replace")
         clean_decode = False
     if part.get_content_type() == "text/html":
-        parser = _HTMLText()
+        parser = html or _HTMLText()
         parser.feed(text)
         parser.close()
         text = "\n".join(
@@ -205,7 +205,7 @@ def _text_body(part):
     return text, clean_decode
 
 
-def parse_email(content):
+def parse_email(content, *, travel=False):
     boundary = HEADER_END.search(content, 0, MAX_HEADER_BYTES + 4)
     if boundary is None:
         if len(content) > MAX_HEADER_BYTES:
@@ -235,10 +235,16 @@ def parse_email(content):
     manifest, coverage = _manifest(message, records, body)
     skipped = len(manifest["skipped"])
     body_format = "Unavailable"
+    html = None
+    body_text, clean_decode = "", False
+    if travel and body and body.get_content_type() == "text/html":
+        from document.travel_parser import ReservationHTML
+
+        html = ReservationHTML()
     text = "\n".join(headers)
     if body is not None:
         before_decode = len(body.defects)
-        body_text, clean_decode = _text_body(body)
+        body_text, clean_decode = _text_body(body, html)
         defects += len(body.defects) - before_decode
         if body.get_content_type() == "text/html":
             body_format = "Text extracted from HTML"
@@ -262,7 +268,7 @@ def parse_email(content):
         coverage.append("Null characters were replaced in decoded text.")
     if len(text.encode("utf-8")) > MAX_TEXT:
         raise ParserFailure("extracted_text_limit")
-    return {
+    result = {
         "status": "complete",
         "format": "Email",
         "version": f"Python {sys.version_info.major}.{sys.version_info.minor} email",
@@ -272,3 +278,16 @@ def parse_email(content):
         "partial": bool(coverage),
         "coverage": " ".join(coverage) or "Listed headers and plain-text body decoded.",
     }
+    if travel:
+        from document.travel_parser import extract
+
+        path = next((path for record, path in records if body is record), None)
+        result["travel"] = extract(
+            message,
+            body_text,
+            path,
+            html,
+            reliable=clean_decode and not defects and "\x00" not in body_text,
+            skipped=skipped,
+        )
+    return result

@@ -224,6 +224,21 @@ def resolve_inputs(
         cache=cache,
         check_transcripts=run.operation == "recording_comparison",
     )
+    if run.operation == "travel_history" and cache.with_content:
+        from document.analysis import travel
+
+        try:
+            travel.validate_selection(sources)
+        except ValidationError as error:
+            if run._state.adding:
+                raise
+            raise AnalysisError(preparation_error_code(error)) from error
+        if (run._state.adding and run.previous_run_id) or run.status in {
+            "complete",
+            "partial",
+            "unsupported",
+        }:
+            travel.verify_originals(sources)
     if run.operation == "document_comparison" and cache.with_content:
         from document.analysis.comparison import validate_selection
 

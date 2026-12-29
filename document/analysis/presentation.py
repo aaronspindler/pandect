@@ -9,6 +9,7 @@ from core.analysis.sources import source_id
 from core.parser_contract import valid_region
 from document.analysis.transactions import add_transactions
 from document.statement import COLUMNS, TITLE, UNITS
+from document.travel_parser import LABELS as FLIGHT_FIELDS
 
 
 def _statement_cells(layout):
@@ -96,6 +97,12 @@ def verify_statement_reviews(items, saved):
 def present(operation, items, formatter):
     for item in items:
         prioritize_measurements(item, "Coverage", "Status", "Reason")
+        if operation == "travel_history" and len(item["sources"]) == 1:
+            item["flight_fields"] = [
+                anchor | {"label": FLIGHT_FIELDS[key]}
+                for anchor in item["sources"][0]["anchors"]
+                if isinstance(key := anchor.get("field"), str) and key in FLIGHT_FIELDS
+            ]
         if layout := item.get("statement"):
             if not _statement_cells(layout):
                 item.pop("statement")

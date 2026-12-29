@@ -7,6 +7,7 @@ from core.analysis.errors import AnalysisError
 from core.evidence.citation_navigation import citation_link
 from document.analysis.presentation import statement_cell
 from document.previews import inspect_document, preview_message
+from document.travel_parser import LABELS
 from image.previews import marked_preview_region
 
 register = template.Library()
@@ -23,6 +24,19 @@ def statement_link(context, cell):
         f"{origin}#statement-cell-{cell['object']}",
         context["case"].pk,
         "Back to statement",
+    )
+
+
+@register.simple_tag(takes_context=True)
+def travel_link(context, field):
+    item = context["item"]
+    key = field["field"]
+    origin = context["request"].get_full_path()
+    return citation_link(
+        f"{item['sources'][0]['url']}?travel_field={key}#cited-passage",
+        f"{origin}#flight-{item['number']}-{key}",
+        context["case"].pk,
+        "Back to itineraries",
     )
 
 
@@ -45,8 +59,11 @@ def document_reader(context, item):
         result["error"] = "Choose a document page from 1 to 100."
         result["page_error"] = True
         return result
+    field = request.GET.get("travel_field")
     try:
-        parsed = inspect_document(item, actor_id=request.user.pk, page=number)
+        parsed = inspect_document(
+            item, actor_id=request.user.pk, page=number, travel=field in LABELS
+        )
     except AnalysisError as error:
         result["error"] = preview_message(error)
         result["page_error"] = error.code == "invalid_document_page"
@@ -56,6 +73,16 @@ def document_reader(context, item):
         }
         return result
     result |= {"preview": parsed, "number": number}
+    if parsed["format"] == "Email" and field in LABELS:
+        result["travel_label"] = LABELS[field]
+        if cell := parsed["travel"]["fields"].get(field):
+            result["travel_cell"] = cell
+            if line := cell.get("line"):
+                result["travel_quote"] = (
+                    parsed["text"].partition("\n\n")[2].splitlines()[line - 1]
+                )
+            elif cell.get("header"):
+                result["travel_quote"] = f"Date: {cell['value']}"
     if parsed["format"] == "PDF":
         if address := request.GET.get("statement_cell"):
             cell = statement_cell(context["case"], item, number, address)

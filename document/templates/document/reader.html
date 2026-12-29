@@ -5,6 +5,18 @@
     {% if preview.bom %}<p class="muted">Byte-order mark omitted from preview.</p>{% endif %}
     <div class="original-text" tabindex="0" role="region" aria-label="Decoded document text">{{ preview.text }}</div>
   {% elif preview.format == 'Email' %}
+    {% if travel_label %}
+      <section id="cited-passage" tabindex="-1">
+        <h3>{{ travel_label }}</h3>
+        {% if travel_cell %}
+          <p>{% if travel_cell.header %}Date header{% else %}Part {{ travel_cell.part }}{% if travel_cell.line %} · line {{ travel_cell.line }}{% endif %}{% endif %}</p>
+          {% if travel_quote %}<div class="original-text"><mark>{{ travel_quote }}</mark></div>{% endif %}
+          {% if travel_cell.path %}<p>JSON-LD · {{ travel_cell.path }}</p><div class="original-text"><bdi>{{ travel_cell.markup }}</bdi></div>{% endif %}
+        {% else %}
+          <p class="notice">This field is unavailable. Check the original email.</p>
+        {% endif %}
+      </section>
+    {% endif %}
     {% if preview.partial %}<p class="notice">{{ preview.coverage }}</p>{% endif %}
     {% include 'document/email_manifest.html' with manifest=preview.email_manifest only %}
     <div class="original-text" tabindex="0" role="region" aria-label="Decoded email text">{{ preview.text }}</div>

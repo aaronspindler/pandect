@@ -143,7 +143,10 @@ def parse(operation, content, options):
     if options.get("email") is True:
         from document.email_parser import parse_email
 
-        return parse_email(content)
+        return parse_email(
+            content,
+            travel=operation == "document_preview" and options.get("travel") is True,
+        )
     return (
         _preview(content, options)
         if operation == "document_preview"

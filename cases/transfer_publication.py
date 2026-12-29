@@ -7,7 +7,7 @@ from django.apps import apps
 from django.db import connection, models
 
 from core.analysis.catalogue_policy_v1 import materialize_catalogue_visibility
-from core.analysis.report_index import measurements_v1, timing_values_v1
+from core.analysis.report_index import report_index_fields
 from core.analysis.report_suggestions_v1 import backfill_reports
 from core.models import AnalysisFinding, AnalysisReportIndex
 from core.storage import case_storage_key
@@ -157,12 +157,9 @@ def insert(graph, owner, name, files):
 
     def report_indexes():
         for result in instances["core.analysisresult"].values():
-            metrics = result.data.get("metrics")
-            yield AnalysisReportIndex(
-                result_id=result.pk,
-                text=measurements_v1(result.run.operation, metrics),
-                timing_values=timing_values_v1(result.run.operation, metrics),
-            )
+            fields = report_index_fields(result)
+            if fields is not None:
+                yield AnalysisReportIndex(result_id=result.pk, **fields)
 
     for batch in batched(report_indexes(), BATCH, strict=False):
         AnalysisReportIndex.objects.bulk_create(batch)

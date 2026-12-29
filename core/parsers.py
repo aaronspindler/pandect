@@ -47,6 +47,7 @@ _preview_actors = set()
 _preview_cases = set()
 _preview_queued = Counter()
 PARSER_MODULES = {
+    "travel_history": "document.travel_parser",
     "document": "document.parsers",
     "document_preview": "document.parsers",
     "image": "image.parsers",

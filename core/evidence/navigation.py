@@ -8,6 +8,7 @@ from django.urls import reverse
 
 from audio.navigation import audio_reader_params
 from core.evidence.types import CALL_KINDS, KINDS
+from document.travel_parser import LABELS as FLIGHT_FIELDS
 from ui.navigation import PASSAGE_PATTERN
 
 
@@ -123,6 +124,8 @@ def reader_location(request, kind):
             and 0 < int(value) <= limit
         ):
             params[key] = value
+    if kind == "document" and request.GET.get("travel_field") in FLIGHT_FIELDS:
+        params["travel_field"] = request.GET["travel_field"]
     if "document_page" in params and re.fullmatch(
         r"[0-9a-f-]{36}\.[0-9]{1,4}\.[0-9]{1,3}", request.GET.get("statement_cell", "")
     ):

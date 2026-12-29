@@ -260,6 +260,8 @@ def _source_choices(
             .filter(is_archived=False)
             .only("id", "title", "created_at")
         )
+        if operation == "travel_history":
+            queryset = queryset.filter(original_filename__iendswith=".eml")
         if evidence is not None:
             queryset = queryset.filter(pk=evidence[1].pk)
         if query:
@@ -382,6 +384,17 @@ def _retained_labels(case, operation, tokens, evidence, extractions_by_kind):
         ):
             wanted.append(entry)
 
+    if operation == "travel_history":
+        return {
+            f"document:{pk}": f"{KIND_LABELS['document']} · {title}"
+            for pk, title in scoped_evidence(case, "document")
+            .filter(
+                pk__in=[entry["id"] for entry in wanted],
+                original_filename__iendswith=".eml",
+                is_archived=False,
+            )
+            .values_list("pk", "title")
+        }
     captions = {
         (kind, key): f"{KIND_LABELS[kind]} · {item.title}"
         for (kind, key), item in selected_originals(case, wanted).items()
@@ -456,6 +469,7 @@ def source_choices(
     if operation in {
         "plate_ocr",
         "qr_codes",
+        "travel_history",
         "image_similarity",
         "audio_metadata",
         "transcription",

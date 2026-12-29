@@ -52,6 +52,17 @@ def check_operation_source_limits(case, operation, parameters, selections):
     from core.analysis.operations import OPERATIONS
     from phone.analysis.screenshot_messages import OPERATION, validate_selection
 
+    if operation == "travel_history":
+        from document.analysis import travel
+
+        if not 2 <= len(selections) <= travel.MAX_EMAILS or any(
+            s["kind"] != "document"
+            or s.get("result_id")
+            or s.get("attachment_id")
+            or s.get("geocode_candidate") is not None
+            for s in selections
+        ):
+            raise ValidationError(travel.SELECTION)
     if operation == "source_dependence":
         from core.analysis.source_dependence import MAX_ORIGINALS
 

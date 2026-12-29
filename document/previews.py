@@ -21,7 +21,7 @@ MESSAGES = {
 }
 
 
-def inspect_document(item, *, actor_id, page=1, render=False):
+def inspect_document(item, *, actor_id, page=1, render=False, travel=False):
     with preview_slot(actor_id, item.case_id):
         content, _ = read_source(Source(str(item.pk), "document", item))
         parsed = run_parser(
@@ -30,6 +30,7 @@ def inspect_document(item, *, actor_id, page=1, render=False):
             options={
                 "page": page,
                 "render": render,
+                "travel": travel,
                 "email": is_email_filename(item.original_filename),
             },
         )

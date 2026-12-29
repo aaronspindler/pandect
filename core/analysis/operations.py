@@ -16,6 +16,7 @@ from core.evidence.types import KINDS
 from core.evidence.types import LOCATION_KINDS as LOCATIONS
 from document.analysis import comparison as pdf_comparison
 from document.analysis import deterministic as documents
+from document.analysis import travel
 from geo.analysis.deterministic import journey_claims, locations, movement
 from geo.analysis.external import geocoding, geographic_context
 from image.analysis import ai as image_ai
@@ -100,6 +101,12 @@ INPUT_GUIDANCE = {
         "can separately read PDF pages without a text layer. Inspect "
         "uncertain or skipped pages against the original. Office formats "
         "are unsupported."
+    ),
+    "travel_history": (
+        f"Choose 2–{travel.MAX_EMAILS} supplied .eml flight confirmations or updates, "
+        "up to 16 MiB altogether. Each body must start with Flight itinerary and "
+        "describe one numbered leg. Compare the wording with any supported "
+        "FlightReservation markup in that body."
     ),
     "document_comparison": (
         "Choose one saved text extraction from each of two unencrypted PDFs. "
@@ -212,6 +219,12 @@ OPERATIONS = {
     ),
     "native_text": Operation(
         "Extract document text", documents.native_text, ("document",), version="5"
+    ),
+    "travel_history": Operation(
+        "Compare flight itineraries",
+        travel.compare,
+        ("document",),
+        context_required=True,
     ),
     "document_comparison": Operation(
         "Compare PDF text",
@@ -497,6 +510,9 @@ def get_operation(name):
 OPERATION_GROUPS = {
     "What is in these files?": {
         "native_text": "Read document and email text with page or line references.",
+        "travel_history": (
+            "Review changes and cancellations in supplied flight emails."
+        ),
         "document_comparison": (
             "Choose two saved PDF text extractions to check wording and order "
             "against the original pages."

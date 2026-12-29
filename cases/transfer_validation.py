@@ -3,6 +3,7 @@
 from collections import OrderedDict
 from contextlib import nullcontext
 from datetime import datetime
+from functools import lru_cache
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -444,8 +445,60 @@ def validate(graph):
     return graph
 
 
+def _check_flight_report(run, result, documents, read_email):
+    """Rebuild version 1 only from the verified files in this package."""
+    from core.analysis.sources import Source, source_id
+    from core.parser_contract import MAX_BYTES
+    from document.analysis.travel import MAX_EMAILS, build_report
+    from document.email_parser import is_email_filename
+
+    inputs = run["inputs"]
+    provenance = result["provenance"]
+    if (
+        not 2 <= len(inputs) <= MAX_EMAILS
+        or run["method_version"] != "1"
+        or run["external_processing"]
+        or provenance.get("source_inputs") != inputs
+        or provenance.get("operation") != run["operation"]
+        or provenance.get("method_version") != run["method_version"]
+        or provenance.get("external_processing") is not False
+        or len({entry["id"] for entry in inputs}) != len(inputs)
+    ):
+        raise GraphError("Invalid flight comparison in case package.")
+    sources = []
+    for entry in inputs:
+        key = record_uuid(entry.get("evidence_id"))
+        if (
+            entry.get("kind") != "document"
+            or entry["id"] != source_id({"kind": "document", "id": key})
+            or entry.get("result_id")
+            or entry.get("attachment_id")
+            or entry.get("geocode_candidate") is not None
+        ):
+            raise GraphError("Invalid flight comparison source.")
+        original = documents.get(str(key))
+        if original is None:
+            continue  # Already recorded as missing. The report stays withheld.
+        if original["sha256"] != entry.get("sha256") or not is_email_filename(
+            original["original_filename"]
+        ):
+            raise GraphError("The retained email does not match its citation.")
+        sources.append(Source(entry["id"], "document", original))
+
+    if len(sources) != len(inputs):
+        return
+    if sum(source.item["byte_size"] for source in sources) > MAX_BYTES:
+        raise GraphError("Flight comparison exceeds the size limit.")
+    try:
+        expected = build_report(sources, [read_email(s.item["file"]) for s in sources])
+    except AnalysisError, OSError:
+        raise GraphError("A flight email could not be verified.") from None
+    if result["data"] != expected or run["status"] != expected["outcome"]:
+        raise GraphError("The flight report does not match the original emails.")
+
+
 def validate_files(graph, open_file):
-    """Validate profiles of opaque retained artifacts after archive byte checks."""
+    """Check retained artifacts and file citations after archive byte checks."""
     import base64
     from io import BytesIO
 
@@ -455,14 +508,36 @@ def validate_files(graph, open_file):
 
     records = graph["records"]
     artifacts = records.get(ARTIFACT, ())
-    if not artifacts:
+    runs = records.get("core.analysisrun", ())
+    flights = any(run["operation"] == "travel_history" for run in runs)
+    if not artifacts and not flights:
         return
-    runs = records["core.analysisrun"]
-    results = records["core.analysisresult"]
+    results = records.get("core.analysisresult", ())
     if not isinstance(records, DiskRecords):
         runs = {row["id"]: row for row in runs}
-        results = {row["id"]: row for row in results}
+    if flights:
+        from core.parser_contract import MAX_BYTES
+        from document.analysis.travel import read_message
 
+        documents = records.get("document.documentevidence", {})
+        if not isinstance(records, DiskRecords):
+            documents = {row["id"]: row for row in documents}
+
+        # Keep only bounded parsed fields, never the raw bytes, across repeated runs.
+        @lru_cache(maxsize=64)
+        def read_email(file_id):
+            with open_file(file_id) as handle:
+                return read_message(handle.read(MAX_BYTES + 1))
+
+        for result in results:
+            run = runs.get(result["run_id"])
+            if run["operation"] == "travel_history":
+                _check_flight_report(run, result, documents, read_email)
+
+    if not artifacts:
+        return
+    if not isinstance(records, DiskRecords):
+        results = {row["id"]: row for row in results}
     for artifact in artifacts:
         run = runs.get(results.get(artifact["result_id"])["run_id"])
         source_ids = {item["id"] for item in run["inputs"]}

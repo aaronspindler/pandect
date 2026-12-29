@@ -95,7 +95,11 @@ def authorize_run(run, *, lock=False, check_sources=True):
         if scope := writing_scope(run.operation, run.parameters):
             verify_membership(case, scope, run.inputs)
         else:
-            resolve_processing_inputs(run, case)
+            sources = resolve_processing_inputs(run, case)
+            if lock and run.operation == "travel_history":
+                from document.analysis.travel import verify_originals
+
+                verify_originals(sources)
     return case
 
 
@@ -401,7 +405,7 @@ def process_run(run_id):
 
             data, import_rows, import_source_marker = stage_import(sources, parameters)
         else:
-            if run.operation == TRANSCRIPTION_COMPARISON:
+            if run.operation in {TRANSCRIPTION_COMPARISON, "travel_history"}:
                 kwargs["report_progress"] = report_progress
             if run.operation == SCREENSHOT_MESSAGES:
                 from phone.screenshot_imports import published_screenshot_images

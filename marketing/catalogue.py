@@ -214,6 +214,23 @@ ANALYSES = {
         ),
         "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
     },
+    "travel_history": {
+        "label": "Compare flight itineraries",
+        "description": (
+            "Read a confirmation, an amendment and a cancellation together. "
+            "Check each reported departure against the original email."
+        ),
+        "example": (
+            "An airline moves an evening departure. The message still embeds "
+            "the earlier time and the return leg is missing."
+        ),
+        "setup": "Included. Choose two to eight EML documents in the supported layout.",
+        "limit": (
+            "Supports one labeled flight layout. Review traveler names separately. "
+            "An itinerary alone cannot show who boarded."
+        ),
+        "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
+    },
     "document_comparison": {
         "label": "Compare PDF text",
         "description": (
