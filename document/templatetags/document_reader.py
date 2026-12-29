@@ -6,6 +6,7 @@ from django.urls import reverse
 from core.analysis.errors import AnalysisError
 from core.evidence.citation_navigation import citation_link
 from document.analysis.presentation import statement_cell
+from document.forms import CalendarWindowForm
 from document.previews import inspect_document, preview_message
 from image.previews import marked_preview_region
 
@@ -33,6 +34,12 @@ def document_reader(context, item):
     query = request.GET.copy()
     query.pop("document_page", None)
     query.pop("statement_cell", None)
+    dates = CalendarWindowForm(
+        request.GET if query.keys() & CalendarWindowForm.base_fields.keys() else None
+    )
+    for key in dates.fields:
+        query.pop(key, None)
+    result["calendar_form"] = dates
     result["first_page_url"] = f"?{query.urlencode()}#document-preview"
     result["page_fields"] = [
         (name, value) for name, values in query.lists() for value in values
@@ -46,7 +53,9 @@ def document_reader(context, item):
         result["page_error"] = True
         return result
     try:
-        parsed = inspect_document(item, actor_id=request.user.pk, page=number)
+        parsed = inspect_document(
+            item, actor_id=request.user.pk, page=number, calendar_window=dates.window()
+        )
     except AnalysisError as error:
         result["error"] = preview_message(error)
         result["page_error"] = error.code == "invalid_document_page"

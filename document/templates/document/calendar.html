@@ -1,0 +1,71 @@
+<div class="calendar-review">
+  <h2>Calendar invitations</h2>
+  <p>Scheduled times and replies cannot establish attendance or identity.</p>
+  {% for note in calendar.notes %}<p class="notice">{{ note }}</p>{% endfor %}
+  <form method="get" action="#document-preview" class="form-layout" aria-label="Check calendar dates">
+    {% for name,value in page_fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <div class="field-grid">{% include "ui/components/form_fields.html" %}</div>
+    <div class="actions">
+      <button class="button button-secondary" type="submit">Show starts</button>
+      {% if form.is_bound %}<a class="button button-secondary" href="{{ clear_url }}">Clear dates</a>{% endif %}
+      <a href="#calendar-versions">Versions ({{ calendar.events|length }})</a>
+      <a href="#calendar-source">Source text</a>
+    </div>
+    <p class="muted">Choose up to 93 days. Either date finds a moved start. Offsets use installed time zone rules.</p>
+  </form>
+
+  {% if form.is_valid %}
+    <h3>Starts and exceptions</h3>
+    {% if calendar.starts %}
+      <ol class="calendar-entries">
+        {% for start in calendar.starts %}
+          <li>
+            <strong>{{ start.kind }}</strong> · <bdi>{{ start.title|default:"Untitled event" }}</bdi><br>
+            {{ start.when }}{% if start.original %}<br>From {{ start.original }}{% endif %}
+            <div>
+              <a href="#calendar-event-{{ start.component }}">Version on line {{ start.component }}</a> ·
+              <a href="#calendar-line-{{ start.line }}">Source line {{ start.line }}</a>{% if start.original_line %} ·
+              <a href="#calendar-line-{{ start.original_line }}">Original start on line {{ start.original_line }}</a>{% endif %}
+            </div>
+          </li>
+        {% endfor %}
+      </ol>
+    {% else %}
+      <p>No starts to show for these dates. Check the supplied versions and any omissions.</p>
+    {% endif %}
+  {% endif %}
+
+  <h3 id="calendar-versions" tabindex="-1">Supplied versions</h3>
+  <p class="muted">Grouped by invitation ID, then ordered by sequence. A missing sequence counts as zero. A reply does not change the schedule.</p>
+  <ol class="calendar-entries">
+    {% for event in calendar.events %}
+      <li id="calendar-event-{{ event.line }}" tabindex="-1">
+        <strong>{{ event.kind }}</strong>{% if event.title %} · <bdi>{{ event.title }}</bdi>{% endif %}
+        {% if event.when %}<br>{{ event.when }}{% endif %}
+        <div class="muted">Sequence {{ event.sequence|default_if_none:"unclear" }}{% if event.verdict %} · {{ event.verdict }}{% endif %} · <a href="#calendar-line-{{ event.line }}">Component on line {{ event.line }}</a></div>
+        <details class="disclosure">
+          <summary>Fields and source lines<span class="visually-hidden"> for line {{ event.line }}</span></summary>
+          <dl>
+            {% for prop in event.fields %}
+              <dt>{{ prop.label }} · <a href="#calendar-line-{{ prop.line }}">Line {{ prop.line }}</a></dt>
+              <dd><bdi>{{ prop.value|default:"Empty" }}</bdi></dd>
+            {% endfor %}
+          </dl>
+        </details>
+      </li>
+    {% endfor %}
+  </ol>
+
+  <h3 id="calendar-source" tabindex="-1">Source text</h3>
+  <p class="muted">Numbers mark the first line of each property. Links, alarms and attachments stay inactive.</p>
+  <div class="calendar-lines original-text" tabindex="0" role="region" aria-label="Calendar source text">
+    {% for row in calendar.lines %}
+      <div id="calendar-line-{{ row.line }}" tabindex="-1">
+        <span class="muted">{{ row.line }}</span>
+        <bdi>{{ row.text }}</bdi>
+        {% if row.component %}<a href="#calendar-event-{{ row.component }}">Back to version on line {{ row.component }}</a>{% else %}<a href="#calendar-versions">Back to versions</a>{% endif %}
+      </div>
+    {% endfor %}
+  </div>
+  <a href="#document-preview">Back to calendar invitations</a>
+</div>

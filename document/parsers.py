@@ -94,7 +94,12 @@ def _document(content, layout_budget=None):
 
 def _preview(content, options):
     if not content.startswith(b"%PDF-"):
-        return _document(content)
+        preview = _document(content)
+        if "calendar" in options and preview.get("format") == "UTF-8":
+            from document.calendar_reader import inspect_calendar
+
+            preview["calendar"] = inspect_calendar(preview["text"], options["calendar"])
+        return preview
     reader = _pdf_reader(content)
     if reader.is_encrypted:
         return {"status": "unsupported", "reason": "encrypted_pdf"}

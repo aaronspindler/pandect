@@ -60,6 +60,108 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
             "core:evidence:detail", case_id=self.case.pk, kind=kind, evidence_id=item.pk
         )
 
+    def test_calendar_dates_and_exact_property_return(self):
+        from document.tests.test_calendar import MARCH, calendar_file
+
+        source = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Handover invitations",
+            file=ContentFile(calendar_file(), name="handover.ics"),
+        )
+        viewer = self.make_user("calendar-viewer")
+        CaseMembership.objects.create(case=self.case, user=viewer, role="viewer")
+        remote = []
+
+        def block(route):
+            remote.append(route.request.url)
+            route.abort()
+
+        for engine, javascript in product(self.engines, (True, False)):
+            with (
+                self.subTest(engine=engine, javascript=javascript),
+                self.browser_page(engine, java_script_enabled=javascript) as (_, page),
+            ):
+                self.authenticate(page, viewer)
+                capture = engine if javascript else f"{engine}-no-js"
+                page.route("https://example.test/**", block)
+                page.goto(self.detail_url(source) + "?type=document")
+                preview = page.locator("#document-preview")
+                expect(
+                    preview.get_by_text("Calendar invitations", exact=True)
+                ).to_be_visible()
+                preview.get_by_label("From date").fill(MARCH[0])
+                preview.get_by_label("Through date").fill(MARCH[1])
+                preview.get_by_role("button", name="Show starts").press("Enter")
+                expect(preview.get_by_text("Starts and exceptions")).to_be_visible()
+                expect(preview.get_by_text("Moved", exact=True)).to_have_count(2)
+                expect(preview.get_by_text("Cancelled", exact=True)).to_have_count(2)
+                self.assertEqual(
+                    parse_qs(urlsplit(page.url).query)["type"], ["document"]
+                )
+                event = page.locator("#calendar-event-5")
+                event.locator("summary").press("Enter")
+                source_link = event.get_by_role("link", name="Line 11", exact=True)
+                source_link.press("Enter")
+                raw = page.locator("#calendar-line-11")
+                expect(raw).to_contain_text(
+                    "DTSTART;TZID=America/New_York:20260301T090000"
+                )
+                expect(raw).to_be_in_viewport()
+                self.capture(page, capture, "calendar-source")
+                address = page.url
+                page.goto("about:blank")
+                page.goto(address)
+                expect(raw).to_be_in_viewport()
+                page.reload()
+                expect(page.locator("#calendar-line-11:target")).to_be_visible()
+                # Chromium can reset a nested scroll pane on refresh without
+                # scripts. The fresh-link check above applies to both modes.
+                if javascript or engine == "webkit":
+                    expect(raw).to_be_in_viewport()
+                raw.get_by_role("link", name="Back to version on line 5").press("Enter")
+                expect(event).to_be_in_viewport()
+                self.assertEqual(urlsplit(page.url).fragment, "calendar-event-5")
+                self.assertEqual(
+                    parse_qs(urlsplit(page.url).query)["calendar_to"], [MARCH[1]]
+                )
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+                    for width, height in (
+                        (1440, 900),
+                        (1440, 1024),
+                        (768, 1024),
+                        (390, 844),
+                        (320, 844),
+                    ):
+                        page.set_viewport_size({"width": width, "height": height})
+                        preview.evaluate(
+                            "node => node.scrollIntoView({block: 'start'})"
+                        )
+                        self.assertLessEqual(
+                            page.evaluate("document.documentElement.scrollWidth"),
+                            width + 1,
+                        )
+                        self.assertLessEqual(
+                            preview.evaluate("n => n.scrollWidth - n.clientWidth"), 1
+                        )
+                        self.capture(
+                            page, capture, f"calendar-{theme}-{width}x{height}"
+                        )
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                expect(preview.get_by_text("Starts and exceptions")).to_be_visible()
+                self.assertLessEqual(
+                    preview.evaluate("n => n.scrollWidth - n.clientWidth"), 1
+                )
+                self.capture(page, capture, "calendar-large-type")
+                page.emulate_media(forced_colors="active")
+                event.scroll_into_view_if_needed()
+                self.capture(page, capture, "calendar-forced")
+                preview.get_by_role("link", name="Clear dates").press("Enter")
+                expect(preview.get_by_text("Starts and exceptions")).to_have_count(0)
+                self.assertNotIn("calendar_from", page.url)
+                self.assertEqual(remote, [])
+
     def test_email_inspection_uses_inert_keyboard_disclosures(self):
         from document.tests.test_email import manifest_email
 

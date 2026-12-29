@@ -21,18 +21,17 @@ MESSAGES = {
 }
 
 
-def inspect_document(item, *, actor_id, page=1, render=False):
+def inspect_document(item, *, actor_id, page=1, render=False, calendar_window=None):
     with preview_slot(actor_id, item.case_id):
         content, _ = read_source(Source(str(item.pk), "document", item))
-        parsed = run_parser(
-            "document_preview",
-            content,
-            options={
-                "page": page,
-                "render": render,
-                "email": is_email_filename(item.original_filename),
-            },
-        )
+        options = {
+            "page": page,
+            "render": render,
+            "email": is_email_filename(item.original_filename),
+        }
+        if not render and item.original_filename.lower().endswith(".ics"):
+            options["calendar"] = calendar_window or []
+        parsed = run_parser("document_preview", content, options=options)
     if parsed.get("status") != "complete":
         raise AnalysisError(parsed.get("reason", "unsupported_document_format"))
     return parsed

@@ -123,6 +123,14 @@ def reader_location(request, kind):
             and 0 < int(value) <= limit
         ):
             params[key] = value
+    if kind == "document" and "calendar_from" in request.GET:
+        from document.forms import CalendarWindowForm
+
+        dates = CalendarWindowForm(request.GET)
+        if dates.is_valid():
+            params.update(
+                {key: day.isoformat() for key, day in dates.cleaned_data.items()}
+            )
     if "document_page" in params and re.fullmatch(
         r"[0-9a-f-]{36}\.[0-9]{1,4}\.[0-9]{1,3}", request.GET.get("statement_cell", "")
     ):

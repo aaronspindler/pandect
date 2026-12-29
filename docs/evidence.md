@@ -233,6 +233,10 @@ extracts selected headers and body text for search. Add relevant attachments as
 separate evidence when you need to analyze them, with attribution to the email.
 The extracted headers do not create case people or establish a sent time in the
 chronology. See [email extraction](analysis-extraction.md#email-extraction).
+Add a supplied `.ics` file as a Document for local
+[calendar invitation review](original-previews.md#calendar-invitations).
+It remains a text document for extraction. Check the configured processing
+destinations before uploading private participant details.
 If a person location or vehicle location has no matching case records to choose
 from, the form explains the prerequisite and links to **Add person** or
 **Add vehicle**. People and vehicles from another case never fill those choices.

@@ -3,7 +3,12 @@
     {% if page_error %}<a class="button button-secondary" href="{{ first_page_url }}">Open first page</a>{% endif %}
   {% elif preview.format == 'UTF-8' %}
     {% if preview.bom %}<p class="muted">Byte-order mark omitted from preview.</p>{% endif %}
-    <div class="original-text" tabindex="0" role="region" aria-label="Decoded document text">{{ preview.text }}</div>
+    {% if preview.calendar.events %}
+      {% include "document/calendar.html" with calendar=preview.calendar form=calendar_form page_fields=page_fields clear_url=first_page_url only %}
+    {% else %}
+      {% if preview.calendar.error %}<p class="notice">{{ preview.calendar.error }} Showing the source text.</p>{% endif %}
+      <div class="original-text" tabindex="0" role="region" aria-label="Decoded document text">{{ preview.text }}</div>
+    {% endif %}
   {% elif preview.format == 'Email' %}
     {% if preview.partial %}<p class="notice">{{ preview.coverage }}</p>{% endif %}
     {% include 'document/email_manifest.html' with manifest=preview.email_manifest only %}

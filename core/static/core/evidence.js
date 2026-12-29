@@ -79,6 +79,12 @@ window.PandectPage((signal) => {
       toggle.textContent = expand ? "Shorten title" : "Show full title";
     }, {signal});
   }
+  // A reload may reset the reader pane after the fragment was first located.
+  if (document.querySelector(".calendar-review")) {
+    window.addEventListener("pageshow", event => {
+      if (!event.persisted) document.querySelector(".calendar-review :target")?.scrollIntoView();
+    }, {signal});
+  }
   const records = document.querySelector(".evidence-records");
   if (records) {
     records.addEventListener("keydown", event => {

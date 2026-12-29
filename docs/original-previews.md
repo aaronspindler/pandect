@@ -73,6 +73,57 @@ Encrypted or malformed PDFs, invalid pages and exhausted limits offer
 **Download original**. Missing files or integrity failures ask for an
 administrator's storage check.
 
+### Calendar invitations
+
+Open a retained UTF-8 `.ics` Document. **Supplied versions** groups events by
+the exact invitation ID (`UID`) and orders them by `SEQUENCE`, starting at zero
+when omitted. Use **Fields and source lines** to inspect the organizer, location,
+start, exclusive end, status and participant responses. A line link reopens the
+original property, including continuation lines. The component link opens its
+`BEGIN:VEVENT` line. Use **Back to version** to return. A scheduled time or a
+reply cannot establish identity or attendance.
+
+Choose **From date** and **Through date** and select **Show starts** for up
+to 93 days, inclusive, on each source's clock. For a moved meeting, either
+the new date or the [original start](https://datatracker.ietf.org/doc/html/rfc5545#section-3.8.4.4)
+finds the change. Follow the two line links to check both values. An individual
+cancellation remains visible at the original start. A whole-series cancellation
+stays in the version history and supplies no starts. This view compares starts,
+so an event already in progress can fall outside the range.
+
+- The preview uses the highest supplied sequence for each series and each
+  changed instance. [Participant replies](https://datatracker.ietf.org/doc/html/rfc5546#section-3.2.3)
+  stay separate, even when a reply has an unreadable date. The reader checks
+  changed instances against the series before filtering dates. Duplicates
+  keep their own source lines and count
+  once. Different claims at the highest sequence, inconsistent organizers
+  and unresolved changes withhold the affected series. File order never
+  settles a tie. An export can omit later messages.
+- All-day dates stay dates. A time without a zone stays on its supplied
+  clock. Named zones use installed rules, which may differ from the sender's
+  or change after an update. Embedded zone definitions stay in the source.
+  For a repeated local time the first offset applies. A nonexistent supplied
+  time withholds starts. A [recurring start](https://datatracker.ietf.org/doc/html/rfc5545#section-3.3.10)
+  in a daylight-saving gap is skipped without consuming an occurrence.
+- The local parser supports Gregorian iCalendar 2.0 event components,
+  including consecutive calendars. It handles daily and weekly repeats,
+  intervals, weekly weekdays starting the week on Monday, a count or an
+  inclusive end, and explicit additions and exclusions on the same clock.
+  Monthly rules, time ranges in additions, changes to all subsequent
+  instances and unavailable zones stay for manual review.
+- Review is limited to 128 KiB of decoded text, 2,048 lines, 4,096 characters
+  per folded property, four nesting levels and 64 event components. Counting
+  earlier starts is limited to 3,660 days. A series that would exceed the
+  256-start display limit is withheld. Shorten the date range or check the
+  source. A malformed structure falls back to the ordinary UTF-8 reader.
+
+The isolated preview reads one verified original. It never responds to an
+invitation, follows a link, opens an attachment, runs an alarm or contacts a
+calendar provider. The date range stays in the reader URL. Reopening recomputes
+the preview without publishing occurrences, joining people or adding chronology
+records. [Document intake](evidence.md#investigator-workflow) and any configured
+processing of extracted text remain separate.
+
 ## Recordings
 
 Audio evidence and call recordings offer native playback without prior analysis.
