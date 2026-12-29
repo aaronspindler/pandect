@@ -7,6 +7,7 @@ from core.evidence.chronology import chronology
 from core.evidence.date_review import date_review
 from core.evidence.packet import packet_picker, packet_review
 from document.views import page as document_page
+from image.assignment_views import assignments
 
 app_name = "evidence"
 
@@ -19,6 +20,12 @@ urlpatterns = [
         "chronology/<uuid:finding_id>/dates/",
         date_review,
         name="date_review",
+    ),
+    path("image/<uuid:event_id>/assignments/", assignments, name="assignments"),
+    path(
+        "image/<uuid:event_id>/assignments/<uuid:review_id>/",
+        assignments,
+        name="assignment_review",
     ),
     path("packet/", packet_picker, name="packet"),
     path("packet/review/", packet_review, name="packet_review"),

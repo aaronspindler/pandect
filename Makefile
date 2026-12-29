@@ -35,6 +35,7 @@ BROWSER_GROUP_2 = \
 	core.analysis.tests.reprocessing_browser \
 	core.evidence_chat.tests.browser \
 	image.tests.browser \
+	image.tests.assignment_browser \
 	document.tests.browser \
 	audio.tests.browser \
 	audio.tests.review_browser \

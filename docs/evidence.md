@@ -808,6 +808,9 @@ sources), results, linked historical decisions, search text, files, and dependen
 runs disappear entirely; unrelated originals, people, vehicles, and analysis remain.
 Deleting either source of a [date review](chronology.md#review-possible-event-dates)
 removes the dependent decision. An earlier decision stays historical.
+Deleting the image, schedule or report removes each dependent
+[assignment review](chronology.md#check-assignments-at-an-image-event).
+A superseded review remains historical.
 Passage author assignments follow the source through deletion. A retained
 assignment can block deletion of the person it identifies.
 [Working sets](cases.md#working-sets) keep unavailable references after

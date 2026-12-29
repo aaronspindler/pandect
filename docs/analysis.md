@@ -280,6 +280,10 @@ requires a fresh review. **Link review history** lets all case members open
 the saved support, alternatives, reviewer and time for each decision.
 Archived or changed sources withhold that snapshot until they can be verified.
 
+For a reassigned number or shared account, compare
+[dated assignments at an image event](chronology.md#check-assignments-at-an-image-event)
+before drawing conclusions from a present-day match.
+
 ### Narrative relationships
 
 Open **Findings → Narrative relationships** or follow the link from

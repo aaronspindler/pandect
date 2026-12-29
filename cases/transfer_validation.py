@@ -428,6 +428,7 @@ def validated_instances(graph):
                 MESSAGE_GROUP,
                 TEXT_MESSAGE,
                 "phone.communicationcontext",
+                "image.assignmentreview",
                 INSTAGRAM_SOURCE,
             }
         ).isdisjoint(records)

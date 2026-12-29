@@ -2,6 +2,7 @@
 <details class="evidence-more" data-disclosure="overlay">
   <summary class="button button-secondary" aria-label="More" data-tooltip="More" title="More">{% include 'ui/components/icon.html' with name='dots' %}<span class="evidence-toolbar-label">More</span></summary>
   <div class="evidence-more-panel">
+    {% if kind == 'image' and not item.is_archived %}<a class="record-link" href="{% url 'core:evidence:assignments' case.pk item.pk %}">Check assignments</a>{% endif %}
     {% if can_edit %}
     {% if not item.is_archived %}<a class="record-link" href="{% url 'core:working_sets:evidence' case.pk kind item.pk %}">Add to working set</a>{% endif %}
     {% if not item.is_archived and important_marked %}{% include 'core/important/reader_actions.html' with important_menu=True %}{% endif %}

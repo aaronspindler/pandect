@@ -163,6 +163,10 @@ FIELDS = {
         "id case_id result_id kind evidence_id evidence_sha256 attachment_id text "
         "item_index anchors"
     ),
+    "image.assignmentreview": (
+        "id case_id event_id schedule_id report_id kind resource snapshot "
+        "reviewed_by_id created_at current"
+    ),
     "text.eventdatereview": (
         "id case_id result_id item_index reference_result_id reference_index "
         "snapshot selected reviewed_by_id created_at current"

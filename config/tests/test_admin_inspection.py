@@ -154,6 +154,7 @@ class AdminInspectionTests(TestCase):
             "socialmedia.SherlockCandidate",  # Person profile review
             "socialmedia.SherlockSiteResult",  # Scoped scan coverage
             "socialmedia.SherlockReview",  # Attributed review history
+            "image.AssignmentReview",  # Attributed reviews on a retained image
             "text.EventDateReview",  # Append-only history in case chronology
             "text.WrittenAttribution",  # Source attribution in the case reader
         }

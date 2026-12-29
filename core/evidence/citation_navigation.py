@@ -63,6 +63,7 @@ def citation_link(url, origin, case_id, label):
             "core:chat:reply",
             "core:evidence:chronology",
             "core:evidence:date_review",
+            "core:evidence:assignment_review",
             "core:important:list",
             "core:working_sets:detail",
             "core:search:results",

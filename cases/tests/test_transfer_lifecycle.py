@@ -574,3 +574,64 @@ class CaseTransferLifecycleTests(TransactionTestCase):
                 self.assertEqual(job.error, "untrusted")
                 self.assertFalse(Case.objects.filter(pk=self.case_id).exists())
                 self.assertFalse(workspace(job.pk).exists())
+
+    def test_standard_transfer_preserves_assignment_readings(self):
+        self._round_trip_assignments(MAGIC)
+
+    def test_large_transfer_preserves_assignment_readings(self):
+        self._round_trip_assignments(LARGE_MAGIC)
+
+    def _round_trip_assignments(self, header):
+        from image.models import AssignmentReview, ImageEvidence
+        from image.tests.test_assignments import DAY, account_body, submission
+        from image.tests.testing import jpeg_bytes
+
+        event = ImageEvidence.objects.create(
+            case=self.source,
+            uploaded_by=self.source_editor,
+            title="Depot",
+            file=SimpleUploadedFile("depot.jpg", jpeg_bytes()),
+        )
+        records = {
+            key: TextEvidence.objects.create(
+                case=self.source,
+                uploaded_by=self.source_editor,
+                title=key,
+                body=account_body(change),
+            ).pk
+            for key, change in (("schedule", "18:00"), ("report", "18:10"))
+        }
+        choose = reverse(
+            "core:evidence:assignments", args=[self.case_id, event.pk], query=records
+        )
+        self.client.force_login(self.source_editor)
+        for at in ("17:56", "18:03"):
+            data = submission() | {"at": DAY + at}
+            comparison = self.client.post(choose, data)
+            self.assertEqual(comparison.status_code, 200)
+            saved = self.client.post(
+                choose, data | {"save": comparison.context["revision"]}
+            )
+            self.assertEqual(saved.status_code, 302)
+        if header == LARGE_MAGIC:
+            with patch("cases.transfer_graph.MAX_MANIFEST", 1024):
+                export, code, package = self._export()
+        else:
+            export, code, package = self._export()
+        self._assert_package_header(package, code, header)
+        delete_case_record(self.source, self.case_id)
+        self.assertTrue(dispose_transfer(export.pk))
+        self._assert_fresh_attempt_can_import(package, code)
+        self.assertEqual(self.client.get(saved.url).status_code, 404)
+        self.client.force_login(self.importer)
+        restored = self.client.get(saved.url)
+        self.assertContains(restored, "Riley · Driver")
+        self.assertContains(restored, "Morgan · Driver")
+        reviews = AssignmentReview.objects.filter(case_id=self.case_id)
+        self.assertEqual(
+            reviews.get(current=False).snapshot["clock"]["at"], DAY + "17:56"
+        )
+        self.assertEqual(
+            reviews.get(current=True).reviewed_by.historical_attribution.label,
+            self.source_editor.username,
+        )

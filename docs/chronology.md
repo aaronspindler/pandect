@@ -176,3 +176,103 @@ concerns the same event.
 | “Next Sunday at 02:30” from 6 March 2026 in America/Toronto | 8 March at day precision because 02:30 is skipped, plus 15 March at 06:30 UTC. |
 | Undated attachment, email with only a quoted Date line, unknown email offset and date-only message | No relative date in all four cases. |
 | Invalid correction, unrelated date and 2,001 explicit corrections in one text | Only 1,998 eligible corrections within the first 2,000 extracted occurrences. The review shows partial coverage. |
+
+## Check assignments at an image event
+
+Open a retained [image](original-previews.md#images) and choose **More →
+Check assignments**. For example, a depot image shows Van 7 at 18:03. One
+roster says Morgan took over at 18:00. The log says Riley handed over at
+18:10. Keep both accounts. Neither identifies the driver.
+
+1. An owner or editor selects two active **Text** originals from the case,
+   one as the schedule and one as the report. Filter by title or source.
+   The first version supports images up to 16 MiB and each text up to
+   8,192 characters, 12 nonblank lines and 500 characters per line.
+2. Confirm one resource and the event time against the image. Choose vehicle,
+   phone number, account, badge or address. Use the source's own identifier.
+   An image's collection and upload times cannot establish the event time.
+3. Give each clock its signed UTC offset, such as `+00:00` or `-04:00`.
+   Use a fixed offset only when it applies throughout that account.
+   **Available by (UTC)** optionally limits the review to originals added by
+   the end of the selected second and still active, with no later restoration.
+   Choose a completed UTC second. Each source shows
+   when it entered the case. An earlier effective date cannot backdate intake.
+4. Read every line. Confirm its assignee, role, start and end, or mark it as
+   a heading or different resource. Mark a line **Unclear** if the reading is
+   uncertain. Use `?` for an unknown assignee and `open` only for an explicit
+   open end. Keep joint assignments on separate lines.
+5. **Compare assignments** previews the scheduled and reported answers.
+   Check each quoted line against its highlighted position in the original.
+   **Save review** records the readings, reviewer, time, source versions and
+   method. Viewers can inspect the history. **How times and coverage work**
+   links to the starting day in the reader's Chronology and a local
+   [repeated identifiers](analysis.md#repeated-identifiers) search.
+
+Ordinary wording requires a reading for each line. A line with five
+pipe-separated fields can prefill the form. If all lines name the same
+resource, Pandect suggests it for confirmation. For example, a schedule
+could contain the following two lines.
+
+```text
+Van 7 | Riley | Driver | 2026-06-12 12:00 | 2026-06-12 18:00
+Van 7 | Morgan | Driver | 2026-06-12 18:00 | open
+```
+
+### Effective intervals and history
+
+The event spans its stated second, minute or whole date. An explicit end
+replaces that default and is exclusive. A timed assignment starts at the
+first instant of the stated minute or second and excludes its end. A
+date-only assignment boundary can fall anywhere that day. Use `YYYY-MM-DD`
+and, when known, a space and `HH:MM` or `HH:MM:SS`.
+
+**Covers** means the assignment applies throughout the event. **Possible**
+allows a partial overlap or an uncertain boundary. Pandect keeps both rows
+when assignments overlap and withholds a single answer on gaps, uncertainty
+or unclear lines. **No covering assignment** describes just the selected
+lines. It cannot rule out missing records or other arrangements.
+
+The comparison uses the event date, following the idea of
+[dated reference lookups in Stroom](https://gchq.github.io/stroom-docs/docs/user-guide/pipelines/reference-data/#effective-streams).
+Each account remains independent. No priority rule picks a winner. The
+reading is an investigator assertion. It never changes an original, contact,
+vehicle or recorded event and never initiates an external lookup.
+
+A later save for the same image, resource type and exact label replaces the
+current review and retains its predecessor. A different spelling starts a
+separate history. A new decision must follow its sources and the last
+review. If a source or earlier decision is dated in the future, check the
+system clock before saving. Recheck the comparison after other edits. A renamed contact
+cannot change a recorded assignee. Archiving any source withholds the review.
+[Permanent deletion](evidence.md#permanent-deletion) removes dependent
+reviews without promoting an older decision.
+
+The preview, save and saved review each use one preview slot for an image
+checksum pass with a five-second deadline. If verification is busy, the form
+keeps your draft. Compare again before saving.
+The limits are 36 checks per account, 72 per case and 144 per installation
+per minute. These checks and the text comparisons work offline.
+
+### Manual comparison
+
+The [synthetic controls](../image/tests/test_assignments.py) compare the
+answers with hand-read intervals for 12 June 2026. The vehicle uses two
+successive driver rows in each account. Changeovers are 18:00 and 18:10 UTC.
+The remaining comparisons use the same image time of 18:03 and independent
+pairs of records. Each gave the expected assignee or overlap.
+
+| Resource and event | Schedule | Report |
+| --- | --- | --- |
+| Van 7 at 17:56 | Riley | Riley |
+| Van 7 at 18:00 and at 18:03 | Morgan | Riley |
+| Van 7 at 18:10 | Morgan | Morgan |
+| Reassigned number | Morgan from 18:00 | Morgan from 18:03 |
+| Shared login | Riley and Morgan | Riley until 18:10 |
+| Temporary badge | Morgan from 18:00 | Morgan from 18:02 |
+| Shared address | Riley and Morgan | Riley until 18:10 |
+
+A window from 17:56 through 18:10 with an exclusive end crosses the
+scheduled handover. Neither driver covers that whole window in the roster.
+A date-only change also leaves two possibilities. These controls test
+the interval rule and citation path. They do not measure accuracy on real
+rosters or establish who drove, called, signed in or occupied a property.

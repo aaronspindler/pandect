@@ -1,6 +1,7 @@
 """Check the meaning and consistency of retained records before publication."""
 
 import hashlib
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.core.exceptions import ValidationError
@@ -119,6 +120,7 @@ def check_relationships(instances, relationships):
     _check_instagram_pages(instances, relationships)
     _check_export_contexts(instances, relationships)
     _check_originals(instances, relationships)
+    _check_assignment_history(instances["image.assignmentreview"], relationships)
     _check_message_sources(instances, relationships)
     _check_vehicle_locations(instances)
     _check_saved_chats(instances)
@@ -187,6 +189,25 @@ def _check_message_original(item, relationships):
         and _group_source_key(item.pk, item.group_source_id) not in relationships
     ):
         raise GraphError("The group message's original source is missing.")
+
+
+def _check_assignment_history(reviews, relationships):
+    """Only the latest review can be current. Deletion can leave none."""
+    for review in reviews.values():
+        try:
+            review.clean()
+        except ValidationError, ValueError, TypeError, AttributeError, OverflowError:
+            raise GraphError("Invalid assignment review in case package.") from None
+        key = f"assignment:{review.event_id}:{review.kind}:{review.resource}".encode()
+        newest = review
+        if prior_id := relationships.pop(key, None):
+            prior = reviews[UUID(bytes=prior_id)]
+            older, newest = sorted((prior, review), key=lambda item: item.created_at)
+            if older.current or (
+                newest.current and older.created_at == newest.created_at
+            ):
+                raise GraphError("Invalid current assignment review.")
+        relationships[key] = newest.pk.bytes
 
 
 def _check_originals(instances, relationships):

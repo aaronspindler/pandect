@@ -36,6 +36,10 @@ loading state, and a message for unsupported, corrupt, oversized, missing, or
 changed files. A retained crop or marked region can appear beside its finding
 for comparison.
 
+On an active image, **More → Check assignments** opens a
+[comparison of scheduled and reported assignments](chronology.md#check-assignments-at-an-image-event)
+at a time the investigator confirms against the image.
+
 ## Documents
 
 UTF-8 documents display escaped read-only text, preserving decoded characters,

@@ -103,6 +103,12 @@ that supports those assignments.
 Packages with [event date decisions](chronology.md#review-possible-event-dates)
 require a destination release that supports those decisions. They retain both
 source references, competing readings and decision history.
+[Assignment reviews](chronology.md#check-assignments-at-an-image-event)
+require a destination release that supports them. Both versions of transfer
+keep the image, both Text sources and the investigator's readings together.
+Import checks their identities, timestamps, checksums and row coverage.
+Only the newest review of that resource on the image may be current.
+Deleting a review can leave the retained history without a current entry.
 Packages with Sherlock history require a destination release that supports
 [Sherlock scans](people.md#find-accounts-with-sherlock). Expired scans travel
 as interrupted attempts, with the deadline recorded as their finish time.

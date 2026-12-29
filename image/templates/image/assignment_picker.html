@@ -1,0 +1,70 @@
+{% extends 'ui/base.html' %}
+{% load history_actors %}
+{% block title %}Check assignments · {{ case }}{% endblock %}
+{% block content %}
+<div class="page-content">
+  <a href="{{ original }}" class="back-link">Back to image</a>
+  <header class="page-header">
+    <h1>Check assignments</h1>
+    <p>{{ event.title }} · Added {{ event.created_at|date:"j M Y, H:i:s T" }}</p>
+  </header>
+  {% if history or not can_edit %}
+    <section class="content-section" aria-labelledby="history">
+      <h2 id="history" tabindex="-1">Review history</h2>
+      <ul class="record-list">
+        {% for entry in history %}
+          <li class="record-row"><div>
+            {% if entry.schedule.is_archived or entry.report.is_archived %}
+              Review unavailable · Archived source
+            {% else %}
+              <a class="record-link" href="{% url 'core:evidence:assignment_review' case.pk event.pk entry.pk %}">{{ entry.resource }} · {{ entry.get_kind_display }}</a>
+            {% endif %}
+            <small>{{ entry.reviewed_by|history_name:case }} · {{ entry.created_at|date:"j M Y, H:i:s T" }}</small>
+          </div><span>{% if entry.current %}Current review{% else %}Earlier review{% endif %}</span></li>
+        {% empty %}<li>No saved reviews for this image.</li>{% endfor %}
+      </ul>
+      {% include 'ui/components/pagination.html' with page=history label='Review history pages' parameter='history' anchor='history' query=query only %}
+    </section>
+  {% endif %}
+  {% if too_large %}<p class="notice">Assignment review supports images up to 16 MiB.</p>
+  {% elif can_edit %}
+    <section class="content-section" aria-labelledby="sources">
+      <h2 id="sources" tabindex="-1">Choose two Text originals</h2>
+      <p>Compare a scheduled assignment with a reported one at the time of this image. Each original can have up to 12 nonblank lines of 500 characters each.</p>
+      <dl class="metadata-grid">
+        <div><dt>Schedule</dt><dd>{% if schedule %}{{ schedule.title }} · <a class="record-link" href="{% querystring query schedule=None %}#sources">Remove schedule</a>{% else %}Choose a roster or plan{% endif %}</dd></div>
+        <div><dt>Report</dt><dd>{% if report %}{{ report.title }} · <a class="record-link" href="{% querystring query report=None %}#sources">Remove report</a>{% else %}Choose a log or other account{% endif %}</dd></div>
+      </dl>
+      {% if page or query.q %}
+        <form role="search" class="search-form" method="get" aria-label="Filter Text originals">
+          {% if schedule %}<input type="hidden" name="schedule" value="{{ schedule.pk }}">{% endif %}
+          {% if report %}<input type="hidden" name="report" value="{{ report.pk }}">{% endif %}
+          {% include 'ui/components/compact_collection_query.html' with input_id='assignment-query' label='Filter by title or source' query=query.q submit_label='Search Text originals' only %}
+          {% if query.q %}<a class="record-link" href="{% querystring query q=None page=None %}#sources">Clear filters</a>{% endif %}
+        </form>
+      {% endif %}
+      <ul class="record-list">
+        {% for item in page %}
+          <li class="record-row">
+            <div><strong>{{ item.title }}</strong>
+              <small>{% if item.source %}{{ item.source }} · {% endif %}Added {{ item.created_at|date:"j M Y, H:i:s T" }} · {{ item.pk|stringformat:"s"|slice:":8" }}</small>
+            </div>
+            <div class="actions">
+              {% if item.size > maximum %}Exceeds 8,192 characters
+              {% elif item == schedule %}Selected schedule
+              {% elif item == report %}Selected report
+              {% else %}
+                <a class="record-link" href="{% querystring query schedule=item.pk %}">Use as schedule<span class="visually-hidden"> · {{ item.title }}</span></a>
+                <a class="record-link" href="{% querystring query report=item.pk %}">Use as report<span class="visually-hidden"> · {{ item.title }}</span></a>
+              {% endif %}
+            </div>
+          </li>
+        {% empty %}
+          <li>{% if query.q %}No matching Text originals.{% else %}No active Text originals. <a class="record-link" href="{% url 'core:evidence:create' case.pk %}?kind=text">Add evidence</a>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% include 'ui/components/pagination.html' with page=page label='Text original pages' query=query anchor='sources' only %}
+    </section>
+  {% else %}<p class="role-note">Owners and editors can add a review.</p>{% endif %}
+</div>
+{% endblock %}
