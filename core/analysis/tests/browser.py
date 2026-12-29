@@ -913,6 +913,8 @@ class AnalysisBrowserTests(BrowserTestCase):
                     target = group.get_attribute("id")
                     group.press("Enter")
                     expect(page.get_by_text("Page 1 of 2")).to_be_visible()
+                    # The label can appear before the touch-target styles load.
+                    page.wait_for_load_state("load")
                     first = page.locator(".analysis-finding-rows li").first
                     source = first.get_by_role("link", name="Open cited passage")
                     finding = first.locator("a").first
@@ -963,6 +965,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                     ).click()
                     expect(page.get_by_text("Page 2 of 2")).to_be_visible()
                     finding.press("Enter")
+                    expect(page.locator(".analysis-finding:target")).to_be_focused()
                     page.get_by_role("link", name="Back to comparison").press("Enter")
                     expect(page.get_by_text("Page 2 of 2")).to_be_visible()
                     expect(first).to_be_focused()
