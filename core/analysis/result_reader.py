@@ -445,7 +445,10 @@ class ResultReader:
             if source_id in self.source_map
         ]
         item["sources"] = links
-        if self.run.operation == "document_comparison" and not self.selection.focused:
+        if (
+            self.run.operation in {"document_comparison", "event_notices"}
+            and not self.selection.focused
+        ):
             origin = f"{self.request.get_full_path()}#finding-link-{item['number']}"
             for link in links:
                 for key in ("url", "original_url"):
@@ -613,8 +616,16 @@ def citation_targets(
     ):
         # The selected claim is run context and has no projected finding ID.
         url = f"{url}?passage={span[0]}-{span[1]}#cited-passage"
-    elif focused and source.kind == "text" and source.derived_result_id is None:
+    elif (
+        (focused or operation == "event_notices")
+        and source.kind == "text"
+        and source.derived_result_id is None
+    ):
         for anchor in anchors:
+            field = anchor.get("capture_field")
+            if operation == "event_notices" and field in ("published", "collected"):
+                url = f"{url}?info=1#capture-{field}"
+                break
             start, end = anchor.get("start"), anchor.get("end")
             if type(start) is int and type(end) is int and 0 <= start < end:
                 url = reverse(

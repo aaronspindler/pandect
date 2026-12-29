@@ -30,6 +30,8 @@ from phone.analysis.message_leads import MAX_CHARACTERS as LEAD_CHARACTERS
 from phone.analysis.message_leads import detect_message_leads
 from phone.analysis.screenshot_messages import OPERATION as SCREENSHOT_MESSAGES
 from phone.analysis.screenshot_messages import read_screenshots
+from socialmedia import event_notices
+from socialmedia.event_parser import MAX_CHARACTERS as NOTICE_CHARACTERS
 from text.analysis import ai as text_ai
 from text.analysis import deterministic as text
 from text.analysis import passages
@@ -100,6 +102,11 @@ INPUT_GUIDANCE = {
         "can separately read PDF pages without a text layer. Inspect "
         "uncertain or skipped pages against the original. Office formats "
         "are unsupported."
+    ),
+    "event_notices": (
+        "Choose two public post excerpts, each containing one Event JSON-LD object "
+        f"with a title. Use up to {NOTICE_CHARACTERS:,} characters in total. "
+        "Record publication and collection times when adding each excerpt."
     ),
     "document_comparison": (
         "Choose one saved text extraction from each of two unencrypted PDFs. "
@@ -212,6 +219,13 @@ OPERATIONS = {
     ),
     "native_text": Operation(
         "Extract document text", documents.native_text, ("document",), version="5"
+    ),
+    "event_notices": Operation(
+        "Compare event notices",
+        event_notices.compare,
+        ("text",),
+        context_required=True,
+        max_text_characters=NOTICE_CHARACTERS,
     ),
     "document_comparison": Operation(
         "Compare PDF text",
@@ -497,6 +511,7 @@ def get_operation(name):
 OPERATION_GROUPS = {
     "What is in these files?": {
         "native_text": "Read document and email text with page or line references.",
+        "event_notices": "Check two listings for changes in time, venue or status.",
         "document_comparison": (
             "Choose two saved PDF text extractions to check wording and order "
             "against the original pages."

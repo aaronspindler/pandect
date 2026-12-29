@@ -214,6 +214,23 @@ ANALYSES = {
         ),
         "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
     },
+    "event_notices": {
+        "label": "Compare event notices",
+        "description": (
+            "Check a listing against a later announcement. Follow each time, venue "
+            "and status back to the supplied record."
+        ),
+        "example": (
+            "A Friday program still appears online. The venue’s Saturday update "
+            "quotes the old start and lists a new hall."
+        ),
+        "setup": "Included. Save two Event JSON-LD objects as public post excerpts.",
+        "limit": (
+            "Missing publication dates can leave the order unresolved. "
+            "A listing alone cannot establish a booking or attendance."
+        ),
+        "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
+    },
     "document_comparison": {
         "label": "Compare PDF text",
         "description": (

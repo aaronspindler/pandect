@@ -1,6 +1,7 @@
 """Check the meaning and consistency of retained records before publication."""
 
 import hashlib
+from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.core.exceptions import ValidationError
@@ -468,8 +469,71 @@ def _check_saved_chats(instances):
         check_count(row)
 
 
+def _check_notice_pair(instances, inputs):
+    from core.analysis.sources import source_id
+    from socialmedia.event_notices import capture_snapshot
+
+    if len(inputs) != 2 or inputs[0].get("evidence_id") == inputs[1].get("evidence_id"):
+        raise GraphError("An event comparison requires two notices.")
+    for source in inputs:
+        key = record_uuid(source.get("evidence_id"))
+        saved = source.get("notice_capture")
+        if (
+            source["kind"] != "text"
+            or source["id"] != source_id({"kind": "text", "id": key})
+            or type(saved) is not dict
+            or source.get("attachment_id")
+            or source.get("result_id")
+            or source.get("geocode_candidate") is not None
+        ):
+            raise GraphError("An event comparison requires a public excerpt.")
+        if key not in instances["text.textevidence"]:
+            continue  # An unavailable original is recorded separately.
+        captures = instances["socialmedia.publiccapture"]
+        pk = record_uuid(saved.get("id"))
+        if (
+            pk not in captures
+            or instances["text.textevidence"][key].sha256 != source.get("sha256")
+            or captures[pk].text_id != key
+            or capture_snapshot(captures[pk]) != saved
+        ):
+            raise GraphError("The event notice no longer matches its public capture.")
+
+
+def _check_notice_report(instances, row, read_notice):
+    from core.analysis.sources import Source
+    from socialmedia.event_notices import build_report
+    from socialmedia.event_parser import MAX_CHARACTERS
+
+    texts = instances["text.textevidence"]
+    sources, captures = [], []
+    for entry in row.run.inputs:
+        key = record_uuid(entry["evidence_id"])
+        if key not in texts:
+            return  # Unavailable history is retained but cannot be displayed.
+        sources.append(Source(entry["id"], "text", texts[key]))
+        captures.append(entry["notice_capture"])
+    if sum(len(source.text) for source in sources) > MAX_CHARACTERS:
+        raise GraphError("Event notice inputs exceed the comparison limit.")
+    try:
+        parsed = [read_notice(source.text) for source in sources]
+    except AnalysisError:
+        raise GraphError(
+            "The event notice parser could not verify the report."
+        ) from None
+    expected = build_report(sources, parsed, captures)
+    if row.data != expected or row.run.status != expected["outcome"]:
+        raise GraphError("Invalid event notice report in case package.")
+
+
 def _check_saved_analysis(instances):
+    from socialmedia.event_notices import read_notice
+
+    # Repeated comparisons can share one listing. Bound reuse to this validation.
+    read_for_transfer = lru_cache(maxsize=64)(read_notice)
     for row in instances["core.analysisrun"].values():
+        if row.operation == "event_notices":
+            _check_notice_pair(instances, row.inputs)
         if (
             row.status in {"queued", "running"}
             or historical_fields(
@@ -496,6 +560,8 @@ def _check_saved_analysis(instances):
             validate_output({"summary": "", **row.data}, (), source_lengths=lengths)
         except AnalysisError, TypeError, KeyError:
             raise GraphError("Invalid saved analysis result in case package.") from None
+        if row.run.operation == "event_notices":
+            _check_notice_report(instances, row, read_for_transfer)
     for row in instances["core.analysisfinding"].values():
         if row.item_index >= len(row.result.data.get("items", ())):
             raise GraphError("A saved finding is missing its result item.")

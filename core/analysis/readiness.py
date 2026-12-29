@@ -29,6 +29,7 @@ TEXT_OPERATIONS = {
     "pair_authorship",
     "session_summaries",
     "document_comparison",
+    "event_notices",
 }
 COORDINATE_OPERATIONS = {
     "spatial_groups",

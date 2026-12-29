@@ -260,6 +260,8 @@ def _source_choices(
             .filter(is_archived=False)
             .only("id", "title", "created_at")
         )
+        if operation == "event_notices":
+            queryset = queryset.filter(publiccapture__case=case)
         if evidence is not None:
             queryset = queryset.filter(pk=evidence[1].pk)
         if query:
@@ -382,6 +384,17 @@ def _retained_labels(case, operation, tokens, evidence, extractions_by_kind):
         ):
             wanted.append(entry)
 
+    if operation == "event_notices":
+        return {
+            f"text:{pk}": f"{KIND_LABELS['text']} · {title}"
+            for pk, title in scoped_evidence(case, "text")
+            .filter(
+                pk__in=[entry["id"] for entry in wanted],
+                publiccapture__case=case,
+                is_archived=False,
+            )
+            .values_list("pk", "title")
+        }
     captions = {
         (kind, key): f"{KIND_LABELS[kind]} · {item.title}"
         for (kind, key), item in selected_originals(case, wanted).items()

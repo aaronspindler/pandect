@@ -10,6 +10,7 @@ calls have nothing to decode/transcribe; supplied transcripts remain independent
 | --- | --- | --- |
 | Extract document text | UTF-8 with optional BOM, individual `.eml` files, or unencrypted PDF | Line/page anchors. UTF-8 BOM removal is recorded. PDF pages with usable text retain native text. Pages without native text are flagged for the separate OCR operation. Office formats are unsupported. |
 | Inspect image metadata | JPEG and single-frame PNG | Decoded dimensions, raw EXIF/XMP, orientation, device/software claims, capture-time and GPS candidates. An absent timezone is left absent. Raw values stay available alongside interpretations. Multi-picture JPEGs inspect only the primary image with explicitly partial coverage. |
+| [Compare event notices](#compare-event-notices) | Two retained Event JSON-LD public excerpts | Reported schedule, status and venue with field citations and separate publication and collection times. |
 | [Compare two images](#comparing-two-images) | Two retained JPEG or single-frame PNG originals | Exact byte match, possible visual reuse with outlined regions, or an inconclusive comparison. |
 | Inspect audio metadata | [Supported WAV or AAC-in-M4A recording](original-previews.md#recordings) | Decoded duration, sample rate, channels and codec. Includes numerical RMS and one-second digital-zero/full-scale sample observations. Supplied values remain separate, with discrepancies disclosed. |
 | Read text in images | JPEG/PNG source or scanned PDF page, printed English | Candidate transcription with an exact source or one-based page reference. The model can miss or misread characters. |
@@ -214,6 +215,60 @@ for analysis. Mailboxes (`.mbox`, `.pst`) and Outlook `.msg` are unsupported.
 The isolated parser bounds originals to 16 MiB, top-level headers to 64 KiB,
 MIME structure to 128 parts and 12 levels, and decoded text to 2 MiB. The usual
 case settings govern any later AI analysis of the retained text.
+
+## Compare event notices
+
+Use **Case overview → Analyze evidence → Compare event notices** to check an
+organizer’s original program against a revised listing. Save each permitted
+[public post excerpt](evidence.md#public-profiles-and-posts) with its source
+URL, collection time and publication time when known. Owners and editors can
+choose two active excerpts. Viewers can inspect the saved report.
+
+Supply the contents of one [Event JSON-LD](https://schema.org/Event) object per
+excerpt, up to 32,768 characters across both. Keep the original spelling and
+spacing. Omit HTML wrappers. The local reader accepts a schema.org `@context`
+(HTTP or HTTPS with an optional trailing slash), `@type` of `Event` and a
+nonempty `name`. It also reads `@id`, `eventStatus`, `organizer`, `location`,
+`previousStartDate`, `startDate` and `endDate`. Use single strings up to 1,024
+characters. An organizer or location object can supply a single `name`.
+Dates can be calendar dates or ISO timestamps with a T separator, optionally
+with seconds, up to six fractional digits and an offset or Z. The reader
+leaves event times as supplied, including missing offsets.
+
+**Notice A** and **Notice B** identify the selections. Open a title beside a
+value to see the quoted text, including any JSON escapes. For a missing field
+the link opens the whole excerpt. Publication and collection links open the
+original intake details. The display timezone applies to these two dates.
+Only distinct recorded publication times that precede or equal collection
+can order an update. A missing or tied time, conflicting identity fields or
+a different previous start can leave the change unresolved. Two timestamps
+with offsets compare by instant. Two times without offsets compare as written
+on the clock. Comparing a date against a timestamp, or a time with an offset
+against one without it, leaves the change unresolved.
+
+For example, a Friday start can still appear in a
+[postponement or cancellation](https://developers.google.com/search/docs/appearance/structured-data/event).
+Check the status and any previous start before relying on a Saturday revision.
+Matching fields can come from syndication. A listing, booking and attendance
+each need their own support. The report creates no automatic event link or
+attendance finding.
+
+The isolated reader rejects duplicate keys, graphs, lists of events and
+unsupported values in the compared fields. It ignores other properties, treats
+markup as text and fetches no pages, contexts or assets. One unreadable excerpt
+leaves a partial report. Both unreadable excerpts give an unsupported result.
+Keep any corrected material as a separate capture and start a new comparison.
+[Recovery](analysis.md#inspecting-run-results) uses the same originals and
+intake dates. Case transfer rebuilds the reported fields and summary from
+both available originals with the same isolated parser. A mismatch stops the
+transfer. If the parser is unavailable, restore it before retrying. Missing
+originals remain identified as unavailable and the report stays withheld.
+
+No key, paid feed or model is required. The picker and comparison stay local.
+The comparison report stays out of hosted search and Evidence chat. The case’s
+usual intake and indexing settings still apply to the original excerpts.
+Ticketing feeds are deferred. They add no verified earlier version in this
+example, and retaining a provider’s history would need separate rights.
 
 ## Compare PDF text
 

@@ -13,6 +13,7 @@ from image.analysis.metadata import IMAGE_METADATA_WARNING
 from image.analysis.plates import PLATE_REVIEW_WARNING
 from phone.analysis import presentation as phone
 from phone.analysis.ingest import import_selection_warning
+from socialmedia import event_notices
 from text.analysis import presentation as text
 from text.analysis.ai import CITED_SUGGESTION_BASIS, CITED_SUGGESTION_WARNING
 from text.analysis.deterministic import ENTITY_SCOPE_WARNING
@@ -35,6 +36,7 @@ RESULT_VIEWS = {
     ),
     "native_text": (document.present, GROUPED_RESULTS),
     "document_comparison": (pdf_comparison.present, GROUPED_RESULTS),
+    "event_notices": (event_notices.present, GROUPED_RESULTS),
     **dict.fromkeys(
         ("audio_metadata", "transcription", TRANSCRIPTION_COMPARISON),
         (audio.present, "audio/analysis/results.html"),

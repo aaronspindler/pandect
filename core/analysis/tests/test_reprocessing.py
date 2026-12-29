@@ -48,6 +48,7 @@ class ReprocessingTests(EvidenceViewTestMixin, TestCase):
                 "imessage_import",
                 "screenshot_messages",
                 "document_comparison",
+                "event_notices",
                 "transcription_comparison",
                 "recording_comparison",
             },

@@ -214,6 +214,15 @@ def start_run(
             allowed_kinds=specification.kinds,
             direct_messages=operation in PAIR_MESSAGE_OPERATIONS,
         )
+        if operation == "event_notices":
+            from socialmedia.event_notices import notice_capture
+
+            for snapshot in snapshots:
+                times = notice_capture(case, snapshot["evidence_id"])
+                if times is None:
+                    raise ValidationError("Choose two public post excerpts.")
+                snapshot["notice_capture"] = times
+            require_retained_inputs = True
         if operation == "recording_comparison":
             from audio.analysis.recordings import pin_transcripts
 

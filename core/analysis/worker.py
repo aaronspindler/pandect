@@ -142,6 +142,8 @@ def _prepare_operation(run, case, writing):
         kwargs["authorize"] = authorize
     if purpose == "text":
         kwargs["infer"] = client.infer
+    if run.operation == "event_notices":
+        kwargs["times"] = [entry["notice_capture"] for entry in run.inputs]
     if run.operation == "style_change" and not writing:
         kwargs["case"] = case
     parameters = dict(run.parameters)

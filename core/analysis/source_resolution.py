@@ -224,6 +224,14 @@ def resolve_inputs(
         cache=cache,
         check_transcripts=run.operation == "recording_comparison",
     )
+    if run.operation == "event_notices":
+        from socialmedia.event_notices import notice_capture
+
+        for entry in run.inputs:
+            if not entry.get("notice_capture") or entry[
+                "notice_capture"
+            ] != notice_capture(case, entry["evidence_id"]):
+                raise AnalysisError("source_changed")
     if run.operation == "document_comparison" and cache.with_content:
         from document.analysis.comparison import validate_selection
 

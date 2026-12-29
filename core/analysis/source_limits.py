@@ -83,6 +83,17 @@ def check_operation_source_limits(case, operation, parameters, selections):
         raise ValidationError("Choose exactly two recordings or two saved transcripts.")
     if operation == OPERATION:
         validate_selection(parameters, selections)
+    if operation == "event_notices" and (
+        len(selections) != 2
+        or any(
+            s["kind"] != "text"
+            or s.get("result_id")
+            or s.get("attachment_id")
+            or s.get("geocode_candidate") is not None
+            for s in selections
+        )
+    ):
+        raise ValidationError("Choose exactly two original public post excerpts.")
     if operation == "document_comparison" and len(selections) != 2:
         raise ValidationError("Choose text from two different PDFs.")
     if operation == "text_topics" and parameters.get("_search_generation") == "briefs":

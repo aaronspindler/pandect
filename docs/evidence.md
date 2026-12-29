@@ -303,6 +303,10 @@ publication time, collection time, original address and optional Sherlock lead
 even if an editor later corrects the general source fields. The person reviewing
 the account makes a separate association decision.
 
+For two supplied organizer listings in Event JSON-LD, use
+[Compare event notices](analysis-extraction.md#compare-event-notices)
+to check the schedule against each source and its publication time.
+
 A case package with public captures requires a version that supports them.
 Permanent deletion of the original removes its intake record. The Sherlock
 result and its independent review history remain.
