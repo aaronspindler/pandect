@@ -609,6 +609,84 @@ measurements and regions. All 47 version 2 crop matches outlined points inside
 the known source crop. These related variants cannot establish accuracy on
 case material.
 
+## Invoice archive study
+
+**Defer a SIARD importer** for [#402](https://github.com/aaronspindler/pandect/issues/402).
+A search of public issues and pull requests on 29 December 2026 found no
+independent request for a specific version or a SIARD-only delivery.
+For tracing an invoice, request separate tables in export order and a dated
+dictionary specifying the schema, column order, text identifiers, null marker,
+keys, relationships, counts and omissions. Keep each original and checksum.
+A flattened sheet that drops the company or changes `0007` to `7` loses
+information needed to check the match.
+
+### Which payments cite company A’s invoice 0007?
+
+The [generated deliveries](../document/tests/siard_study.py) describe a
+fictional Swiss ledger for November 2026, archived on 1 December. Both use
+the same rows. The [SIARD 2.2 format](https://siard.dilcis.eu/SIARD_2-2/format/2021-08-31/SIARD_2-2.pdf)
+records table and key declarations in metadata and stores rows separately.
+Our CSV control uses two UTF-8 files with headers, `\N` for null and an
+independently specified dictionary. Both map payment `(account, ref)` to
+`Ledger.Invoices (company, number)` as exact text.
+
+| Reading | Correct pairs | Missed | Mistaken |
+| --- | ---: | ---: | ---: |
+| Declared foreign key | 4 | 0 | 0 |
+| CSV with dictionary | 4 | 0 | 0 |
+| Proposed number alone | 4 | 0 | 6 |
+
+The [answer key](../document/tests/test_siard.py) counts physical rows.
+Invoice row 1 links to payment rows 1, 2 and 6. Rows 1 and 6 repeat exactly.
+Both positions remain citable, without deciding whether funds moved twice.
+Payment 3 belongs to company B. Row 4 has a null account and row 5 an
+unknown reference. Invoice row 3 has no match here.
+That absence says nothing about its balance.
+
+The study reads all three invoice and six payment rows in Ledger. It skips
+one declared Legacy invoice, payment memos and the external copy referenced
+in invoice row 1, cell `c4`. It never fetches that file. Open a pair to check
+the file, one-based record after the CSV header or XML row, and column.
+Expand the proposed join to see the six extra pairs. Collapse to discard it.
+The inventory shows file hashes, keys and declared and read counts.
+
+Run the offline review from the checkout with the locked environment.
+
+```sh
+mkdir -p data
+uv run --locked python -m document.tests.siard_study > data/invoice-study.html
+```
+
+Open `data/invoice-study.html` locally. The module takes no case or file input.
+In 11 alternating Chromium runs per delivery after warm-up, nine Enter presses
+opened a delivery, invoice 1 and its three payment rows, returning after each
+row. Median scripted time was 13.1 ms for SIARD and 12.8 ms for CSV.
+This excludes loading, preparation and human reading time. Neither method
+showed a review advantage on this fixture.
+
+### Limits and recovery
+
+The [isolated study reader](../document/tests/siard_archive.py) accepts only
+the generated profile. It caps the archive at 192 KiB, 16 entries, 64 KiB
+each and 256 KiB expanded. It bounds XML at 12 levels and 1,024 elements
+per file, 64 rows per selected table and 64 characters per selected value.
+It uses the [standard parser timeout](#resource-and-privacy-bounds), rejects
+unexpected paths, declarations and unsupported versions, and never executes
+SQL, extracts files to disk or resolves schemas or objects. Missing tables,
+mismatched counts and ambiguous keys withhold the comparison. A verified
+empty table is distinct. Rerun explicitly after interruption. The scope test
+rechecks active evidence and edit access before returning. There is no saved
+result, new job, provider, fee or configuration.
+
+The repeatable fixture uses small test schemas. Separately, the generated
+metadata was checked offline against the
+[publisher’s metadata XSD](https://github.com/DILCISBoard/SIARD/blob/master/schema/metadata.xsd)
+(version 2.2.1.7). This checks one example. It cannot establish conformance
+across exporters, real account activity or rights to process a supplied archive.
+Revisit with a permitted versioned sample if the custodian cannot supply a
+key-preserving export, or if it misses documented links. Recheck time with
+investigators before taking on version, encoding and external-object support.
+
 ## Resource and privacy bounds
 
 Private-storage reads allow 16 MiB or the configured lower limit for standard
