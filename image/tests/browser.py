@@ -265,6 +265,8 @@ class PlateBrowserTests(BrowserTestCase):
                 page.get_by_role(
                     "link", name="All findings in this result", exact=True
                 ).click()
+                page.wait_for_url("**#finding-link-1")
+                expect(page.locator("#finding-link-1")).to_be_focused()
                 page.get_by_role("link", name="Hide weak regions", exact=True).click()
                 expect(page.get_by_role("heading", name=plate_text)).to_be_visible()
                 expect(
