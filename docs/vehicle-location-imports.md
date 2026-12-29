@@ -251,3 +251,101 @@ newly retained observations. Trip preparation can queue configured
 **Processing** shows the import's analysis batch and its individual checks.
 Preparation works from published observations and excludes skipped duplicates.
 Trips remain independent. See [processing](background-tasks.md#investigator-progress-and-completed-imports).
+
+## Dashcam timing trial
+
+**Defer a dashcam importer.** The [offline pilot for #403](https://github.com/aaronspindler/pandect/issues/403)
+reopened four supported intervals in a generated clip. It needed two known
+synchronization events, one recording layout and an independently stated
+clock assumption. A position cannot identify the driver. Pandect still
+uses the [import workflow](#import-workflow) for vehicle observations.
+The [call recording study](video-timing-study.md) remains separate.
+
+### Follow a point to the frames
+
+From an initialized [development checkout](development.md#configuration),
+generate the review locally. It uses the locked PyAV installation with
+libx264 available for fixture generation. It accepts no recording path.
+
+```sh
+mkdir -p data/validation
+uv run --locked python -m geo.tests.dashcam_study > data/validation/test-lane.html
+```
+
+Open the file offline. Activate **point 2** on the north-up plot or the
+second GPS record. Inspect frames 4–7. **Back to point 2** returns to that
+marker. **Back to source 2** restores the original list entry. Both work
+by keyboard without scripts or [external tiles](maps.md#external-tiles-and-privacy).
+There is no route between points. The list includes the void record.
+
+The review uses six sentences in a synthetic BlackVue DR900X Plus-style
+MP4. The [generator](../geo/tests/dashcam_study.py) writes a model tag and a
+timestamped `$GPRMC` log in a top-level `free` box with a nested `gps ` box.
+The [NFI adapter](https://github.com/NetherlandsForensicInstitute/blackvue-gps/blob/a325216915734a0420073e509a733b1e207648bd/blackvue.py#L45-L56)
+delegates parsing. We used the [published box layout](https://github.com/mapillary/mapillary_tools/blob/b02fc3ce952789649c119f97c3b048d4646ced74/mapillary_tools/blackvue_parser.py#L41-L110)
+and [RMC field definitions](https://receiverhelp.trimble.com/alloy-gnss/en-us/NMEA-0183messages_RMC.html)
+to test an [independent reader](../geo/tests/dashcam_reader.py). No device
+or vendor recording was used. The fixture flag, single silent H.264 stream
+and exact sentence profile deliberately exclude ordinary device exports.
+
+### Observations and assumptions
+
+The 45,177-byte sample on PyAV 19.1.0 with FFmpeg 9.1 had SHA-256
+`732666f0eacc0238541987f0d1b0290f2d6aa2d92eccb5fd07742a270730c2d6`.
+Regenerate the checksum and byte offsets with each build. Raw log positions
+below count from zero and exclude line endings. Frame numbers start at 1.
+
+| Record | MP4 bytes | GPS UTC on 9 February 2026 | Fix | Proposed interval in ms | Frames |
+| --- | --- | --- | --- | --- | --- |
+| 1 | [44696, 44774) | 12:00:00 | Active | [0, 1000) | 1–4 |
+| 2 | [44776, 44854) | 12:00:01 | Active | [1000, 2000) | 4–7 |
+| 3 | [44856, 44934) | 12:00:02 | Active | [2000, 3000) | 8–10 |
+| 4 | [44936, 45014) | 12:00:04 | Active | Video gap | Withheld |
+| 5 | [45016, 45094) | 12:00:05 | Void | Invalid fix | Withheld |
+| 6 | [45096, 45174) | 12:00:06 | Active | [6000, 7000) | 15–17 |
+
+The GPS date uses the fixture’s declared 2000–2099 century. Preserve each
+bracketed device value separately. The trial checks that these values
+increase. It tests drift by comparing the elapsed GPS and presentation
+times between the two cues. The first and last GPS seconds have
+investigator-supplied reference pairs. The visible clock reads **12:00:07 UTC**
+at presentation tick 0 and **12:00:13 UTC** at tick 6000. The controlled
+flashes mark the start of each reported second. Under the proposed
+**+7 seconds** camera lead, both cues agree and their elapsed times match.
+A six-second proposal, conflicting cue, missing UTC basis, reset, drift or
+one reference alone leaves the alignment unresolved. This follows the
+[two-clock comparison proposal](https://github.com/aaronspindler/pandect/issues/225).
+Elapsed video time supplies no calendar date.
+
+Each [presentation tick](https://pyav.org/docs/stable/api/frame.html)
+is 1/1000 s. The fixture truncates GPS time to whole seconds. Include every
+frame overlapping that second, excluding the endpoint. Frame 4 starts at
+900 ms and remains visible until 1130 ms. No fix exists at 12:00:03. A
+2,000 ms hold from tick 3000 exceeds the trial’s 500 ms maximum dwell, so
+the following fix inside that hold gets no frames. No gaps are filled.
+
+The [tests](../geo/tests/test_dashcam.py) recovered all 17 expected frame
+starts, ends and visible binary counters. Reopening produced identical
+decoded RGB checksums and no incorrect or missed intervals among the four
+supported rows. The 17/7 fps average missed 16 starts by up to 1,118 ms and
+suggested frames 3–5 for record 2. [ExifTool 13.55](https://github.com/exiftool/exiftool/blob/13.55/lib/Image/ExifTool/QuickTimeStream.pl#L2920-L2965)
+agreed on five active coordinates and UTC times. FFprobe 9.0.2 agreed on
+all starts and durations. It shares FFmpeg ancestry with PyAV. The authored
+sequence and visible counters provide the independent frame check.
+
+### Boundaries and recovery
+
+The test caps input at 256 KiB, 8 seconds, 10 GPS records, 24 frames at
+480 × 270 and 25 packets. It runs in the [isolated parser](analysis-extraction.md#resource-and-privacy-bounds)
+with external media references disabled. Unsupported layouts, invalid checksums,
+missing timing or incomplete decoding stop the study. A forced exit after
+frame 7 returned no partial result. Rechecking the authorized Document and
+retrying from the beginning preserved the original and frame checksums.
+Archiving, access loss, cross-case references and changed storage block the
+review. Viewers can download the authorized original. The pilot creates
+no operational job, saved derivative or map observation.
+
+Before considering a product change, compare authorized, sanitized recordings
+with independently known timing. Test more writers, clock jumps, audio,
+drift between references and long seeks. Review [codec and build licences](https://ffmpeg.org/legal.html)
+before distribution. The trial adds no dependency, external service or fee.

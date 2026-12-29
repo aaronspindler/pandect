@@ -58,6 +58,11 @@ inference, manipulation triage and video need a concrete use, suitable evaluatio
 material, compatible processing and useful abstention. They should not delay
 source linking.
 
+The [dashcam timing trial](vehicle-location-imports.md#dashcam-timing-trial)
+reopened four GPS intervals using known synchronization cues. Keep it
+separate from the [call recording trial](video-timing-study.md). Both need
+independent recordings and timing checks before product use.
+
 Evaluate the [two-writer sequence comparison](analysis-communications.md#compare-two-writers)
 on representative confirmed writing, including changes in topic, channel and
 audience, before claiming field accuracy. For the [case-wide writing search](analysis-communications.md#find-similar-writers),
