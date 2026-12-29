@@ -10,10 +10,13 @@ from audio.playback import playback_response
 from cases.permissions import get_case
 from config.access import product_login_required
 from core.analysis.artifacts import MAX_ARTIFACT_BYTES
-from core.analysis.errors import AnalysisError
+from core.analysis.errors import VERIFICATION_STATUS, AnalysisError, error_message
 from core.analysis.passages import unavailable_passage
 from core.analysis.services import case_run
-from core.analysis.source_resolution import resolve_active_inputs
+from core.analysis.source_resolution import (
+    resolve_active_inputs,
+    verified_result_sources,
+)
 from core.models import AnalysisArtifact, AnalysisResult
 from core.storage import private_file
 from text.analysis.attributed_sources import verify_saved_membership, writing_scope
@@ -31,11 +34,20 @@ def download(request, case_id, run_id):
             sources = ()
         else:
             sources = resolve_active_inputs(run, case, require_current_review=False)
-            if run.operation == "native_text":
-                from document.analysis.transactions import verify_order_originals
-
-                verify_order_originals(sources, result.data)
-    except AnalysisError, AnalysisResult.DoesNotExist:
+            sources = verified_result_sources(
+                request.user.pk, run, sources, result.data
+            )
+    except (AnalysisError, AnalysisResult.DoesNotExist) as error:
+        code = getattr(error, "code", "")
+        if code in VERIFICATION_STATUS:
+            response = HttpResponse(
+                error_message(code),
+                content_type="text/plain",
+                status=VERIFICATION_STATUS[code],
+            )
+            if response.status_code == 429:
+                response["Retry-After"] = "60"
+            return response
         raise Http404("Result not found.") from None
     source_map = {source.id: source for source in sources}
     if any(

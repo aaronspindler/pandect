@@ -30,7 +30,7 @@ from core.analysis.source_resolution import (
 )
 from core.analysis.source_selection import selection_uuid, snapshot_source_references
 from core.analysis.transcripts import follow_up_transcription
-from core.models import AnalysisResult, AnalysisRun
+from core.models import AnalysisRun
 from core.tasks import ANALYSIS_QUEUE
 from text.analysis.full_writing_search import OPERATION as FULL_WRITING_SEARCH
 from text.analysis.writing_runs import freeze_writing_request, uses_writing_inventory
@@ -278,12 +278,6 @@ def start_run(
         resolved = resolve_processing_inputs(
             run, case, material_checked=True, cache=cache
         )
-        if operation == "native_text" and previous_run:
-            from document.analysis.transactions import verify_order_originals
-
-            prior = AnalysisResult.objects.filter(case=case, run=previous_run).first()
-            if prior:
-                verify_order_originals(resolved, prior.data)
         from .extraction_reuse import reuse_run
 
         if reused := reuse_run(run, resolved, published=reuse_published_extraction):

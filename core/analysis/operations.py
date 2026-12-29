@@ -100,7 +100,8 @@ INPUT_GUIDANCE = {
         "can separately read PDF pages without a text layer. Inspect "
         "uncertain or skipped pages against the original. Office formats "
         "are unsupported. Select app order history and statement PDFs together "
-        "to check for the same payment."
+        "to check for the same payment. App order reviews allow up to eight "
+        "documents totaling 16 MiB or less."
     ),
     "document_comparison": (
         "Choose one saved text extraction from each of two unencrypted PDFs. "

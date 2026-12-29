@@ -138,6 +138,8 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
                 self.assertEqual(remote, [])
 
     def test_app_orders_link_to_the_receipt_and_bank_without_combining_payments(self):
+        from unittest.mock import patch
+
         from document.tests.test_app_orders import documents
 
         orders, bank = documents(self.case)
@@ -221,6 +223,23 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
                     renewal.get_by_role("link", name="3", exact=True)
                 ).to_be_focused()
                 self.capture(page, capture, "order-return")
+                page.set_viewport_size({"width": 390, "height": 844})
+                with patch("core.usage_budget.reserve_request", return_value=False):
+                    self.assertEqual(page.reload().status, 429)
+                    expect(
+                        page.get_by_text("Try again in a minute.", exact=False)
+                    ).to_be_visible()
+                    expect(table).to_have_count(0)
+                    self.capture(page, capture, "order-limited")
+                with patch("core.storage.monotonic", return_value=float("inf")):
+                    self.assertEqual(page.reload().status, 503)
+                    expect(
+                        page.get_by_text("Original verification is busy.", exact=False)
+                    ).to_be_visible()
+                    expect(table).to_have_count(0)
+                    self.capture(page, capture, "order-busy")
+                self.assertEqual(page.reload().status, 200)
+                expect(table).to_be_visible()
 
     def test_statement_cell_opens_exact_page_and_returns(self):
         source = DocumentEvidence.objects.create(

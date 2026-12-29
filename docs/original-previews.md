@@ -177,8 +177,9 @@ policy blocks other file access, socket creation, and cross-process access.
 An unavailable sandbox makes previews and decoding operations fail closed.
 Host-native Linux deployments can require the same policy by setting
 `PANDECT_REQUIRE_PARSER_SANDBOX=true` with libseccomp and Landlock enabled.
-Image, document, and recording previews share two read and decode slots per web
-process. Each account and case can use one active slot and have up to four
+Image, document and recording previews and [app order
+verification](analysis-extraction.md#app-order-history) share two read and
+decode slots per web process. Each account and case can use one active slot and have up to four
 requests waiting. Requests can wait up to five seconds. If the preview queue is
 busy, try again shortly or download the authorized original.
 

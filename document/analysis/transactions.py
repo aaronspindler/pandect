@@ -2,9 +2,13 @@
 
 import re
 from collections import defaultdict
-from datetime import date
+from contextlib import nullcontext
+from datetime import date, timedelta
 from decimal import Decimal
+from time import monotonic
 
+from core.analysis.errors import AnalysisError
+from core.parser_contract import MAX_BYTES
 from document.statement import ORDER_TITLE
 
 DEBITS = {"Purchase", "Posted replacement", "Recurring charge"}
@@ -20,6 +24,8 @@ CONTEXT = {
     "Invoice": "Payment unconfirmed",
 }
 MAX_ROWS = 1000
+MAX_ORDER_DOCUMENTS = 8
+VERIFICATION_SECONDS = 5
 AMOUNT = re.compile(r"[+-]?\d{1,12}\.\d{2}")
 ORDER_CHARGES = {"Purchase", "Renewal", "Bundle"}
 ORDER_CONTEXT = {
@@ -181,16 +187,41 @@ def has_order_history(items):
     )
 
 
-def verify_order_originals(sources, data):
-    """Recheck the contributing files without rereading unrelated documents."""
+def check_order_limits(sources):
+    if (
+        len(sources) > MAX_ORDER_DOCUMENTS
+        or sum(source.item.byte_size for source in sources) > MAX_BYTES
+    ):
+        raise AnalysisError("order_review_limit")
+
+
+def verify_order_originals(sources, data, *, actor_id=None):
+    """Bound interactive rechecks together, never cache an integrity decision."""
+    from core.parsers import preview_slot
     from core.storage import verify_file_contents
+    from core.usage_budget import reserve_request
 
     items = data.get("items", ())
-    if has_order_history(items):
-        selected = {item["source_ids"][0] for item in items if item.get("statement")}
+    if not has_order_history(items):
+        return
+    check_order_limits(sources)
+    case_id = sources[0].item.case_id
+    if actor_id is not None and not reserve_request(
+        "app-orders",
+        actor_id,
+        case_id,
+        installation_limit=144,
+        account_limit=36,
+        case_limit=72,
+        window=timedelta(minutes=1),
+    ):
+        raise AnalysisError("order_review_rate_limit")
+    selected = {item["source_ids"][0] for item in items if item.get("statement")}
+    with preview_slot(actor_id, case_id) if actor_id is not None else nullcontext():
+        deadline = monotonic() + VERIFICATION_SECONDS if actor_id is not None else None
         for source in sources:
             if source.id in selected:
-                verify_file_contents(source.item, source.item.case_id)
+                verify_file_contents(source.item, case_id, deadline=deadline)
 
 
 def _compare_payments(pages):

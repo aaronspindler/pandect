@@ -132,10 +132,24 @@ refund, select it and the bank statement for one **Extract document text** run.
 Open **app order rows**, then **Compare** to inspect the other record. Select
 any printed value to see its source. **Back to app orders** returns to it.
 Record your decision in a dated note on the relevant Important page.
+
+For an app order review, select up to eight documents totaling at most
+16 MiB. When the first supported order page reveals an oversized selection,
+the run stops. An unchanged retry would also exceed the limit, so choose
+a smaller set in a new run. Include both the order history and relevant bank
+entries. A charge in another run cannot trigger a comparison.
+
 Pandect rechecks the contributing PDF checksums before publication, when
 opening or downloading the review and on retry. A changed file withholds
 the comparison. Check the original and start a new run with the intended
-documents.
+documents. Before showing or downloading the result, Pandect checks that
+you still have case access and the same sources are still active.
+Interactive rechecks share the [preview slots](original-previews.md)
+and one five-second read deadline for the whole selection. Each minute
+allows 36 checks per account, 72 per case and 144 per installation across
+these requests. Checks that time out or detect changed bytes still count.
+Wait a minute after a rate warning. If verification is
+busy, try again shortly. A busy or limited check leaves the result hidden.
 
 Extraction version 6 recognizes one text-only layout with the same position,
 line and size limits as [statement rows](#native-pdf-statement-rows).

@@ -6,7 +6,7 @@ from core.analysis.errors import AnalysisError
 from core.analysis.sources import output, source_item
 from core.parser_contract import MAX_TEXT
 from core.parsers import read_source, run_parser
-from document.analysis.transactions import add_transactions
+from document.analysis.transactions import add_transactions, check_order_limits
 from document.email_parser import is_email_filename
 from document.statement import MAX_LAYOUT_BYTES, ORDER_TITLE
 
@@ -123,6 +123,8 @@ def extract_documents(sources, read):
             total_pages += parsed["page_count"]
             for page in parsed["pages"]:
                 if layout := page.get("statement"):
+                    if layout["heading"]["text"] == ORDER_TITLE:
+                        check_order_limits(sources)
                     layout_budget -= len(json.dumps(layout))
                 if page.get("layout_gap") or (layout and layout["issues"]):
                     layout_gaps += 1

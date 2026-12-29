@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.http import Http404
 
+from cases.permissions import get_case_for_verified_user
 from core.analysis.batch_progress import preparation_error_code
 from core.analysis.dependencies import validate_references
 from core.analysis.errors import AnalysisError
@@ -277,6 +278,28 @@ def resolve_active_inputs(
         require_current_review=require_current_review,
         cache=SourceResolutionCache(case, active_only=True),
         material_checked=material_checked,
+    )
+
+
+def verified_result_sources(actor_id, run, sources, data):
+    """A preview wait and checksum pass can outlive access to a saved report."""
+    if run.operation != "native_text":
+        return sources
+    from document.analysis.transactions import has_order_history, verify_order_originals
+
+    if not has_order_history(data.get("items", ())):
+        return sources
+    try:
+        verify_order_originals(sources, data, actor_id=actor_id)
+    finally:
+        # Even a failed check may lead to a case page with recovery guidance.
+        case = get_case_for_verified_user(actor_id, run.case_id)
+    # Recheck active IDs and checksums without a second round-trip to storage.
+    return resolve_inputs(
+        run,
+        case,
+        require_current_review=False,
+        cache=SourceResolutionCache(case, active_only=True, check_files=False),
     )
 
 

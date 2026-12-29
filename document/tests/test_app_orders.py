@@ -2,6 +2,7 @@
 
 import json
 import re
+from datetime import timedelta
 from html import unescape
 from io import BytesIO
 from unittest.mock import patch
@@ -19,16 +20,17 @@ from cases.transfer_publication import insert
 from cases.transfer_records import GraphError, graph_file_id
 from cases.transfer_validation import validate_files
 from core.analysis.errors import AnalysisError
-from core.analysis.retries import retry_analysis
+from core.analysis.retries import failed_checks, retry_analysis
 from core.analysis.services import start_run
 from core.analysis.source_picker import source_choices
 from core.analysis.tests.testing import file_source
 from core.analysis.worker import process_run
 from core.evidence.retention import set_evidence_archive
-from core.models import AnalysisResult
-from core.parser_contract import valid_region
-from core.parsers import run_parser
-from core.storage import open_private_file
+from core.models import AnalysisResult, AnalysisRun
+from core.models.usage_budget import UsageBudget
+from core.parser_contract import MAX_BYTES, valid_region
+from core.parsers import preview_slot, run_parser
+from core.storage import open_private_file, original_exists, verify_file_contents
 from core.tests.testing import EvidenceViewTestMixin
 from document.analysis.deterministic import native_text
 from document.analysis.transactions import add_transactions
@@ -685,6 +687,245 @@ class OrderReviewTests(EvidenceViewTestMixin, TestCase):
         )
         graph, _ = capture(self.case)
         validate_files(graph, self.open_document)
+
+    def verification_paths(self, run):
+        self.login("viewer")
+        return [
+            reverse(f"core:analysis:{name}", args=[self.case.pk, run.pk])
+            for name in ("detail", "download")
+        ]
+
+    def test_reads_recheck_viewer_access_after_waiting_for_the_originals(self):
+        saved = self.start()
+        process_run(saved.pk)
+        viewer = self.users["viewer"]
+
+        def revoke(*args, **kwargs):
+            CaseMembership.objects.filter(case=self.case, user=viewer).delete()
+
+        for url in self.verification_paths(saved):
+            with (
+                self.subTest(url=url),
+                patch("core.storage.verify_file_contents", side_effect=revoke),
+            ):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 404)
+                self.assertNotIn(b"Harbor Plus", response.content)
+            CaseMembership.objects.create(case=self.case, user=viewer, role="viewer")
+
+    def test_reads_withhold_sources_archived_while_checking_the_originals(self):
+        saved = self.start()
+        process_run(saved.pk)
+
+        def archive(*args, **kwargs):
+            set_evidence_archive(
+                self.case.owner, self.case.pk, "document", self.bank.pk, archived=True
+            )
+
+        for url in self.verification_paths(saved):
+            with (
+                self.subTest(url=url),
+                patch("core.storage.verify_file_contents", side_effect=archive),
+            ):
+                response = self.client.get(url)
+                self.assertNotIn(b"Harbor Plus", response.content)
+                if response.status_code != 404:
+                    self.assertContains(response, "archived")
+            set_evidence_archive(
+                self.case.owner, self.case.pk, "document", self.bank.pk, archived=False
+            )
+
+    def test_rechecking_access_does_not_probe_storage_twice(self):
+        saved = self.start()
+        process_run(saved.pk)
+        for url in self.verification_paths(saved):
+            with (
+                self.subTest(url=url),
+                patch(
+                    "core.analysis.source_resolution.original_exists",
+                    wraps=original_exists,
+                ) as exists,
+                patch(
+                    "core.storage.verify_file_contents", wraps=verify_file_contents
+                ) as verify,
+            ):
+                self.assertEqual(self.client.get(url).status_code, 200)
+                self.assertEqual(verify.call_count, 2)
+                self.assertEqual(exists.call_count, 2)
+
+    def test_verification_has_one_shared_deadline_and_slot(self):
+        saved = self.start()
+        process_run(saved.pk)
+        paths = self.verification_paths(saved)
+        with (
+            patch("core.parsers.PREVIEW_WAIT_SECONDS", 0),
+            preview_slot(self.users["viewer"].pk, self.case.pk),
+            patch("core.storage.verify_file_contents") as verify,
+        ):
+            for url in paths:
+                with self.subTest("busy", url=url):
+                    response = self.client.get(url)
+                    self.assertContains(response, "busy", status_code=503)
+                    self.assertNotIn(b"Harbor Plus", response.content)
+            verify.assert_not_called()
+        with patch("core.storage.verify_file_contents") as verify:
+            self.assertEqual(self.client.get(paths[1]).status_code, 200)
+            first, second = verify.call_args_list
+            self.assertIsNotNone(first.kwargs["deadline"])
+            self.assertEqual(first.kwargs["deadline"], second.kwargs["deadline"])
+        with patch("core.storage.monotonic", return_value=float("inf")):
+            for url in paths:
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 503)
+                self.assertNotIn(b"Harbor Plus", response.content)
+
+    def test_verification_caps_total_bytes_before_reading_any_file(self):
+        saved = self.start()
+        process_run(saved.pk)
+        paths = self.verification_paths(saved)
+        DocumentEvidence.objects.filter(pk=self.bank.pk).update(byte_size=MAX_BYTES)
+        with patch("core.storage.verify_file_contents") as verify:
+            for url in paths:
+                with self.subTest(url=url):
+                    response = self.client.get(url)
+                    self.assertContains(response, "16 MiB", status_code=422)
+                    self.assertNotIn(b"Harbor Plus", response.content)
+            verify.assert_not_called()
+        graph, _ = capture(self.case)
+        with self.assertRaises(GraphError):
+            validate_files(graph, self.open_document)
+
+    def test_detail_and_download_share_the_same_verification_budget(self):
+        run = self.start()
+        process_run(run.pk)
+        paths = self.verification_paths(run)
+        with (
+            patch("core.usage_budget.reserve_request", return_value=False) as reserve,
+            patch("core.storage.verify_file_contents") as verify,
+        ):
+            for url in paths:
+                with self.subTest(url=url):
+                    response = self.client.get(url)
+                    self.assertEqual(response.status_code, 429)
+                    self.assertEqual(response["Retry-After"], "60")
+                    self.assertNotIn(b"Harbor Plus", response.content)
+                    reserve.assert_called_once_with(
+                        "app-orders",
+                        self.users["viewer"].pk,
+                        self.case.pk,
+                        installation_limit=144,
+                        account_limit=36,
+                        case_limit=72,
+                        window=timedelta(minutes=1),
+                    )
+                    reserve.reset_mock()
+            verify.assert_not_called()
+        self.assertEqual(self.client.get(paths[1]).status_code, 200)
+
+    def test_order_report_rejects_too_many_inputs_without_limiting_plain_text(self):
+        choices = []
+        for i in range(9):
+            doc = DocumentEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.case.owner,
+                title=f"Note {i}",
+                file=ContentFile(f"Note {i}".encode(), name=f"note-{i}.txt"),
+            )
+            choices.append({"kind": "document", "id": str(doc.pk)})
+        ordinary, _ = start_run(self.case.owner, self.case.pk, "native_text", choices)
+        process_run(ordinary.pk)
+        self.assertEqual(len(ordinary.result.data["items"]), 9)
+        choices[0] = {"kind": "document", "id": str(self.orders.pk)}
+        run, _ = start_run(self.case.owner, self.case.pk, "native_text", choices)
+        with patch(
+            "document.analysis.deterministic.run_parser", wraps=run_parser
+        ) as parser:
+            self.assertEqual(process_run(run.pk), "order_review_limit")
+        self.assertFalse(AnalysisResult.objects.filter(run=run).exists())
+        self.login("owner")
+        url = reverse("core:analysis:detail", args=[self.case.pk, run.pk])
+        with self.subTest("stop early"):
+            parser.assert_called_once()
+        with self.subTest("same selection"):
+            self.assertNotContains(self.client.get(url), "Run again")
+        with self.subTest("bulk"):
+            self.assertFalse(failed_checks(self.case).filter(pk=run.pk).exists())
+        with self.subTest("direct"):
+            self.assertEqual(
+                retry_analysis(self.case.owner, self.case.pk, run.pk)[2],
+                "order_review_limit",
+            )
+
+    def test_failed_retry_counts_the_read_and_preserves_busy_guidance(self):
+        saved = self.start()
+        process_run(saved.pk)
+        self.login("owner")
+        url = reverse("core:analysis:retry", args=[self.case.pk, saved.pk])
+        with patch("core.storage.monotonic", return_value=float("inf")):
+            redirect = self.client.post(url)
+        with self.subTest("charged despite timeout"):
+            self.assertEqual(
+                UsageBudget.objects.filter(
+                    scope__startswith="app-orders-", used=1
+                ).count(),
+                3,
+            )
+        with self.subTest("busy"):
+            page = self.client.get(redirect.url)
+            self.assertContains(page, "Original verification is busy")
+            self.assertNotContains(page, "The inputs changed")
+        with patch("core.usage_budget.reserve_request", return_value=False):
+            redirect = self.client.post(url)
+        with self.subTest("retry later"):
+            page = self.client.get(redirect.url)
+            self.assertContains(page, "Try again in a minute.")
+            self.assertNotContains(page, "The inputs changed")
+        self.assertFalse(AnalysisRun.objects.filter(previous_run=saved).exists())
+
+    def test_retry_rechecks_permission_after_interactive_verification(self):
+        saved = self.start()
+        process_run(saved.pk)
+
+        def revoke(*args, **kwargs):
+            CaseMembership.objects.filter(
+                case=self.case, user=self.users["editor"]
+            ).delete()
+
+        with (
+            patch("core.storage.verify_file_contents", side_effect=revoke),
+            self.assertRaises(Http404),
+        ):
+            retry_analysis(self.users["editor"], self.case.pk, saved.pk)
+        self.assertFalse(AnalysisRun.objects.filter(previous_run=saved).exists())
+
+    def test_retry_cannot_queue_after_the_editor_is_deactivated(self):
+        saved = self.start()
+        process_run(saved.pk)
+        editor = self.users["editor"]
+
+        def deactivate(*args, **kwargs):
+            type(editor).objects.filter(pk=editor.pk).update(is_active=False)
+
+        with (
+            patch("core.storage.verify_file_contents", side_effect=deactivate),
+            self.assertRaises(PermissionDenied),
+        ):
+            retry_analysis(editor, self.case.pk, saved.pk)
+        self.assertFalse(AnalysisRun.objects.filter(previous_run=saved).exists())
+
+    def test_verification_failure_cannot_reopen_a_revoked_case(self):
+        saved = self.start()
+        process_run(saved.pk)
+        detail, _ = self.verification_paths(saved)
+
+        def revoke(*args, **kwargs):
+            CaseMembership.objects.filter(
+                case=self.case, user=self.users["viewer"]
+            ).delete()
+            raise AnalysisError("source_changed")
+
+        with patch("core.storage.verify_file_contents", side_effect=revoke):
+            self.assertEqual(self.client.get(detail).status_code, 404)
 
     def test_case_restore_retains_separate_sources_and_version(self):
         run = self.start()

@@ -7,6 +7,13 @@ class AnalysisError(Exception):
         super().__init__(code)
 
 
+VERIFICATION_STATUS = {
+    "order_review_limit": 422,
+    "order_review_rate_limit": 429,
+    "preview_busy": 503,
+}
+
+
 MODEL_CITATION_FAILURE = (
     "The AI suggestions did not have verifiable source citations. "
     "Try again or choose fewer sources."
@@ -247,6 +254,11 @@ ERROR_MESSAGES = {
         "the source and start a new selection."
     ),
     "input_limit": "A selected file exceeds the size limit for this check.",
+    "order_review_limit": (
+        "For app order history, select up to eight documents totaling 16 MiB or less."
+    ),
+    "order_review_rate_limit": ("Too many app order checks. Try again in a minute."),
+    "preview_busy": "Original verification is busy. Try again shortly.",
     "audio_duration_limit": "A recording exceeds the duration limit for this check.",
     "writing_evidence_changed": (
         "Case evidence changed while this result was being verified."

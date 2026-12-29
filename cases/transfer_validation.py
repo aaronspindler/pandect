@@ -453,6 +453,7 @@ def _check_order_report(run, result, documents, open_file):
     from core.analysis.sources import Source, source_id
     from core.parser_contract import MAX_BYTES
     from document.analysis.deterministic import extract_documents
+    from document.analysis.transactions import check_order_limits
 
     inputs = run["inputs"]
     provenance = result["provenance"]
@@ -492,6 +493,7 @@ def _check_order_report(run, result, documents, open_file):
         with open_file(source.item.file) as stream:
             return stream.read(MAX_BYTES + 1), source.item.sha256
 
+    check_order_limits(sources)
     expected = extract_documents(sources, read)
     describe_reprocessing_selection(
         expected, SimpleNamespace(parameters=run["parameters"])

@@ -23,7 +23,7 @@ from core.analysis.address_estimates import (
     set_address_estimate,
 )
 from core.analysis.approval import REVIEW_TRANSFERS
-from core.analysis.errors import AnalysisError, error_message
+from core.analysis.errors import VERIFICATION_STATUS, AnalysisError, error_message
 from core.analysis.execution import (
     execution_destination,
     requires_inference,
@@ -51,7 +51,10 @@ from core.analysis.retries import (
     retry_scope,
 )
 from core.analysis.services import cancel_run, case_run
-from core.analysis.source_resolution import resolve_active_inputs
+from core.analysis.source_resolution import (
+    resolve_active_inputs,
+    verified_result_sources,
+)
 from core.analysis.source_reviews import (
     SourceReviewForm,
     add_claim_warnings,
@@ -452,6 +455,7 @@ def _add_run_actions(request, context):
     context["can_retry"] = (
         run.operation in OPERATIONS
         and run.operation != TRANSCRIPTION_COMPARISON
+        and run.error_code != "order_review_limit"
         and finished
     )
     context["older_identifier_rules"] = earlier_identifier_rules(run)
@@ -511,13 +515,14 @@ def _detail(request, case, run, *, review_form=None, status=200):
             return response
         if writing is None:
             inputs.result = _saved_result(case, run)
-            if run.operation == "native_text" and inputs.result:
-                from document.analysis.transactions import verify_order_originals
-
+            if inputs.result:
                 try:
-                    verify_order_originals(inputs.sources, inputs.result.data)
+                    inputs.sources = verified_result_sources(
+                        request.user.pk, run, inputs.sources, inputs.result.data
+                    )
                 except AnalysisError as error:
                     inputs = _RunInputs([], error=error)
+    code = getattr(inputs.error, "code", "")
     navigation, history, finding_history = _navigation(
         request.GET, case.pk, run, reader_url, history, history_back
     )
@@ -536,6 +541,9 @@ def _detail(request, case, run, *, review_form=None, status=200):
             "error_message": error_message(run.error_code),
             "processing": _processing_details(run),
             "source_unavailable": inputs.error is not None,
+            "verification_message": error_message(code)
+            if code in VERIFICATION_STATUS
+            else "",
             "source_archived": isinstance(inputs.error, AnalysisError)
             and inputs.error.code == "source_archived",
             "source_review_changed": inputs.review_changed,
@@ -563,7 +571,15 @@ def _detail(request, case, run, *, review_form=None, status=200):
     _add_run_actions(request, context)
     if review_form is not None:
         context["review_form"] = review_form
-    return render_live(request, "core/analysis/detail.html", context, status=status)
+    response = render_live(
+        request,
+        "core/analysis/detail.html",
+        context,
+        status=VERIFICATION_STATUS.get(code, status),
+    )
+    if response.status_code == 429:
+        response["Retry-After"] = "60"
+    return response
 
 
 def _review_target(request, case_id, run_id, index):
@@ -666,7 +682,7 @@ def retry(request, case_id, run_id):
                 "Cancel the earlier run before starting another attempt. Confirm a "
                 "stopped worker before recovering abandoned work."
             )
-        elif issue in {
+        elif issue in VERIFICATION_STATUS or issue in {
             "original_route_unavailable",
             "source_archived",
             "transcription_review_required",
