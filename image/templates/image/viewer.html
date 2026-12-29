@@ -1,7 +1,14 @@
 <div class="images-reader">
   <div class="images-reader-grid">
+    {% if image_metadata.preview_unsupported %}
+    <div class="empty-state compact-empty">
+      <p>Image preview unavailable.</p>
+      <a class="button button-secondary" href="{% url 'core:evidence:download' case_id=case.pk kind=kind evidence_id=item.pk %}">Download the original</a>
+    </div>
+    {% else %}
     {% url 'core:evidence:preview' case_id=case.pk kind=kind evidence_id=item.pk as preview_url %}
     {% include "image/preview_frame.html" with src=preview_url title=item.title resized=image_metadata.preview_resized only %}
+    {% endif %}
     {% include "image/metadata_panel.html" %}
   </div>
 </div>

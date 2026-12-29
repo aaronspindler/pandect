@@ -165,6 +165,73 @@ transcripts of real English handwriting from multiple writers. Measure
 omissions, substitutions, invented text and unflagged gaps by layout,
 including rotated, unreadable, blank and unsupported-script controls.
 
+### HEIC still trial
+
+**Keep the original and defer HEIC metadata extraction.** A reviewer in
+Canada wants to know which clock belongs to a 13 December 2026 photograph.
+Two generated HEIC files decode to the same primary pixels and give the same
+selected ExifTool JSON, including a `Main` time. Only one links that time to the
+picture. A tag beside a primary item number is insufficient.
+
+The [generated trial](../image/tests/heic_study.py) uses ten synthetic inputs.
+It follows the local reader comparison in
+[Assemblyline Characterize](https://github.com/CybercentreCanada/assemblyline-service-characterize#characterize-service)
+without running that service. ExifTool 13.55 read the original bytes on stdin.
+The [JSON options](https://github.com/exiftool/exiftool/blob/13.55/exiftool#L5746-L5755)
+retain the tag name, family, group, document, copy, path and ID when present.
+Grouping by location alone (`-G1`) returned only one of two same-group capture
+times. Including the instance number retained both. The test keeps the tool's
+values and checksum separate from the interpretation. It omits composite
+tags and filesystem dates. The camera, software, orientation
+and clocks are embedded claims. The selected tags yielded no GPS coordinates.
+
+| Generated input | Reading and decision |
+| --- | --- |
+| Linked 64 × 64 still | Primary item 1. EXIF item 2 describes it. `ExifIFD:DateTimeOriginal` is `2026:12:13 17:56:00` and `OffsetTimeOriginal` is `-05:00`. The known link supports a candidate of 22:56 UTC. |
+| Same data without the item reference | Replacing the `iref` box type with `free` leaves both payloads intact. No reader warning. libheif 1.23.7 exposes EXIF for the linked primary only. Withhold this time. |
+| Missing offset or no metadata | The local 17:56 has no known zone. The next day's `IFD0:ModifyDate` has its own `+02:00`. The empty control has no capture tag at all. |
+| Two claims on one item | EXIF reports 17:56 and XMP reports 18:07, both at −05:00. A separate pair of EXIF blocks gives 17:56 and 18:03 with different offsets. Keep both readings, including the duplicate instance. |
+| Alpha channel with its own EXIF | Item 3 describes primary 1 (`Main`, 17:56 −05:00). Item 4 describes auxiliary 2 (`Doc1`, 18:03 +01:00). The alpha samples were not reviewed. No preferred time. |
+| Two photographs | Item 3 is primary despite appearing second. Its 18:03 differs from item 1's 17:56. Neither a copy number nor file order identifies the primary. |
+| Truncated or oversized | Removing 12 bytes leaves a readable time and three warnings. Withhold it. Reject 65,537 bytes before starting ExifTool. |
+
+The linked file's SHA-256 is
+`306e924c4291d62c470ce51b7f2df8ce4e53b31df214b7de92c986e63ec66faf`.
+The unlinked file's is
+`a396765ece8d2a2d24123212dc0b5a31f5ecb544eaa10b98ccbac7dead1d18b9`.
+Recreate the trial on macOS with ExifTool 13.55 on the path. Use a private,
+new output file. The encoder can produce different checksums on another build.
+
+```sh
+umask 077
+trial=$(mktemp -d)
+uv run --locked --with pillow-heif==1.9.0 python -B -m image.tests.heic_study > "$trial/readings.json"
+```
+
+Allow for the initial wheel download before running offline. The experiment
+has no user file argument. ExifTool receives at most 64 KiB and must return
+less than 64 KiB. Its sandbox denies network access, file writes and child
+processes. Each read has a five-second timeout and a four-second CPU limit.
+Nine fresh processes took 77–141 ms each on the test Mac for these small files.
+A missing tool, sandbox failure or interrupted read stops the trial.
+Discard incomplete output and run again. No device, network service,
+API key, quota, remote retention or per-file fee is involved. Keep the report
+private and remove it when finished. Only the generated file's contents can
+supply metadata, with no independent verification of the clock or device.
+
+Pandect retained and returned all ten originals unchanged. Its existing reader
+reported unsupported input. No new reader runs on case evidence. The linked
+example alone does not justify shipping and maintaining a separate parser.
+Before reconsidering, require a bounded item inventory that proves each
+association, isolates unsupported sequences, grids, gain maps and other
+auxiliaries, and handles missing references on representative authorized
+files. Review the exact packages and codec rights before distribution.
+[ExifTool 13.55](https://github.com/exiftool/exiftool/blob/13.55/README#L158-L163)
+states Perl Artistic or GPL terms. The test
+[writer wheel](https://github.com/bigcat88/pillow_heif/blob/v1.9.0/LICENSES_bundled.txt)
+lists GPLv2 and includes libheif, libde265 and x265. Neither tool is bundled
+with Pandect.
+
 ## Email extraction
 
 Upload one `.eml` file as a Document. **Extract document text** reads selected

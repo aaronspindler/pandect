@@ -34,7 +34,9 @@ need exact source anchors and reviewable comparisons.
   to representative case material, especially enlarged crops and shared
   templates. Improve supported plate conditions and retain ambiguous readings,
   source regions and alternatives. Similarity establishes neither the same
-  capture nor owner/driver.
+  capture nor owner/driver. Defer [HEIC still metadata](analysis-extraction.md#heic-still-trial)
+  until a reader can distinguish a tag attached to the primary image from an
+  unlinked tag with the same group name and value.
 - **Structured documents:** define formats before adding tables, forms and
   transactions. Preserve units, headers, row/column meaning, subtotals and document
   type before aggregation.

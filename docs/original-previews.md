@@ -22,6 +22,12 @@ JPEG and single-frame PNG up to 16 MiB and 50 million pixels, including 48 MP
 iPhone RAW exports saved as JPEG within those limits. For multi-picture JPEGs
 it previews the primary image. The original retains the other pictures.
 
+If the current metadata check found an unsupported file format for these
+exact bytes, the reader offers **Download the original** in place of the
+preview, including without JavaScript. A filename or declared media type
+alone cannot rule out a preview. See the [HEIC still trial](analysis-extraction.md#heic-still-trial)
+for the difference between preserving a photo and reading its clock.
+
 The parser applies EXIF orientation, flattens transparency onto white, and
 encodes a JPEG preview up to 2,048 pixels on its longest side, without source
 metadata. Use **Zoom in** and **Zoom out** to inspect the preview, and scroll
