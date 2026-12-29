@@ -24,6 +24,7 @@ from document.analysis.deterministic import native_text
 from document.models import DocumentEvidence
 from document.tests.test_analysis import pdf_bytes
 
+PAGE_WIDTH = 680
 X = (25, 68, 148, 228, 305, 430, 575)
 ROWS = (
     ("1", "2026-09-01", "2026-08-29", "S-10", "Market House*", "Purchase", "-12.30"),
@@ -56,7 +57,7 @@ def statement_page(
 def statement_pdf(*pages):
     writer = PdfWriter(clone_from=io.BytesIO(pdf_bytes(*[""] * len(pages))))
     for page, cells in zip(writer.pages, pages, strict=True):
-        page.mediabox.upper_right = (680, 792)
+        page.mediabox.upper_right = (PAGE_WIDTH, 792)
         stream = DecodedStreamObject()
         # Deliberately paint whole columns first, starting with the rightmost.
         stream.set_data(
@@ -108,7 +109,7 @@ class StatementTests(SimpleTestCase):
                     if cell:
                         self.assertTrue(valid_region(cell["region"]))
                         left, top, _, bottom = cell["region"]
-                        self.assertAlmostEqual(680 * left, x, delta=3)
+                        self.assertAlmostEqual(PAGE_WIDTH * left, x, delta=3)
                         self.assertLess(792 * top, 122 + 20 * i)
                         self.assertAlmostEqual(792 * bottom, 122 + 20 * i, delta=3)
         self.assertEqual(tuple(visual_rows), ROWS)

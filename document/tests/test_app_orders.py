@@ -36,7 +36,7 @@ from core.tests.testing import EvidenceViewTestMixin
 from document.analysis.deterministic import native_text
 from document.analysis.transactions import add_transactions
 from document.models import DocumentEvidence
-from document.tests.test_statement import statement_page, statement_pdf
+from document.tests.test_statement import PAGE_WIDTH, statement_page, statement_pdf
 
 X = (20, 59, 131, 274, 353, 457, 562)
 ORDERS = (
@@ -144,7 +144,7 @@ class OrderLayoutTests(SimpleTestCase):
                 if cell:
                     self.assertTrue(valid_region(cell["region"]))
                     left, top, _, bottom = cell["region"]
-                    self.assertAlmostEqual(680 * left, x, delta=3)
+                    self.assertAlmostEqual(PAGE_WIDTH * left, x, delta=3)
                     self.assertLess(792 * top, 122 + 20 * index)
                     self.assertGreater(792 * bottom, 121 + 20 * index)
         first, install, renewal, refund, bill, part = rows
@@ -505,7 +505,13 @@ class OrderReviewTests(EvidenceViewTestMixin, TestCase):
 
     def test_import_preserves_positions_that_round_to_the_page_edge(self):
         cells = order_page()
-        cells[1] = (-0.0001, 750, "Account:")
+        # Helvetica is not embedded. Measure the substitute font's left bearing
+        # before placing the printed label slightly over the page edge.
+        x, y, label = cells[1]
+        control = native_text([file_source(statement_pdf(cells))], {})
+        account = control["items"][0]["statement"]["fields"][0]["label"]
+        bearing = round(account["region"][0] * PAGE_WIDTH - x, 2)
+        cells[1] = (-bearing - 0.0001, y, label)
         doc = DocumentEvidence.objects.create(
             case=self.case,
             uploaded_by=self.case.owner,
