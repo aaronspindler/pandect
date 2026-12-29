@@ -162,6 +162,16 @@ the limits at both installations before transferring a large case. A package
 with linked audio or video from a message HTML import requires a receiving
 version that supports those attachment links.
 
+For [DROID comparisons](analysis-extraction.md#check-file-formats-against-droid),
+the destination repeats each distinct ordered selection and settings locally
+against the staged originals, including archived acquisitions. It checks
+the method version, provenance, status and complete result, including each
+CSV row, original citation and preview outcome. A missing source leaves the history unavailable. Allow
+up to 128 file reads and 256 MiB per package and 45 seconds of verification,
+checked between files and results. A mismatch or exceeded limit stops the
+import. Keep the original case and package. Check both installation versions
+and the number of distinct selections before retrying.
+
 The destination checks saved Evidence chat counts locally before publishing
 the case. It shares one result across identical searches and allows up to
 128 distinct searches and 45 seconds for the package. Only matching totals

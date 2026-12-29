@@ -198,6 +198,19 @@ before retrying. Retry and publication recheck current permissions and the
 selected bytes. Missing, changed or archived inputs withhold the result and
 download.
 
+The worker allows 45 seconds to verify the selected files again before
+locking the case. It rechecks the editor’s access, active sources and run
+status under that lock. **Retry eligible failed checks** compares active
+records and saved checksums before queueing. Each worker checks the file
+contents when it starts. [Case transfer](operations.md#case-transfer) repeats
+the comparison against the packaged originals.
+
+Opening or downloading a saved comparison and retrying it each allow five
+seconds to verify the files. Each request uses a preview slot. Per minute,
+Pandect allows 36 checks per account, 72 per case and 144 per installation.
+If verification is busy, try again shortly. After a rate limit, wait one
+minute.
+
 ## Reviewing image metadata and OCR
 
 Open an image from **Images** to inspect its decoded dimensions and any saved

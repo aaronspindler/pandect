@@ -10,7 +10,7 @@ from django.http import Http404
 from django.utils import timezone
 
 from cases.external import external_services_allowed
-from cases.permissions import get_case
+from cases.permissions import get_case, get_case_for_verified_user
 from core.analysis.approval import (
     TransferReviewRequired,
     require_transfer_review,
@@ -32,6 +32,11 @@ from core.analysis.history import wording_search_revision
 from core.analysis.manual import start_available_run
 from core.analysis.operations import OPERATIONS, TRANSCRIPTION_COMPARISON
 from core.analysis.services import case_run
+from core.analysis.source_resolution import (
+    SourceResolutionCache,
+    resolve_review_inputs,
+    verified_review_sources,
+)
 from core.evidence.types import CALL_KINDS
 from core.models import AnalysisRun, CaseAnalysisBatch
 
@@ -173,6 +178,7 @@ def retry_run(
     prepared=False,
     route_token=None,
     reviewed_scope=None,
+    source_cache=None,
 ):
     batch_override = {}
     if prior.operation == "message_leads":
@@ -245,6 +251,7 @@ def retry_run(
         submission_id=submission_id,
         require_retained_inputs=require_retained_inputs,
         prepared=prepared,
+        source_cache=source_cache,
         **batch_override,
     )
     if created and prior.operation == "message_leads" and run.batch_id:
@@ -254,10 +261,9 @@ def retry_run(
     return run, created
 
 
-@transaction.atomic
 def retry_analysis(actor, case_id, run_id, *, submission_id=None, route_token=""):
     """Return the run to display, whether a retry was queued, and any issue code."""
-    case = get_case(actor, case_id, edit=True, lock=True)
+    case = get_case(actor, case_id, edit=True)
     prior = case_run(case, run_id)
     if prior.status in {AnalysisRun.Status.QUEUED, AnalysisRun.Status.RUNNING}:
         return prior, False, "prior_run_active"
@@ -272,9 +278,25 @@ def retry_analysis(actor, case_id, run_id, *, submission_id=None, route_token=""
         ).first()
         if existing is not None:
             return existing, False, ""
-        run, created = retry_run(
-            actor, case, prior, submission_id=submission_id, route_token=route_token
-        )
+        verified = ()
+        if prior.operation == "droid_report":
+            verified = resolve_review_inputs(prior, case)
+            verified_review_sources(actor.pk, prior, verified)
+        with transaction.atomic():
+            case = get_case_for_verified_user(actor.pk, case_id, edit=True, lock=True)
+            cache = None
+            if verified:
+                cache = SourceResolutionCache(case, active_only=True)
+                for source in verified:
+                    cache.remember_verified_file(source.item)
+            run, created = retry_run(
+                actor,
+                case,
+                prior,
+                submission_id=submission_id,
+                route_token=route_token,
+                source_cache=cache,
+            )
     except TransferReviewRequired:
         return prior, False, "review_transfers"
     except ValueError, ValidationError:

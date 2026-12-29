@@ -5,7 +5,7 @@ import base64
 from core.analysis.errors import AnalysisError
 from core.analysis.sources import Source
 from core.parser_contract import valid_region
-from core.parsers import MAX_BYTES, preview_slot, read_source, run_parser
+from core.parsers import MAX_BYTES, original_preview, read_source, run_parser
 
 
 def marked_preview_region(url, region):
@@ -25,7 +25,7 @@ def marked_preview_region(url, region):
 
 
 def image_preview(item, *, actor_id, thumbnail=False, orient=True):
-    with preview_slot(actor_id, item.case_id):
+    with original_preview(item, actor_id, "image"):
         content, _ = read_source(Source(str(item.pk), "image", item), maximum=MAX_BYTES)
         # The isolated OCR parser only prepares a JPEG in original pixel order.
         operation = "image_preview" if orient else "ocr"

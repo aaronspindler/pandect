@@ -13,16 +13,24 @@ from django.core.files.base import ContentFile
 from django.http import Http404
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from PIL import Image
 
 from cases.models import CaseMembership
+from cases.permissions import get_case_for_verified_user
+from cases.transfer_archive import TransferError
+from cases.transfer_graph import capture
+from cases.transfer_large_records import DiskRecords
+from cases.transfer_records import GraphError, graph_file_id
+from cases.transfer_validation import validate_files
+from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.errors import AnalysisError
-from core.analysis.retries import retry_analysis
+from core.analysis.retries import retry_analysis, start_failed_retries
 from core.analysis.services import cancel_run, start_run
 from core.analysis.worker import process_run
 from core.case_search.material import rows
 from core.evidence.retention import set_evidence_archive
-from core.models import AnalysisResult
+from core.models import AnalysisResult, AnalysisRun
 from core.parsers import run_parser
 from core.storage import open_private_file
 from core.tests.testing import EvidenceViewTestMixin
@@ -524,6 +532,251 @@ class FormatComparisonTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(
                 self.client.get(self.url_for(saved, page)).status_code, 404
             )
+
+    def test_review_and_download_recheck_access_after_success_and_failure(self):
+        saved = self.start(self.csv, self.scan)
+        process_run(saved.pk)
+        self.login("viewer")
+        viewer = self.users["viewer"]
+        reader = self.url("detail", self.csv, "document")
+        image = self.url("preview", self.scan, "image")
+
+        def revoke(*args, **kwargs):
+            CaseMembership.objects.filter(case=self.case, user=viewer).delete()
+            if fail:
+                raise OSError
+            return open_private_file(*args, **kwargs)
+
+        for url in (
+            self.url_for(saved, "detail"),
+            self.url_for(saved, "download"),
+            reader,
+            image,
+        ):
+            for fail in (False, True):
+                with (
+                    self.subTest(url=url, fail=fail),
+                    patch("core.storage.open_private_file", side_effect=revoke),
+                ):
+                    response = self.client.get(url)
+                    self.assertEqual(response.status_code, 404)
+                    self.assertNotIn(b"export.csv", response.content)
+                CaseMembership.objects.create(
+                    case=self.case, user=viewer, role="viewer"
+                )
+
+    def test_disabling_the_editor_during_final_verification_blocks_publication(self):
+        run = self.start(self.csv, self.scan)
+        actor = self.users["editor"]
+        reads = []
+
+        def deactivate(record, case_id, **kwargs):
+            reads.append((record.pk, kwargs.get("deadline")))
+            if len(reads) == 4:
+                actor.is_active = False
+                actor.save(update_fields=["is_active"])
+            return open_private_file(record, case_id, **kwargs)
+
+        with patch("core.storage.open_private_file", side_effect=deactivate):
+            self.assertEqual(process_run(run.pk), "access_removed")
+        self.assertFalse(AnalysisResult.objects.exists())
+        self.assertIsNotNone(reads[-1][1])
+        self.assertEqual(reads[-1][1], reads[-2][1])
+
+    def test_retry_and_report_recheck_active_sources_after_read(self):
+        saved = self.start(self.csv, self.scan)
+        process_run(saved.pk)
+        self.login("owner")
+        actor = self.users["editor"]
+
+        def archive(record, case_id, **kwargs):
+            if record.pk == self.scan.pk:
+                set_evidence_archive(
+                    self.case.owner, case_id, "image", record.pk, archived=True
+                )
+            return open_private_file(record, case_id, **kwargs)
+
+        for url in (self.url_for(saved, "detail"), self.url_for(saved, "download")):
+            with (
+                self.subTest(url=url),
+                patch("core.storage.open_private_file", side_effect=archive),
+            ):
+                self.assertNotIn(
+                    b"No preview for reported format", self.client.get(url).content
+                )
+            set_evidence_archive(
+                self.case.owner, self.case.pk, "image", self.scan.pk, archived=False
+            )
+
+        def revoke(*args, **kwargs):
+            CaseMembership.objects.filter(case=self.case, user=actor).delete()
+            return open_private_file(*args, **kwargs)
+
+        with (
+            patch("core.storage.open_private_file", side_effect=revoke),
+            self.assertRaises(Http404),
+        ):
+            retry_analysis(actor, self.case.pk, saved.pk)
+        self.assertFalse(AnalysisRun.objects.filter(previous_run=saved).exists())
+
+    def test_only_bounded_checks_run_on_interactive_review_and_retry(self):
+        saved = self.start(self.csv, self.scan)
+        process_run(saved.pk)
+        self.login("owner")
+        detail, download = (
+            self.url_for(saved, "detail"),
+            self.url_for(saved, "download"),
+        )
+        with (
+            patch("core.analysis.source_resolution.original_exists") as exists,
+            patch("core.storage.open_private_file", wraps=open_private_file) as opened,
+        ):
+            with patch("document.analysis.droid.reserve_request", return_value=False):
+                for url in (detail, download):
+                    response = self.client.get(url)
+                    self.assertContains(
+                        response, "Try again in a minute", status_code=429
+                    )
+                    self.assertEqual(response["Retry-After"], "60")
+                    self.assertNotIn(b"export.csv", response.content)
+                self.assertEqual(
+                    retry_analysis(self.case.owner, self.case.pk, saved.pk)[2],
+                    "original_review_rate_limit",
+                )
+            with patch(
+                "document.analysis.droid.preview_slot",
+                side_effect=AnalysisError("preview_busy"),
+            ):
+                for url in (detail, download):
+                    self.assertContains(
+                        self.client.get(url), "Try again shortly", status_code=503
+                    )
+            opened.assert_not_called()
+            self.assertFalse(AnalysisRun.objects.filter(previous_run=saved).exists())
+            for url in (detail, download):
+                opened.reset_mock()
+                self.assertEqual(self.client.get(url).status_code, 200)
+                first, second = opened.call_args_list
+                self.assertIsNotNone(first.kwargs["deadline"])
+                self.assertEqual(first.kwargs["deadline"], second.kwargs["deadline"])
+            opened.reset_mock()
+            retry, created, error = retry_analysis(
+                self.case.owner, self.case.pk, saved.pk
+            )
+            self.assertTrue(created, error)
+            self.assertEqual(retry.inputs, saved.inputs)
+            self.assertEqual(opened.call_count, len(saved.inputs))
+            exists.assert_not_called()
+
+    def test_archive_between_verification_and_retry_lock_prevents_dispatch(self):
+        saved = self.start(self.csv, self.scan)
+        process_run(saved.pk)
+
+        def archive(*args, **kwargs):
+            set_evidence_archive(
+                self.case.owner, self.case.pk, "document", self.csv.pk, archived=True
+            )
+            return get_case_for_verified_user(*args, **kwargs)
+
+        with patch(
+            "core.analysis.retries.get_case_for_verified_user", side_effect=archive
+        ):
+            self.assertEqual(
+                retry_analysis(self.case.owner, self.case.pk, saved.pk)[2],
+                "source_archived",
+            )
+        self.assertFalse(AnalysisRun.objects.filter(previous_run=saved).exists())
+
+    def test_failed_page_checks_pins_without_storage_and_worker_checks_bytes(self):
+        saved = self.start(self.csv, self.scan)
+        changed = self.start(self.csv, self.scan)
+        AnalysisRun.objects.filter(pk__in=[saved.pk, changed.pk]).update(
+            status="failed", finished_at=timezone.now()
+        )
+        changed.inputs[1]["sha256"] = "0" * 64
+        AnalysisRun.objects.filter(pk=changed.pk).update(inputs=changed.inputs)
+        batch, _ = start_failed_retries(
+            self.users["editor"],
+            self.case.pk,
+            submission_id=uuid4(),
+            after_batch_id=None,
+        )
+        with (
+            patch("core.analysis.source_resolution.original_exists") as exists,
+            patch("core.storage.open_private_file", wraps=open_private_file) as opened,
+        ):
+            self.assertEqual(prepare_case_analysis_batch(batch.pk), "complete")
+            self.assertEqual((exists.call_count, opened.call_count), (0, 0))
+        batch.refresh_from_db()
+        self.assertEqual((batch.queued_runs, batch.unavailable_sources), (1, 1))
+        self.assertFalse(AnalysisRun.objects.filter(previous_run=changed).exists())
+        retry = AnalysisRun.objects.get(previous_run=saved)
+        self.assertEqual(retry.inputs, saved.inputs)
+        with patch("core.storage.open_private_file", return_value=BytesIO(b"changed")):
+            self.assertEqual(process_run(retry.pk), "source_changed")
+        self.assertFalse(AnalysisResult.objects.exists())
+
+    def open_file(self, key):
+        for kind, item in (
+            ("document.documentevidence", self.csv),
+            ("image.imageevidence", self.scan),
+        ):
+            if graph_file_id(kind, item.pk) == key:
+                return item.file.open("rb")
+        self.fail("Unknown original")
+
+    def test_import_checks_the_row_claim_and_its_exact_original(self):
+        run = self.start(self.csv, self.scan)
+        process_run(run.pk)
+        graph, _ = capture(self.case)
+        validate_files(graph, self.open_file)
+        (result,) = graph["records"]["core.analysisresult"]
+        (entry,) = result["data"]["items"]
+        for row, key, replacement in (
+            (entry, "label", "Reported identification"),
+            (entry["anchors"][1], "line", 44),
+            (entry["values"], "Pandect check", "JPEG"),
+            (entry["values"]["Candidates"][0], "PUID", "example/4"),
+            (result["provenance"], "method_version", "2"),
+        ):
+            previous = row[key]
+            row[key] = replacement
+            with self.subTest(field=key), self.assertRaises(GraphError):
+                validate_files(graph, self.open_file)
+            row[key] = previous
+
+    def test_replay_is_bounded_deduplicated_and_handles_archived_history(self):
+        source = self.scan
+        for _ in range(2):
+            run = self.start(self.csv, source)
+            self.assertEqual(process_run(run.pk), str(run.result.pk))
+        set_evidence_archive(
+            self.case.owner, self.case.pk, "image", source.pk, archived=True
+        )
+        graph, _ = capture(self.case)
+        with patch("document.analysis.droid.run_parser", wraps=run_parser) as reader:
+            validate_files(graph, self.open_file)
+            self.assertEqual(
+                [call.args[0] for call in reader.call_args_list],
+                ["droid_report", "image_preview"],
+            )
+        with DiskRecords.open(16 * 1024**2) as records:
+            large, _ = capture(self.case, records=records)
+            validate_files(large, self.open_file)
+        for name in ("MAX_REFERENCE_FILES", "MAX_REFERENCE_BYTES", "REFERENCE_SECONDS"):
+            with (
+                self.subTest(name=name),
+                patch("cases.transfer_validation." + name, 0),
+                self.assertRaises(TransferError) as limited,
+            ):
+                validate_files(graph, self.open_file)
+            self.assertEqual(limited.exception.code, "reference_limit")
+        with self.assertRaises(GraphError):
+            validate_files(graph, lambda key: BytesIO(b"changed"))
+        graph["records"]["document.documentevidence"] = []
+        validate_files(
+            graph, lambda key: self.fail("Missing sources remain unavailable")
+        )
 
     def test_original_or_report_replaced_and_archived(self):
         saved = self.start(self.csv, self.scan)

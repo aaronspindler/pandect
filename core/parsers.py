@@ -111,6 +111,36 @@ def preview_slot(actor_id, case_id):
             _preview_condition.notify_all()
 
 
+@contextmanager
+def original_preview(item, actor_id, kind):
+    """Recheck the same acquisition and actor across slow reads and decoding."""
+    from django.http import Http404
+
+    from cases.permissions import get_case_for_verified_user
+    from core.evidence.queries import scoped_evidence
+
+    def check_access():
+        case = get_case_for_verified_user(actor_id, item.case_id)
+        if (
+            not scoped_evidence(case, kind)
+            .filter(
+                pk=item.pk,
+                file=item.file.name,
+                byte_size=item.byte_size,
+                sha256=item.sha256,
+            )
+            .exists()
+        ):
+            raise Http404
+
+    try:
+        with preview_slot(actor_id, item.case_id):
+            check_access()
+            yield
+    finally:
+        check_access()
+
+
 def _input_byte_limit(operation):
     if operation == "audio_transcription":
         return MAX_TRANSCRIPTION_SOURCE_BYTES

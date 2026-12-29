@@ -34,9 +34,13 @@ from core.analysis.operations import (
 from core.analysis.published import PASSAGE_OPERATIONS
 from core.analysis.result_validation import validate_output
 from core.analysis.services import FINISHED
-from core.analysis.source_resolution import resolve_processing_inputs
+from core.analysis.source_resolution import (
+    resolve_processing_inputs,
+    resolve_review_inputs,
+)
 from core.analysis.transcripts import follow_up_transcription, transcript_group
 from core.models import AnalysisArtifact, AnalysisResult, AnalysisRun, ExtractedPassage
+from document.analysis import droid
 from geo.analysis.external.geocoding import GeocodingError
 from text.analysis.attributed_sources import verify_membership, writing_scope
 from text.analysis.writing_runs import WRITING_SEARCHES, analyze_writing
@@ -94,13 +98,10 @@ def authorize_run(run, *, lock=False, check_sources=True):
     if check_sources:
         if scope := writing_scope(run.operation, run.parameters):
             verify_membership(case, scope, run.inputs)
+        elif lock and run.operation == "droid_report":
+            resolve_review_inputs(run, case)
         else:
-            sources = resolve_processing_inputs(run, case)
-            if lock and run.operation == "droid_report":
-                from core.storage import verify_file_contents
-
-                for source in sources:
-                    verify_file_contents(source.item, case.pk)
+            resolve_processing_inputs(run, case)
     return case
 
 
@@ -261,6 +262,11 @@ def _publish_result(
         verify_membership(case, writing, run.inputs)
     from core.storage import retain_uploaded_originals
 
+    if run.operation == "droid_report":
+        # Check slow storage before locking. Reload the actor and active snapshots
+        # under the lock so a concurrent revocation prevents publication.
+        _authorize_run(run)
+        droid.verify_originals(sources)
     with retain_uploaded_originals() as originals:
         case = authorize_run(run, lock=True, check_sources=not writing)
         current = AnalysisRun.objects.select_for_update().get(pk=run.pk)

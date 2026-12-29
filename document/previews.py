@@ -2,7 +2,7 @@
 
 from core.analysis.errors import AnalysisError
 from core.analysis.sources import Source
-from core.parsers import PREVIEW_BUSY_MESSAGE, preview_slot, read_source, run_parser
+from core.parsers import PREVIEW_BUSY_MESSAGE, original_preview, read_source, run_parser
 from document.email_parser import is_email_filename
 
 MESSAGES = {
@@ -22,7 +22,7 @@ MESSAGES = {
 
 
 def inspect_document(item, *, actor_id, page=1, render=False):
-    with preview_slot(actor_id, item.case_id):
+    with original_preview(item, actor_id, "document"):
         content, _ = read_source(Source(str(item.pk), "document", item))
         parsed = run_parser(
             "document_preview",

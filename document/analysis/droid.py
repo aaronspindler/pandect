@@ -2,7 +2,10 @@
 
 import re
 from collections import Counter, defaultdict
+from contextlib import nullcontext
+from datetime import timedelta
 from hashlib import sha512
+from time import monotonic
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -10,7 +13,9 @@ from django.core.exceptions import ValidationError
 from core.analysis.errors import AnalysisError
 from core.analysis.sources import output, source_item
 from core.parser_contract import MAX_BYTES
-from core.parsers import read_source, run_parser
+from core.parsers import preview_slot, read_source, run_parser
+from core.storage import verify_file_contents
+from core.usage_budget import reserve_request
 from document.droid_parser import MAX_REPORT
 from document.email_parser import is_email_filename
 
@@ -193,9 +198,28 @@ def _claims(row, column):
     }
 
 
-def compare(sources, parameters, *, report_progress):
+def verify_originals(sources, *, actor_id=None):
+    """One deadline per selection. Interactive checks also share a preview slot."""
+    case_id = sources[0].item.case_id
+    if actor_id is not None and not reserve_request(
+        "droid-checks",
+        actor_id,
+        case_id,
+        installation_limit=144,
+        account_limit=36,
+        case_limit=72,
+        window=timedelta(minutes=1),
+    ):
+        raise AnalysisError("original_review_rate_limit")
+    with preview_slot(actor_id, case_id) if actor_id is not None else nullcontext():
+        deadline = monotonic() + (5 if actor_id is not None else 45)
+        for source in sources:
+            verify_file_contents(source.item, case_id, deadline=deadline)
+
+
+def compare(sources, parameters, *, report_progress, read=read_source):
     report, originals = selected_files(sources)
-    content, checksum = read_source(report)
+    content, checksum = read(report)
     try:
         parsed = run_parser("droid_report", content)
     except AnalysisError as error:
@@ -206,7 +230,7 @@ def compare(sources, parameters, *, report_progress):
     selected = defaultdict(list)
     previews = {}
     for index, original in enumerate(originals, 1):
-        data, digest = read_source(original)
+        data, digest = read(original)
         if column == "SHA512_HASH":
             digest = sha512(data).hexdigest()
         selected[digest].append(original)
