@@ -10,6 +10,7 @@
       {% partialdef html %}<a class="record-link" href="{% url 'phone:imessage_html_upload' case_id=case.pk %}?document={{ item.pk }}">Import message HTML</a>{% endpartialdef %}
       {% if call_history_csv %}
         {% partial csv %}
+        {% if not has_travel_manifest %}<a class="record-link" href="{% url 'core:evidence:travel_manifest' case.pk item.pk %}">Review travel manifest</a>{% endif %}
         <a class="record-link" href="{% url 'phone:call_history_upload' case_id=case.pk %}?document={{ item.pk }}">Import call history CSV</a>
       {% elif message_html %}
         {% partial html %}

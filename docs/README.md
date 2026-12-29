@@ -52,6 +52,8 @@ start with [investigation workflows](#investigation-workflows).
 - [Import call history](evidence.md#call-history-csv-import),
   [attach call material](evidence.md#retained-call-material)
   or [read and compare conversations](evidence.md#reading-conversations).
+- [Review a travel manifest](evidence.md#travel-manifest-csv) and check a
+  traveler against an exact CSV row.
 - [Import vehicle locations](vehicle-location-imports.md),
   [follow trips on the map](maps.md) or [browse the chronology](chronology.md).
 

@@ -277,4 +277,14 @@ def person_evidence(queryset, person):
         return queryset.filter(Q(sender=person) | Q(recipient=person))
     if issubclass(queryset.model, PersonLocationEvidence):
         return queryset.filter(person=person)
+    if queryset.model is KINDS["document"]:
+        from document.models import TravelManifest
+
+        manifests = TravelManifest.objects.filter(
+            case_id=person.case_id,
+            document__case_id=person.case_id,
+            source_sha256=F("document__sha256"),
+            links__person=person,
+        )
+        return queryset.filter(pk__in=manifests.values("document_id"))
     return queryset.none()

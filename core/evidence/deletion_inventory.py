@@ -43,6 +43,8 @@ INVENTORY_LABELS = {
     "conversationmessagegroup": "Conversation match",
     "conversationmessagemembership": "Conversation match membership",
     "callevidenceattachment": "Retained call material",
+    "travelmanifest": "Travel manifest review",
+    "travelerlink": "Reviewed traveler link",
     "callhistoryimport": "Call history import",
     "callhistoryrow": "Call import review row",
     "callpersonlink": "Investigator call party link",
@@ -200,6 +202,8 @@ def _record_name(model, row):
             + " · "
             + dict(AnalysisRun.Status.choices).get(row["status"], row["status"])
         )
+    if model._meta.model_name == "travelerlink":
+        return f"Travel manifest · CSV row {row['source_row']}"
     if model in (VehicleLocationImportRow, CallHistoryRow):
         return f"CSV review row {row['number']} · import {row['batch']}"
     if model._meta.model_name == "vehiclelocationgpslink":

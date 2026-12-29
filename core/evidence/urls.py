@@ -6,6 +6,7 @@ from core.evidence import intake_views, record_views, workspace_views
 from core.evidence.chronology import chronology
 from core.evidence.date_review import date_review
 from core.evidence.packet import packet_picker, packet_review
+from document.manifest_views import travel_manifest
 from document.views import page as document_page
 
 app_name = "evidence"
@@ -26,6 +27,11 @@ urlpatterns = [
         "document/<uuid:evidence_id>/pages/<int:page>/",
         document_page,
         name="document_page",
+    ),
+    path(
+        "document/<uuid:evidence_id>/travel-manifest/",
+        travel_manifest,
+        name="travel_manifest",
     ),
     path("audio/<uuid:evidence_id>/play/", audio_play, name="audio_play"),
     path(

@@ -36,6 +36,7 @@ BROWSER_GROUP_2 = \
 	core.evidence_chat.tests.browser \
 	image.tests.browser \
 	document.tests.browser \
+	document.tests.manifest_browser \
 	audio.tests.browser \
 	audio.tests.review_browser \
 	phone.tests.imessage_browser \

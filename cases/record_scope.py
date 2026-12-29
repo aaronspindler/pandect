@@ -35,6 +35,12 @@ CASE_PATHS = {
         "refresh__index__case_key",
         "result__case_id",
     ),
+    "document.travelmanifest": ("case_id", "document__case_id"),
+    "document.travelerlink": (
+        "manifest__case_id",
+        "manifest__document__case_id",
+        "person__case_id",
+    ),
     "geo.pointofinterest": ("person__case_id",),
     "geo.tripaddressassessment": ("case_id", "lookup__case_id", "lookup__run__case_id"),
     "geo.tripaddressassessmentsource": (

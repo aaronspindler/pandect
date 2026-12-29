@@ -359,6 +359,11 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         context["call_history_csv"] = filename.endswith(".csv")
         context["message_html"] = filename.endswith((".html", ".htm"))
         if context["call_history_csv"]:
+            from document.models import TravelManifest
+
+            context["has_travel_manifest"] = TravelManifest.objects.filter(
+                case=case, document=item, source_sha256=item.sha256
+            ).exists()
             context["call_history_import"] = (
                 CallHistoryImport.objects.filter(
                     case=case,

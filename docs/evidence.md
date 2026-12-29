@@ -261,7 +261,8 @@ finding's own text. A matching transcript or finding can link to its passage. Ar
 are excluded from keyword matches. **Clear keywords and keep filters** retains
 other choices. **Filters** for type, related person, and active or archived
 state still work. Related person
-matches explicit same-case links to person locations and communication parties.
+matches explicit same-case links to person locations, communication parties
+and [travel manifest](#travel-manifest-csv) rows.
 Reader navigation retains filters and the collection paginates at 25. See
 [Cloudflare search](cloudflare-search.md) for coverage.
 
@@ -358,6 +359,83 @@ own originals.
 [Analysis](analysis.md) retains derived metadata, OCR, and transcripts separately.
 Communication/location contracts follow; [vehicle imports](vehicle-location-imports.md)
 own imported originals.
+
+## Travel manifest CSV
+
+An owner or editor can open an active `.csv` Document and choose **More →
+Review travel manifest**. The local pilot recognizes one layout,
+`travel-manifest-csv.v1`. Keep the original export and any separately prepared
+CSV as distinct sources. Use only records you have authority to handle.
+
+```csv
+Reference,Traveler,From,To,Departure,Arrival
+00087,"Lee, Mara",Harbour,,2026-07-05,2026-07-06T01:15+05:30
+=2+2,"Lee, Marah",Dock,East,2026-07-05T19:00Z,2026-07-05T20:00Z
+00219,Jay,East,Ferry,07/08/2026,
+00310,,East,Ferry,2026-07-05,
+```
+
+1. Check the six column roles in order. **Inspect source cells** shows each
+   literal, rule and reading. **Previous row** and **Next row** move within the
+   same form. The header is row 1. References and names remain text, including
+   leading zeros and formula-like strings. Pandect runs no formulas or scripts.
+2. Review departure and arrival separately. A date (`YYYY-MM-DD`) stays a day
+   without an inferred time or zone. A timestamp needs the date, `T`, a
+   24-hour time (`HH:MM` or `HH:MM:SS`), and `Z` or a UTC offset through ±14:00.
+   The preview shows the supplied value alongside UTC at the same precision.
+   Unknown offsets (`-00:00`), fractions of a second and unzoned times
+   hold the row for inspection.
+   Either location can be missing. No position is inferred.
+3. Rows without a reference or traveler are rejected. Ambiguous or invalid
+   times, both times missing, or an arrival before departure on two zoned
+   readings hold the row. Hold any other doubtful row yourself. At least one
+   eligible row must remain. Each ready row starts unlinked. Choose a case
+   person only if you can verify the match. For cases with over 100 people
+   the pilot offers unlinked publication only.
+4. Check the choices, confirm the mapping and clocks, then **Publish manifest**.
+   The first publication saves all decisions together, including held and
+   rejected rows for inspection. Those rows cannot receive person links. A
+   retry reopens the saved result. A different submission cannot replace it.
+   Keep a correction as a separate original and review it separately.
+
+All case members can **View travel manifest** beside the source preview, even
+after archive. The reader verifies the bytes and checksum before showing
+results. The source cells, reviewer, current person links and reasons stay
+available together. A manifest lists reported plans. It cannot establish
+boarding or arrival. Person filters return the linked Document once, using
+its own collection date. A schedule creates no movement or attendance event.
+No external service receives the review. Normal processing and search settings
+for the original still apply.
+
+Use UTF-8 with an optional initial byte-order mark, comma separators and
+standard CSV quoting. A file may have up to 32 KiB and 25 data rows. A record
+may contain up to 2,048 characters including quotes and line ending. Limit each
+decoded cell to 160 characters, without ASCII control characters or embedded
+line breaks. A malformed file, unexpected header, blank row, wrong column
+count or exceeded limit stops the entire review. Keep the original for manual
+inspection. Reopen the review after a busy or interrupted read. With private
+R2 media, the review limits spooling to the retained byte count and allows
+five seconds for the remote read.
+
+### Manifest qualification
+
+The [manifest pilot](https://github.com/aaronspindler/pandect/issues/224)
+addresses the [itinerary question](https://github.com/aaronspindler/pandect/issues/301)
+for several travelers listed together. Compared with reading plain CSV, the
+[step-through review](https://gchq.github.io/stroom-docs/docs/quick-start-guide/process/#test-the-csv-splitter)
+puts a source value beside its interpretation. On the generated example, row
+2 retained the unknown destination and date-only departure. Its arrival read
+19:45 UTC on the previous day. Linking Mara left Marah unlinked on row 3.
+Row 4 remained ambiguous and row 5 lacked a traveler. Two rows qualified,
+one was held and one rejected. This qualifies only the fictional layout.
+No real carrier export or time saving was established.
+
+Defer relationship tables until a supplied example shows how reviewers
+distinguish endpoints, direction and unsupported labels. A shared traveler
+reference cannot supply those rules. No recurring workbook, JSON example or
+custom relation vocabulary was provided. Record a concrete question,
+authorized example and expected readings before adding those formats or
+[reusable mappings](https://github.com/aaronspindler/pandect/issues/230).
 
 ## Communications and retained call material
 
@@ -822,6 +900,8 @@ turns that selected that session, even when the message falls outside the
 selected range. Affected Cloudflare passages include notes, reviews and
 shared passages containing a removed message. Remaining messages can be
 indexed again without the deleted text when external services are enabled.
+Deleting a travel manifest Document removes its review and traveler links.
+Retained links block individual person deletion, including on archived CSVs.
 Source-document deletion also removes imported observations, calls, batches,
 staged rows, and source context, including archived derivatives. A direct message
 with a surviving export stays in evidence. If its primary source is deleted,

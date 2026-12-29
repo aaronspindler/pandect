@@ -56,6 +56,12 @@ a destination that supports those matches. The package records which
 messages were matched and who confirmed each match. See
 [case transfer limits](operations.md#case-transfer).
 
+A [travel manifest](evidence.md#travel-manifest-csv) needs a destination with
+the same supported profile. Both package formats retain its rows, decisions,
+reviewer and explicit person links. Verification compares every literal cell
+with the packaged CSV and checks interpretations and row eligibility before
+publication.
+
 On the destination, sign in to a verified account and choose **All cases →
 Import case**. Check the receiving hostname and upload limit. Upload the
 encrypted package (up to 4 GiB), then enter its recovery code. Ask the

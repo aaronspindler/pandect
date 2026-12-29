@@ -428,6 +428,8 @@ def validated_instances(graph):
                 MESSAGE_GROUP,
                 TEXT_MESSAGE,
                 "phone.communicationcontext",
+                "document.travelmanifest",
+                "document.travelerlink",
                 INSTAGRAM_SOURCE,
             }
         ).isdisjoint(records)
@@ -452,8 +454,19 @@ def validate_files(graph, open_file):
     from PIL import Image, UnidentifiedImageError
 
     from core.analysis.artifacts import MAX_ARTIFACT_BYTES, decode_artifact
+    from document.travel_manifest import MAX_BYTES, parse
 
     records = graph["records"]
+    for manifest in records.get("document.travelmanifest", ()):
+        file_id = graph_file_id("document.documentevidence", manifest["document_id"])
+        try:
+            with open_file(file_id) as handle:
+                rows = parse(handle.read(MAX_BYTES + 1))
+        except ValidationError:
+            raise GraphError("Unreadable travel manifest source.") from None
+        if [row["cells"] for row in rows] != [row["cells"] for row in manifest["rows"]]:
+            raise GraphError("Travel manifest rows differ from the retained CSV.")
+
     artifacts = records.get(ARTIFACT, ())
     if not artifacts:
         return

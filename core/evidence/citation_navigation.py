@@ -61,6 +61,7 @@ def citation_link(url, origin, case_id, label):
             "core:analysis:report",
             "core:analysis:sighting_detail",
             "core:chat:reply",
+            "core:evidence:travel_manifest",
             "core:evidence:chronology",
             "core:evidence:date_review",
             "core:important:list",

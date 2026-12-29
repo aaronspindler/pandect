@@ -52,6 +52,10 @@ FIELDS = {
         "is_archived archive_changed_at archive_changed_by_id file "
         "original_filename byte_size declared_content_type page_count"
     ),
+    "document.travelmanifest": (
+        "id case_id document_id source_sha256 profile rows reviewed_by_id created_at"
+    ),
+    "document.travelerlink": "id manifest_id source_row person_id",
     "image.imageevidence": (
         "id case_id uploaded_by_id created_at edited_at title description source "
         "source_url source_description collected_at sha256 submission_id "

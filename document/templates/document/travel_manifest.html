@@ -1,0 +1,78 @@
+{% extends 'ui/base.html' %}
+{% load history_actors %}
+{% block title %}Travel manifest · {{ document.title }}{% endblock %}
+{% block content %}
+<div class="page-content">
+  <a class="back-link" href="{{ original }}">Back to {{ document.title }}</a>
+  <header class="page-header">
+    <h1>{% if saved %}Travel manifest{% else %}Review travel manifest{% endif %}</h1>
+    <p>{{ document.original_filename }}{% if document.is_archived %} · Archived{% endif %} · {{ profile }}</p>
+    {% if entries %}
+      <p><strong>{{ included }} {% if saved %}published{% else %}ready{% endif %}</strong> · {{ held }} held · {{ rejected }} rejected</p>
+      {% if saved %}<p>Reviewed by {{ saved.reviewed_by|history_name:case }} on {{ saved.created_at|date:"j M Y, H:i:s T" }}</p>{% endif %}
+      <p>These are reported plans. A listing cannot establish boarding or arrival.</p>
+    {% endif %}
+  </header>
+  {% if problem %}
+    <p class="notice" role="alert">{{ problem }}</p>
+    <p>Use Reference, Traveler, From, To, Departure and Arrival in that order. Keep each traveler on a single line.</p>
+    <a class="record-link" href="{{ request.path }}">Check again</a>
+  {% else %}
+    {% if conflict %}<p class="notice" role="alert">{{ conflict }}</p>{% endif %}
+    {% if form %}
+      <p>Check the six columns in each row. Dates stay on their reported calendar day. Times with offsets also show UTC. Link a person only if you can verify the match.</p>
+      {% if large_roster %}<p class="notice">Person links are available for cases with up to 100 people. Publishing here will leave all travelers unlinked.</p>{% endif %}
+      <form method="post" novalidate>
+        {% csrf_token %}
+        {% include 'ui/components/form_errors.html' %}
+    {% endif %}
+    {% for entry in entries %}
+      <section class="content-section" aria-labelledby="row-{{ entry.number }}">
+        <h2 id="row-{{ entry.number }}" tabindex="-1">Row {{ entry.number }} · {{ entry.cells.1|default:"Missing traveler" }}</h2>
+        <p>Reference <bdi>{{ entry.cells.0|default:"missing" }}</bdi> · {{ entry.fields.2.value }} → {{ entry.fields.3.value }}</p>
+        <p>Departure <strong>{{ entry.cells.4|default:"not supplied" }}</strong> · Arrival <strong>{{ entry.cells.5|default:"not supplied" }}</strong></p>
+        <p><strong>{% if entry.choice %}Ready{% else %}{{ entry.status }}{% endif %}</strong> · {{ entry.reason }}</p>
+        {% if saved and entry.status == 'Included' %}
+          <p>{% if entry.person %}Linked by reviewer to <a class="record-link" href="{{ entry.person_url }}">{{ entry.person }}</a>{% else %}No person linked{% endif %}</p>
+        {% endif %}
+        <details{% if forloop.first and form %} open{% endif %}>
+          <summary>Inspect source cells for row {{ entry.number }}</summary>
+          <dl class="metadata-grid">
+            {% for field in entry.fields %}
+              <div id="row-{{ entry.number }}-column-{{ field.column }}" tabindex="-1">
+                <dt>Column {{ field.column }} · {{ field.label }}</dt>
+                <dd>{% if field.literal %}<bdi class="literal-cell">{{ field.literal }}</bdi>{% else %}<em>Empty cell</em>{% endif %}<br>
+                  {{ field.rule }} → <strong>{{ field.value }}</strong>
+                </dd>
+              </div>
+            {% endfor %}
+          </dl>
+        </details>
+        {% if entry.choice %}{% include 'ui/components/form_field.html' with field=entry.choice only %}{% endif %}
+        <nav class="actions" aria-label="Step from row {{ entry.number }}">
+          {% if not forloop.first %}<a class="record-link" href="#row-{{ entry.number|add:'-1' }}">Previous row</a>{% endif %}
+          {% if not forloop.last %}<a class="record-link" href="#row-{{ entry.number|add:'1' }}">Next row</a>{% endif %}
+        </nav>
+      </section>
+    {% endfor %}
+    {% if form %}
+      {% if included %}
+        <p>Publishing saves one fixed review of this CSV. Check each person link before you publish.</p>
+        {% include 'ui/components/form_field.html' with field=form.confirm only %}
+        <div class="form-actions">
+          <button type="submit" name="revision" value="{{ revision }}" class="button button-primary">Publish manifest</button>
+          <a class="record-link" href="{{ original }}">Cancel</a>
+        </div>
+      {% else %}
+        <p class="notice">No eligible rows. Keep this original and review a corrected CSV separately.</p>
+      {% endif %}
+      </form>
+    {% endif %}
+    <details>
+      <summary>Source and checksum</summary>
+      <p>{{ document.original_filename }} · Added by {{ document.uploaded_by|history_name:case }} on {{ document.created_at|date:"j M Y, H:i:s T" }}</p>
+      <p>SHA-256 <code>{{ document.sha256 }}</code></p>
+    </details>
+  {% endif %}
+</div>
+{% endblock %}

@@ -234,7 +234,12 @@ checksum for bounded previews and parser-backed analysis. Audio playback verifie
 the original in chunks and passes the seekable file to the isolated parser for
 format and duration inspection. `core.csv_import`
 shares bounded CSV reading and local timestamp resolution. Import format rules
-and error messages live with the phone and vehicle importers.
+and error messages live with the phone, vehicle and
+[travel manifest](evidence.md#travel-manifest-csv) importers. The document
+app reads at most 32 KiB and 25 traveler rows synchronously. It verifies the
+file outside the case lock, then checks the active source, current role and
+reviewed choices again during atomic publication. The case stores one
+versioned review per original, with separate, row-specific person links.
 Audio decoding uses pinned PyAV with bundled FFmpeg libraries inside this same
 boundary; no FFmpeg executable or separate service is required. See the
 [recording profiles and bounds](original-previews.md#recordings).

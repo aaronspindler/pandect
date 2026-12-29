@@ -158,7 +158,11 @@ Vehicle headers place **Add a location** and **Import vehicle locations** beside
   catalogue. **More** holds secondary actions, including archive or restore.
 - Suggest message imports for matching documents. Keep **Other imports**
   available for exports with unexpected names. Selecting a record still
-  requires reviewing its contents before publication.
+  requires reviewing its contents before publication. On active CSVs, **More**
+  also offers [travel manifest review](evidence.md#travel-manifest-csv).
+  Show the published review link beside the original for every case member.
+  Use native disclosures for source cells and in-page links to step between
+  adjacent rows without discarding choices.
 - Keep canonical readers and source downloads usable without JavaScript.
   Preview failure leaves metadata and download recovery available. See
   [original previews](original-previews.md) for format and page navigation.

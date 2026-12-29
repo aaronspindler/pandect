@@ -116,7 +116,7 @@ def _input_byte_limit(operation):
     return MAX_BYTES
 
 
-def read_source(source, *, maximum=None, operation=None):
+def read_source(source, *, maximum=None, operation=None, deadline=None):
     """Read retained bytes through case-scoped storage and verify their digest."""
     from django.conf import settings
 
@@ -139,7 +139,9 @@ def read_source(source, *, maximum=None, operation=None):
         raise AnalysisError("input_limit")
     expected = record.audio_sha256 if source.attachment is not None else record.sha256
     try:
-        with open_private_file(record, source.item.case_id) as stream:
+        with open_private_file(
+            record, source.item.case_id, deadline=deadline
+        ) as stream:
             content = stream.read(maximum + 1)
     except OSError:
         raise AnalysisError("source_unavailable") from None

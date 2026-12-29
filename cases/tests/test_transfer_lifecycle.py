@@ -160,6 +160,49 @@ class CaseTransferLifecycleTests(TransactionTestCase):
         self.source = Case.objects.get(pk=self.case_id)
         self._export()
 
+    def test_standard_transfer_preserves_manifest_decisions(self):
+        self._round_trip_manifest(MAGIC)
+
+    def test_large_transfer_preserves_manifest_decisions(self):
+        self._round_trip_manifest(LARGE_MAGIC)
+
+    def _round_trip_manifest(self, header):
+        from document.models import TravelerLink
+        from document.tests.test_travel_manifest import MANIFEST, decisions
+
+        roster = DocumentEvidence.objects.create(
+            case=self.source,
+            uploaded_by=self.source_editor,
+            title="Harbour roster",
+            file=SimpleUploadedFile("ferry.csv", MANIFEST),
+        )
+        person = Person.objects.create(case=self.source, first_name="Mara")
+        url = reverse("core:evidence:travel_manifest", args=[self.case_id, roster.pk])
+        self.client.force_login(self.source_editor)
+        data = decisions(self.client.get(url), person)
+        self.assertRedirects(self.client.post(url, data), url)
+        if header == LARGE_MAGIC:
+            with patch("cases.transfer_graph.MAX_MANIFEST", 1024):
+                export, code, package = self._export()
+        else:
+            export, code, package = self._export()
+        self._assert_package_header(package, code, header)
+        delete_case_record(self.source, self.case_id)
+        self.assertTrue(dispose_transfer(export.pk))
+        self._assert_fresh_attempt_can_import(package, code)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.client.force_login(self.importer)
+        response = self.client.get(url)
+        self.assertContains(response, "2 published")
+        self.assertContains(response, "2026-07-05T19:45Z")
+        self.assertContains(response, "Lee, Marah")
+        link = TravelerLink.objects.get()
+        self.assertEqual((link.source_row, link.person_id), (2, person.pk))
+        self.assertEqual(
+            link.manifest.reviewed_by.historical_attribution.label,
+            self.source_editor.username,
+        )
+
     @override_settings(
         PANDECT_CASE_TRANSFER_MAX_BYTES=524288,
         PANDECT_CASE_TRANSFER_STORAGE_BYTES=5 * 524288,

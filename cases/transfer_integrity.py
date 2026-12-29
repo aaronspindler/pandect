@@ -121,8 +121,31 @@ def check_relationships(instances, relationships):
     _check_originals(instances, relationships)
     _check_message_sources(instances, relationships)
     _check_vehicle_locations(instances)
+    _check_travel_manifests(instances, relationships)
     _check_saved_chats(instances)
     _check_saved_analysis(instances)
+
+
+def _check_travel_manifests(instances, relationships):
+    for label in ("document.travelmanifest", "document.travelerlink"):
+        for item in instances[label].values():
+            try:
+                item.clean()
+            except (
+                ValidationError,
+                ValueError,
+                TypeError,
+                AttributeError,
+                OverflowError,
+            ):
+                raise GraphError("Invalid travel manifest or person link.") from None
+            if label == "document.travelmanifest":
+                key = b"manifest" + item.document_id.bytes
+            else:
+                key = b"traveler" + item.manifest_id.bytes + bytes([item.source_row])
+            if key in relationships:
+                raise GraphError("Repeated manifest or person link.")
+            relationships[key] = b""
 
 
 def _check_instagram_pages(instances, relationships):

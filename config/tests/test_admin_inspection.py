@@ -122,6 +122,8 @@ class AdminInspectionTests(TestCase):
             "core.DeletionReview",  # Evidence confirmation
             "core.PendingFileDeletion",  # File cleanup command
             "core.TaskDelivery",  # Private worker diagnostics
+            "document.TravelManifest",  # Confirmed review on the source CSV
+            "document.TravelerLink",  # Explicit investigator links in the review
             "geo.TripAddressAssessment",  # Case trip map and Processing review
             "geo.TripAddressAssessmentSource",  # Trip address source attribution
             "geo.VehicleLocationGpsLink",  # miTrail CSV and trip source attribution
