@@ -49,7 +49,7 @@
 {% endif %}
 {% if retry_blocked and run.status != 'complete' and not focused_finding %}<p>{{ retry_blocked }}{% if run.external_processing and is_owner %} <a href="{% url 'cases:case_settings' case.pk %}">Case settings</a>{% endif %}</p>{% endif %}
 {% if source_review_changed and not focused_finding %}<p class="notice">An address estimate used by this run is no longer selected. This result retains the estimate used at the time.</p>{% endif %}
-{% if source_archived %}<p class="notice">A selected source is archived. Restore the evidence to view this result.</p>{% elif source_unavailable %}<p class="notice">A selected source is unavailable or changed. The result is withheld until its exact retained inputs can be verified.</p>{% endif %}
+{% if verification_message %}<p class="notice" role="status">{{ verification_message }}</p>{% elif source_archived %}<p class="notice">A selected source is archived. Restore the evidence to view this result.</p>{% elif source_unavailable %}<p class="notice">A selected source is unavailable or changed. The result is withheld until its exact retained inputs can be verified.</p>{% endif %}
 {% if run.status == 'complete' and not result and not source_unavailable %}<p class="notice">No result was saved for this run.</p>{% endif %}
 {% if result and older_identifier_rules %}
   <p class="notice">Earlier identifier rules could mistake coordinates for phone numbers, miss numbers beside dates or misread URLs.{% if can_edit and can_retry %} <a href="#run-again">Run again with current rules</a>.{% endif %}</p>

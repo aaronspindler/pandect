@@ -468,8 +468,37 @@ def _check_saved_chats(instances):
         check_count(row)
 
 
+def receipt_document(inputs):
+    """Every attempt cites one retained or subsequently removed document."""
+    from core.analysis.sources import source_id
+
+    if not isinstance(inputs, list) or len(inputs) != 1:
+        raise GraphError("A BagIt receipt requires one delivery.")
+    entry = inputs[0]
+    pk = record_uuid(entry.get("evidence_id"))
+    if (
+        entry["kind"] != "document"
+        or not isinstance(entry.get("sha256"), str)
+        or not HASH.fullmatch(entry["sha256"])
+        or entry["id"] != source_id({"kind": "document", "id": pk})
+        or any(
+            entry.get(key) is not None
+            for key in ("result_id", "attachment_id", "geocode_candidate", "review_id")
+        )
+    ):
+        raise GraphError("Invalid delivery citation.")
+    return pk
+
+
 def _check_saved_analysis(instances):
     for row in instances["core.analysisrun"].values():
+        if row.operation == "bagit_receipt":
+            if row.external_processing or "_execution" in row.parameters:
+                raise GraphError("Delivery receipts require local processing.")
+            pk = receipt_document(row.inputs)
+            documents = instances["document.documentevidence"]
+            if pk in documents and documents[pk].sha256 != row.inputs[0]["sha256"]:
+                raise GraphError("The delivery does not match its citation.")
         if (
             row.status in {"queued", "running"}
             or historical_fields(

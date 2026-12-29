@@ -13,16 +13,25 @@ from django.core.files.base import ContentFile
 from django.http import Http404
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from cases.models import CaseMembership
+from cases.permissions import get_case_for_verified_user
+from cases.transfer_archive import TransferError
+from cases.transfer_graph import capture
+from cases.transfer_large_records import DiskRecords
+from cases.transfer_records import GraphError, graph_file_id
+from cases.transfer_validation import validate, validate_files
+from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.errors import AnalysisError
-from core.analysis.retries import retry_analysis
+from core.analysis.retries import retry_analysis, start_failed_retries
 from core.analysis.services import cancel_run, start_run
 from core.analysis.worker import process_run
 from core.case_search.material import rows
 from core.evidence.retention import set_evidence_archive
 from core.models import AnalysisResult, AnalysisRun
 from core.parsers import run_parser
+from core.storage import open_private_file
 from core.tests.testing import EvidenceViewTestMixin
 from document.bagit_parser import parse
 from document.models import DocumentEvidence
@@ -475,14 +484,337 @@ class SavedReceiptTests(EvidenceViewTestMixin, TestCase):
         for url in self.urls(saved):
             self.assertEqual(self.client.get(url).status_code, 404)
 
+    def saved(self):
+        run = self.start(self.original)
+        self.assertEqual(process_run(run.pk), str(run.result.pk))
+        return run
+
+    def open_file(self, key):
+        self.assertEqual(
+            key, graph_file_id("document.documentevidence", self.original.pk)
+        )
+        return BytesIO(self.raw)
+
+    def test_review_and_download_recheck_access_after_success_and_failure(self):
+        saved = self.saved()
+        self.login("viewer")
+        viewer = self.users["viewer"]
+        reader = self.url("detail", self.original, "document")
+
+        def revoke(*args, **kwargs):
+            CaseMembership.objects.filter(case=self.case, user=viewer).delete()
+            if fail:
+                raise OSError
+            return open_private_file(*args, **kwargs)
+
+        for url in (*self.urls(saved), reader):
+            for fail in (False, True):
+                with (
+                    self.subTest(url=url, fail=fail),
+                    patch("core.storage.open_private_file", side_effect=revoke),
+                ):
+                    response = self.client.get(url)
+                    self.assertEqual(response.status_code, 404)
+                    self.assertNotIn(b"First office", response.content)
+                CaseMembership.objects.create(
+                    case=self.case, user=viewer, role="viewer"
+                )
+
+    def test_disabling_the_editor_during_final_verification_blocks_publication(self):
+        run = self.start(self.original)
+        actor = self.users["editor"]
+        reads = []
+
+        def deactivate(record, case_id, **kwargs):
+            reads.append((record.pk, kwargs.get("deadline")))
+            if len(reads) == 2:
+                actor.is_active = False
+                actor.save(update_fields=["is_active"])
+            return open_private_file(record, case_id, **kwargs)
+
+        with patch("core.storage.open_private_file", side_effect=deactivate):
+            self.assertEqual(process_run(run.pk), "access_removed")
+        self.assertFalse(AnalysisResult.objects.exists())
+        self.assertIsNotNone(reads[-1][1])
+        self.assertEqual(len(reads), 2)
+
+    def test_retry_and_report_recheck_active_sources_after_read(self):
+        saved = self.saved()
+        self.login("owner")
+        actor = self.users["editor"]
+
+        def archive(record, case_id, **kwargs):
+            if record.pk == self.original.pk:
+                set_evidence_archive(
+                    self.case.owner, case_id, "document", record.pk, archived=True
+                )
+            return open_private_file(record, case_id, **kwargs)
+
+        for url in self.urls(saved):
+            with (
+                self.subTest(url=url),
+                patch("core.storage.open_private_file", side_effect=archive),
+            ):
+                self.assertNotIn(b"First office", self.client.get(url).content)
+            set_evidence_archive(
+                self.case.owner,
+                self.case.pk,
+                "document",
+                self.original.pk,
+                archived=False,
+            )
+
+        def revoke(*args, **kwargs):
+            CaseMembership.objects.filter(case=self.case, user=actor).delete()
+            return open_private_file(*args, **kwargs)
+
+        with (
+            patch("core.storage.open_private_file", side_effect=revoke),
+            self.assertRaises(Http404),
+        ):
+            retry_analysis(actor, self.case.pk, saved.pk)
+        self.assertFalse(AnalysisRun.objects.filter(previous_run=saved).exists())
+
+    def test_only_bounded_checks_run_on_interactive_review_and_retry(self):
+        saved = self.saved()
+        self.login("owner")
+        detail, download = self.urls(saved)
+        with (
+            patch("core.analysis.source_resolution.original_exists") as exists,
+            patch("core.storage.open_private_file", wraps=open_private_file) as opened,
+        ):
+            with patch("document.analysis.bagit.reserve_request", return_value=False):
+                for url in (detail, download):
+                    response = self.client.get(url)
+                    self.assertContains(
+                        response, "Try again in a minute", status_code=429
+                    )
+                    self.assertEqual(response["Retry-After"], "60")
+                    self.assertNotIn(b"First office", response.content)
+                self.assertEqual(
+                    retry_analysis(self.case.owner, self.case.pk, saved.pk)[2],
+                    "original_review_rate_limit",
+                )
+            with patch(
+                "document.analysis.bagit.preview_slot",
+                side_effect=AnalysisError("preview_busy"),
+            ):
+                for url in (detail, download):
+                    self.assertContains(
+                        self.client.get(url), "Try again shortly", status_code=503
+                    )
+            opened.assert_not_called()
+            self.assertFalse(AnalysisRun.objects.filter(previous_run=saved).exists())
+            for url in (detail, download):
+                opened.reset_mock()
+                self.assertEqual(self.client.get(url).status_code, 200)
+                (first,) = opened.call_args_list
+                self.assertIsNotNone(first.kwargs["deadline"])
+            opened.reset_mock()
+            retry, created, error = retry_analysis(
+                self.case.owner, self.case.pk, saved.pk
+            )
+            self.assertTrue(created, error)
+            self.assertEqual(retry.inputs, saved.inputs)
+            self.assertEqual(opened.call_count, len(saved.inputs))
+            exists.assert_not_called()
+
+    def test_archive_between_verification_and_retry_lock_prevents_dispatch(self):
+        saved = self.saved()
+
+        def archive(*args, **kwargs):
+            set_evidence_archive(
+                self.case.owner,
+                self.case.pk,
+                "document",
+                self.original.pk,
+                archived=True,
+            )
+            return get_case_for_verified_user(*args, **kwargs)
+
+        with patch(
+            "core.analysis.retries.get_case_for_verified_user", side_effect=archive
+        ):
+            self.assertEqual(
+                retry_analysis(self.case.owner, self.case.pk, saved.pk)[2],
+                "source_archived",
+            )
+        self.assertFalse(AnalysisRun.objects.filter(previous_run=saved).exists())
+
+    def test_failed_page_checks_pins_without_storage_and_worker_checks_bytes(self):
+        saved = self.start(self.original)
+        changed = self.start(self.original)
+        AnalysisRun.objects.filter(pk__in=[saved.pk, changed.pk]).update(
+            status="failed", finished_at=timezone.now()
+        )
+        changed.inputs[0]["sha256"] = "0" * 64
+        AnalysisRun.objects.filter(pk=changed.pk).update(inputs=changed.inputs)
+        batch, _ = start_failed_retries(
+            self.users["editor"],
+            self.case.pk,
+            submission_id=uuid4(),
+            after_batch_id=None,
+        )
+        with (
+            patch("core.analysis.source_resolution.original_exists") as exists,
+            patch("core.storage.open_private_file", wraps=open_private_file) as opened,
+        ):
+            self.assertEqual(prepare_case_analysis_batch(batch.pk), "complete")
+            self.assertEqual((exists.call_count, opened.call_count), (0, 0))
+        batch.refresh_from_db()
+        self.assertEqual((batch.queued_runs, batch.unavailable_sources), (1, 1))
+        self.assertFalse(AnalysisRun.objects.filter(previous_run=changed).exists())
+        retry = AnalysisRun.objects.get(previous_run=saved)
+        self.assertEqual(retry.inputs, saved.inputs)
+        with patch("core.storage.open_private_file", return_value=BytesIO(b"changed")):
+            self.assertEqual(process_run(retry.pk), "source_changed")
+        self.assertFalse(AnalysisResult.objects.exists())
+
+    def test_uuid_spelling_preserves_receipt_retry_and_transfer(self):
+        expected = self.saved().inputs
+        for spelling in (self.original.pk.hex, str(self.original.pk).upper()):
+            with self.subTest(spelling=spelling):
+                run, _ = start_run(
+                    self.users["editor"],
+                    self.case.pk,
+                    "bagit_receipt",
+                    [{"kind": "document", "id": spelling}],
+                )
+                self.assertEqual(process_run(run.pk), str(run.result.pk))
+                graph, _ = capture(self.case)
+                validate_files(graph, self.open_file)
+                self.assertEqual(run.inputs, expected)
+                retry, created, error = retry_analysis(
+                    self.case.owner, self.case.pk, run.pk
+                )
+                self.assertTrue(created, error)
+                self.assertEqual(retry.inputs, expected)
+                self.assertEqual(process_run(retry.pk), str(retry.result.pk))
+
+    def test_rejects_geocode_candidate_before_opening_delivery(self):
+        choice = {
+            "kind": "document",
+            "id": str(self.original.pk),
+            "geocode_candidate": 0,
+        }
+        with (
+            patch("core.analysis.source_resolution.original_exists") as probe,
+            self.assertRaises(ValidationError),
+        ):
+            start_run(self.users["editor"], self.case.pk, "bagit_receipt", [choice])
+        probe.assert_not_called()
+        self.assertFalse(AnalysisRun.objects.exists())
+
+    def test_import_requires_one_original_snapshot_even_on_failed_receipts(self):
+        failed = self.start(self.original)
+        AnalysisRun.objects.filter(pk=failed.pk).update(
+            status="failed", error_code="parser_timeout", finished_at=timezone.now()
+        )
+        graph, _ = capture(self.case)
+        validate(graph)
+        (run,) = graph["records"]["core.analysisrun"]
+        (original,) = run["inputs"]
+        for inputs in (
+            [],
+            [original | {"geocode_candidate": 0}],
+            [original | {"id": str(uuid4())}],
+            [original | {"sha256": "f" * 64}],
+        ):
+            run["inputs"] = inputs
+            with self.subTest(inputs=inputs), self.assertRaises(GraphError):
+                validate(graph)
+
+        DocumentEvidence.objects.filter(pk=self.original.pk).delete()
+        unavailable, _ = capture(self.case)
+        validate(unavailable)
+        validate_files(unavailable, lambda key: self.fail("Missing source"))
+
+    def test_import_rejects_provider_claims_for_local_runs_even_without_results(self):
+        self.saved()
+        failed = self.start(self.original)
+        AnalysisRun.objects.filter(pk=failed.pk).update(
+            status="failed", error_code="parser_timeout", finished_at=timezone.now()
+        )
+        graph, _ = capture(self.case)
+        validate(graph)
+        execution = {"location": "external", "model": "Example"}
+        for run in graph["records"]["core.analysisrun"]:
+            for key, value in (
+                ("parameters", {"_execution": execution}),
+                ("external_processing", True),
+            ):
+                original = run[key]
+                run[key] = value
+                with (
+                    self.subTest(status=run["status"], field=key),
+                    self.assertRaises(GraphError),
+                ):
+                    validate(graph)
+                run[key] = original
+        (result,) = graph["records"]["core.analysisresult"]
+        result["provenance"]["execution"] = execution
+        with self.assertRaises(GraphError):
+            validate_files(graph, self.open_file)
+
+    def test_import_replays_manifest_status_and_member_against_the_retained_zip(self):
+        self.saved()
+        graph, _ = capture(self.case)
+        validate_files(graph, self.open_file)
+        (result,) = graph["records"]["core.analysisresult"]
+        data = result["data"]
+        entry = next(item for item in data["items"] if item.get("text") == INVOICE)
+        for row, key, replacement in (
+            (entry, "label", "Changed"),
+            (entry["anchors"][0], "member", "Delivery/data/other"),
+            (entry["anchors"][0], "line", 2),
+            (data["manifests"], PAYLOAD, "changed"),
+            (data["items"][0]["values"], "Reported source", "Other office"),
+            (entry["values"], "Expected SHA-256", "a" * 64),
+            (result["provenance"], "method_version", "2"),
+        ):
+            saved = row[key]
+            row[key] = replacement
+            with self.subTest(key=key), self.assertRaises(GraphError):
+                validate_files(graph, self.open_file)
+            row[key] = saved
+        with self.assertRaises(GraphError):
+            validate_files(graph, lambda key: BytesIO(self.raw[:-1] + b"X"))
+
+    def test_import_preserves_the_reported_source_across_edits_and_repeated_runs(self):
+        first = self.saved()
+        self.saved()
+        self.original.source = "Corrected office"
+        self.original.save(update_fields=["source"])
+        set_evidence_archive(
+            self.case.owner, self.case.pk, "document", self.original.pk, archived=True
+        )
+        graph, _ = capture(self.case)
+        with patch("document.analysis.bagit.run_parser", wraps=run_parser) as parser:
+            validate_files(graph, self.open_file)
+            parser.assert_called_once()
+        self.assertEqual(first.result.provenance["reported_source"], "First office")
+        with DiskRecords.open(16 * 1024**2) as records:
+            large, _ = capture(self.case, records=records)
+            validate_files(large, self.open_file)
+        for name in ("MAX_RECEIPT_FILES", "MAX_RECEIPT_BYTES", "RECEIPT_SECONDS"):
+            with (
+                self.subTest(name=name),
+                patch("cases.transfer_validation." + name, 0),
+                self.assertRaises(TransferError) as raised,
+            ):
+                validate_files(graph, self.open_file)
+            self.assertEqual(raised.exception.code, "receipt_limit")
+        graph["records"]["document.documentevidence"] = []
+        validate_files(
+            graph, lambda key: self.fail("A missing source stays unavailable")
+        )
+
     def test_storage_change_and_archive_withhold_receipts(self):
         saved = self.start(self.original)
         process_run(saved.pk)
         interrupted = self.start(self.original)
         self.login("viewer")
         detail, export = self.urls(saved)
-
-        from core.storage import open_private_file
 
         changed = False
 

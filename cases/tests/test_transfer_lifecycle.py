@@ -26,6 +26,8 @@ from cases.transfer_large_archive import LARGE_MAGIC
 from cases.transfer_large_records import MAX_INDEX_BYTES
 from cases.transfer_storage import exclusive_writer, original_path, workspace
 from cases.transfer_tasks import dispose_transfer, run_case_transfer
+from core.analysis.services import start_run
+from core.analysis.worker import process_run
 from core.models import AnalysisRun
 from document.models import DocumentEvidence
 from people.models import Person
@@ -151,6 +153,55 @@ class CaseTransferLifecycleTests(TransactionTestCase):
             package.seek(0)
             with decrypted_package(package, code, transfer.upload_limit()) as plain:
                 self.assertEqual(plain.readline(), expected)
+
+    def test_standard_package_preserves_verified_bagit_receipt(self):
+        self._round_trip_receipt(MAGIC)
+
+    def test_large_package_preserves_verified_bagit_receipt(self):
+        self._round_trip_receipt(LARGE_MAGIC)
+
+    def _round_trip_receipt(self, format_header):
+        from document.tests.test_bagit import INVOICE, delivery, package
+
+        files = delivery()
+        files[INVOICE] = b"CAD 480\n"
+        original = DocumentEvidence.objects.create(
+            case=self.source,
+            uploaded_by=self.source_editor,
+            title="Supplier delivery",
+            source="First office",
+            file=SimpleUploadedFile("delivery.zip", package(files, root="Delivery/")),
+        )
+        run, _ = start_run(
+            self.source_editor,
+            self.case_id,
+            "bagit_receipt",
+            [{"kind": "document", "id": str(original.pk)}],
+        )
+        self.assertEqual(process_run(run.pk), str(run.result.pk))
+        saved = run.result.data
+        original.source = "Updated office"
+        original.save(update_fields=["source"])
+        if format_header == LARGE_MAGIC:
+            with patch("cases.transfer_graph.MAX_MANIFEST", 1024):
+                export, code, ciphertext = self._export()
+        else:
+            export, code, ciphertext = self._export()
+        self._assert_package_header(ciphertext, code, format_header)
+        delete_case_record(self.source, self.case_id)
+        self.assertTrue(dispose_transfer(export.pk))
+        self._assert_fresh_attempt_can_import(ciphertext, code)
+        restored = AnalysisRun.objects.get(case_id=self.case_id, pk=run.pk).result
+        self.assertEqual(restored.data, saved)
+        self.assertEqual(restored.provenance["reported_source"], "First office")
+        self.assertEqual(
+            DocumentEvidence.objects.get(pk=original.pk).source, "Updated office"
+        )
+        self.assertEqual(restored.data["items"][1]["label"], "Changed")
+        self.assertEqual(
+            restored.data["items"][1]["anchors"][0]["member"], "Delivery/" + INVOICE
+        )
+        self.assertFalse(restored.findings.exists())
 
     def test_restoring_to_same_owner_allows_encrypted_reexport(self):
         _, code, ciphertext = self._export()

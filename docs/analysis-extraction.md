@@ -83,6 +83,18 @@ chat context. Coverage is limited to this delivery at the time of the check.
 The receipt stays with the case under its ordinary retention rules. No
 provider account, quota, fee or additional configuration is required.
 
+The worker verifies the ZIP again before taking the case lock, allowing
+45 seconds. Under the lock it rechecks the editor, active original and run
+status before saving. **Retry eligible failed checks** compares the active
+records and saved checksums before queueing. Workers check the bytes.
+
+Opening, downloading or retrying a saved receipt uses one preview slot
+and allows five seconds for one checksum pass. These requests never unpack
+the ZIP. Each minute Pandect allows 36 receipt checks per account, 72 per
+case and 144 per installation. If verification is busy, try again shortly.
+After a rate limit, wait one minute. [Case import](cases.md#transfer-a-case)
+recomputes the receipt against the delivered bytes.
+
 The [synthetic controls](../document/tests/test_bagit.py) use two files.
 In both versions, the [Library of Congress validator 1.9.0](https://pypi.org/project/bagit/1.9.0/)
 in full mode, independent line-by-line reconciliation and Pandect found a

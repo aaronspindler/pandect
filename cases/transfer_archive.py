@@ -28,6 +28,10 @@ class TransferError(ValueError):
     messages = {
         "disabled": "Case transfer is unavailable on this installation.",
         "limit": "This transfer exceeds an installation limit.",
+        "receipt_limit": (
+            "The BagIt receipts exceed the import verification limit. "
+            "Keep the case and package. Check the supported import limits."
+        ),
         "metadata_limit": "Case metadata exceeds the case package limit.",
         "record_limit": "The case contains too many records for a case package.",
         "file_limit": f"The case exceeds the {MAX_FILES:,}-file package limit.",

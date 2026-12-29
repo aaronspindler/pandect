@@ -3,6 +3,9 @@
 from collections import OrderedDict
 from contextlib import nullcontext
 from datetime import datetime
+from hashlib import sha256
+from time import monotonic
+from types import SimpleNamespace
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -10,11 +13,12 @@ from django.utils.functional import SimpleLazyObject
 from django.utils.timezone import is_naive
 
 from core.analysis.errors import AnalysisError
+from core.storage import canonical_bytes
 
 from .transfer_archive import MAX_FILES, MAX_MANIFEST, MAX_RECORDS, TransferError
 from .transfer_attribution import actor_records
 from .transfer_graph_schema import FIELDS
-from .transfer_integrity import check_relationships, check_sherlock
+from .transfer_integrity import check_relationships, check_sherlock, receipt_document
 from .transfer_large_archive import MAX_LARGE_RECORDS
 from .transfer_large_records import DiskRecords
 from .transfer_records import (
@@ -38,6 +42,9 @@ from .transfer_records import (
 from .transfer_references import missing_references, reference_list
 
 RELATED_RECORD_CACHE_BYTES = 2 * MAX_MANIFEST
+MAX_RECEIPT_FILES = 128
+MAX_RECEIPT_BYTES = 256 * 1024**2
+RECEIPT_SECONDS = 45
 
 
 def validate_data(value, depth=0):
@@ -444,8 +451,85 @@ def validate(graph):
     return graph
 
 
+def _receipt_source(run, result, documents):
+    """Require the original acquisition, not a second delivery of the same bytes."""
+    from core.analysis.sources import Source
+    from document.analysis.bagit import VERSION, delivery_problem
+
+    inputs = run["inputs"]
+    reported = result["provenance"].get("reported_source")
+    provenance = {
+        "operation": "bagit_receipt",
+        "source_inputs": inputs,
+        "method_version": VERSION,
+        "external_processing": False,
+        "reported_source": reported,
+    }
+    if (
+        run["method_version"] != VERSION
+        or not isinstance(reported, str)
+        or len(reported) > 255
+        or canonical_bytes(result["provenance"]) != canonical_bytes(provenance)
+        or run["status"] != result["data"]["outcome"]
+    ):
+        raise GraphError("Invalid delivery history in case package.")
+    pk = receipt_document(inputs)
+    entry = inputs[0]
+    original = documents.get(str(pk))
+    if original is None:
+        return None  # Deleted deliveries leave their receipts unavailable.
+    item = SimpleNamespace(**original)
+    if entry["sha256"] != item.sha256 or delivery_problem(item):
+        raise GraphError("The delivery does not match its citation.")
+    # Source is editable metadata. An older receipt retains its own assertion.
+    item.source = reported
+    return Source(entry["id"], "document", item)
+
+
+def _check_receipts(records, runs, results, open_file):
+    """Compare every receipt with a bounded local replay of its staged ZIP."""
+    from document.analysis.bagit import build_receipt
+
+    documents = records.get("document.documentevidence", {})
+    if not isinstance(records, DiskRecords):
+        documents = {row["id"]: row for row in documents}
+    verified = {}
+    total = 0
+    remaining = RECEIPT_SECONDS
+    for result in results:
+        run = runs.get(result["run_id"])
+        if run["operation"] != "bagit_receipt":
+            continue
+        started = monotonic()
+        source = _receipt_source(run, result, documents)
+        if source is not None:
+            item = source.item
+            key = (source.id, item.source)
+            if key not in verified:
+                total += item.byte_size
+                if (
+                    len(verified) >= MAX_RECEIPT_FILES
+                    or total > MAX_RECEIPT_BYTES
+                    or monotonic() - started >= remaining
+                ):
+                    raise TransferError("receipt_limit")
+                with open_file(item.file) as handle:
+                    raw = handle.read(item.byte_size + 1)
+                if len(raw) != item.byte_size or sha256(raw).hexdigest() != item.sha256:
+                    raise GraphError("The delivery does not match its citation.")
+                if monotonic() - started >= remaining:
+                    raise TransferError("receipt_limit")
+                expected = build_receipt(source, raw, item.sha256)
+                verified[key] = sha256(canonical_bytes(expected)).digest()
+            if sha256(canonical_bytes(result["data"])).digest() != verified[key]:
+                raise GraphError("The receipt does not match its delivery.")
+        remaining -= monotonic() - started
+        if remaining <= 0:
+            raise TransferError("receipt_limit")
+
+
 def validate_files(graph, open_file):
-    """Validate profiles of opaque retained artifacts after archive byte checks."""
+    """Verify receipts and retained artifacts after archive byte checks."""
     import base64
     from io import BytesIO
 
@@ -455,12 +539,23 @@ def validate_files(graph, open_file):
 
     records = graph["records"]
     artifacts = records.get(ARTIFACT, ())
-    if not artifacts:
+    runs = records.get("core.analysisrun", ())
+    receipts = any(run["operation"] == "bagit_receipt" for run in runs)
+    if not artifacts and not receipts:
         return
-    runs = records["core.analysisrun"]
-    results = records["core.analysisresult"]
+    results = records.get("core.analysisresult", ())
     if not isinstance(records, DiskRecords):
         runs = {row["id"]: row for row in runs}
+    if receipts:
+        try:
+            _check_receipts(records, runs, results, open_file)
+        except GraphError, TransferError:
+            raise
+        except AnalysisError, AttributeError, KeyError, OSError, TypeError, ValueError:
+            raise GraphError("Cannot verify the delivery receipt.") from None
+    if not artifacts:
+        return
+    if not isinstance(records, DiskRecords):
         results = {row["id"]: row for row in results}
 
     for artifact in artifacts:

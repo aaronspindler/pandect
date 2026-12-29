@@ -169,6 +169,8 @@ continuous timestamps from zero.
 Every route requires a verified, currently authorized case member. Viewers may
 inspect archived originals. Call playback checks the attachment's exact case and
 parent. Preview and playback requests verify file size and SHA-256 before parsing.
+Document previews recheck the verified account, current case access and
+original identity after the queue wait and before returning, including on error.
 Responses use private/no-store and `nosniff` and omit storage paths.
 The Linux release image requires Landlock ABI 3 or later (Linux 6.2 or newer
 with Landlock enabled) and libseccomp for file decoding. The child can read

@@ -34,9 +34,13 @@ from core.analysis.operations import (
 from core.analysis.published import PASSAGE_OPERATIONS
 from core.analysis.result_validation import validate_output
 from core.analysis.services import FINISHED
-from core.analysis.source_resolution import resolve_processing_inputs
+from core.analysis.source_resolution import (
+    resolve_processing_inputs,
+    resolve_review_inputs,
+)
 from core.analysis.transcripts import follow_up_transcription, transcript_group
 from core.models import AnalysisArtifact, AnalysisResult, AnalysisRun, ExtractedPassage
+from document.analysis import bagit
 from geo.analysis.external.geocoding import GeocodingError
 from text.analysis.attributed_sources import verify_membership, writing_scope
 from text.analysis.writing_runs import WRITING_SEARCHES, analyze_writing
@@ -94,6 +98,8 @@ def authorize_run(run, *, lock=False, check_sources=True):
     if check_sources:
         if scope := writing_scope(run.operation, run.parameters):
             verify_membership(case, scope, run.inputs)
+        elif lock and run.operation == "bagit_receipt":
+            resolve_review_inputs(run, case)
         else:
             resolve_processing_inputs(run, case)
     return case
@@ -254,15 +260,18 @@ def _publish_result(
         activity = CaseActivity.objects.filter(case_id=run.case_id)
         writing_revision = activity.values_list("evidence", "people").get()
         verify_membership(case, writing, run.inputs)
-    from core.storage import retain_uploaded_originals, verify_file_contents
+    from core.storage import retain_uploaded_originals
 
+    if run.operation == "bagit_receipt":
+        # Check slow storage before locking. Reload the actor and active snapshots
+        # under the lock so a concurrent revocation prevents publication.
+        _authorize_run(run)
+        bagit.verify_originals(sources)
     with retain_uploaded_originals() as originals:
         case = authorize_run(run, lock=True, check_sources=not writing)
         current = AnalysisRun.objects.select_for_update().get(pk=run.pk)
         if current.status != "running":
             return current.status
-        if run.operation == "bagit_receipt":
-            verify_file_contents(sources[0].item, case.pk)
         if writing:
             # Every evidence write advances this row in the same transaction.
             # Lock it only for publication, after the streaming byte checks.
@@ -298,6 +307,11 @@ def _publish_result(
                 "operation": run.operation,
                 "external_processing": run.external_processing,
                 "source_inputs": run.inputs,
+                **(
+                    {"reported_source": sources[0].item.source}
+                    if run.operation == "bagit_receipt"
+                    else {}
+                ),
                 **({"execution": execution} if execution is not None else {}),
                 **(
                     {

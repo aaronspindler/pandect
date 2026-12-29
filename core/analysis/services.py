@@ -208,6 +208,9 @@ def start_run(
             existing = submissions.first()
     else:
         check_operation_source_limits(case, operation, parameters, selections)
+        if operation == "bagit_receipt":
+            (delivery,) = selections
+            selections = [delivery | {"id": selection_uuid(delivery["id"])}]
         snapshots = snapshot_source_references(
             case,
             selections,
@@ -236,6 +239,10 @@ def start_run(
         and (previous_run.operation != operation or previous_run.inputs != snapshots)
     ):
         raise AnalysisError("source_changed")
+    if operation == "bagit_receipt" and previous_run and prepared:
+        # A failed-checks page holds the case lock. Verify active snapshots
+        # here and let each worker read its files outside the transaction.
+        cache = SourceResolutionCache(case, active_only=True, check_files=False)
     run = AnalysisRun(
         case=case,
         requested_by=actor,

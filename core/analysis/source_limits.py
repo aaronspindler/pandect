@@ -95,6 +95,7 @@ def check_operation_source_limits(case, operation, parameters, selections):
         or selections[0]["kind"] != "document"
         or selections[0].get("result_id")
         or selections[0].get("attachment_id")
+        or selections[0].get("geocode_candidate") is not None
     ):
         raise ValidationError("Choose one original BagIt ZIP document.")
     if operation == "qr_codes" and (

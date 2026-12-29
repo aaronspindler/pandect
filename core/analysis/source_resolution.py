@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.http import Http404
 
+from cases.permissions import get_case_for_verified_user
 from core.analysis.batch_progress import preparation_error_code
 from core.analysis.dependencies import validate_references
 from core.analysis.errors import AnalysisError
@@ -19,7 +20,8 @@ from core.evidence.queries import active_at_cutoff, scoped_evidence, text_sha256
 from core.evidence.source_clocks import message_event_clock
 from core.evidence.types import CALL_KINDS, KINDS
 from core.models import AnalysisResult
-from core.storage import original_exists, private_file, verify_file_contents
+from core.storage import original_exists, private_file
+from document.analysis import bagit
 from phone.models import CallEvidenceAttachment
 
 
@@ -143,6 +145,11 @@ class SourceResolutionCache:
             raise Http404("Source not found.")
         return item, attachment
 
+    def remember_verified_file(self, record):
+        """Remember only the exact storage key, never the earlier database row."""
+        original = private_file(record, self.case.pk)
+        self.file_availability[id(original.storage), original.name] = True
+
     def require_file(self, record, *, check_storage=True):
         if not getattr(record, "file", None):
             return
@@ -224,6 +231,11 @@ def resolve_inputs(
         cache=cache,
         check_transcripts=run.operation == "recording_comparison",
     )
+    if run.operation == "bagit_receipt" and cache.with_content:
+        if problem := bagit.delivery_problem(sources[0].item):
+            if run._state.adding:
+                raise ValidationError(problem)
+            raise AnalysisError("unsupported_bagit_delivery")
     if run.operation == "document_comparison" and cache.with_content:
         from document.analysis.comparison import validate_selection
 
@@ -233,18 +245,6 @@ def resolve_inputs(
             if run._state.adding:
                 raise
             raise AnalysisError(preparation_error_code(error)) from error
-    if run.operation == "bagit_receipt" and cache.with_content:
-        from document.analysis.bagit import delivery_problem
-
-        if problem := delivery_problem(sources[0].item):
-            if run._state.adding:
-                raise ValidationError(problem)
-            raise AnalysisError("unsupported_bagit_delivery")
-        if (run._state.adding and run.previous_run_id) or run.status in {
-            "complete",
-            "partial",
-        }:
-            verify_file_contents(sources[0].item, case.pk)
     if run.operation == "content_events" and cache.with_content:
         _check_claim_extractions(case, sources, cache.prior_results)
     if run.operation in PAIR_MESSAGE_OPERATIONS and any(
@@ -263,7 +263,7 @@ def resolve_inputs(
         from phone.saved_summary_ranges import checked_session_range
 
         checked_session_range(case, run, sources)
-    if run.operation == "claim_comparison" and any(
+    if run.operation in {"claim_comparison", "bagit_receipt"} and any(
         source.item.is_archived for source in sources
     ):
         raise AnalysisError("source_archived")
@@ -290,6 +290,29 @@ def resolve_active_inputs(
         cache=SourceResolutionCache(case, active_only=True),
         material_checked=material_checked,
     )
+
+
+def resolve_review_inputs(run, case):
+    """These reviews open the files under a shared budget, without a probe."""
+    if run.operation != "bagit_receipt":
+        return resolve_active_inputs(run, case, require_current_review=False)
+    return resolve_inputs(
+        run,
+        case,
+        cache=SourceResolutionCache(case, active_only=True, check_files=False),
+    )
+
+
+def verified_review_sources(actor_id, run, sources):
+    """Check the originals once per interactive report, outside the case lock."""
+    if run.operation != "bagit_receipt":
+        return sources
+    try:
+        bagit.verify_originals(sources, actor_id=actor_id)
+    finally:
+        # A failed read can still return a page with recovery guidance.
+        case = get_case_for_verified_user(actor_id, run.case_id)
+    return resolve_review_inputs(run, case)
 
 
 def resolve_processing_inputs(run, case, *, material_checked=False, cache=None):

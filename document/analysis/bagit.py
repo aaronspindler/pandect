@@ -1,13 +1,18 @@
 """A local receipt for one retained ZIP. Never promote members to evidence."""
 
 from collections import Counter
+from contextlib import nullcontext
+from datetime import timedelta
+from time import monotonic
 
 from django.conf import settings
 
 from core.analysis.errors import AnalysisError
 from core.analysis.sources import output, source_item
 from core.parser_contract import MAX_BYTES
-from core.parsers import read_source, run_parser
+from core.parsers import preview_slot, read_source, run_parser
+from core.storage import verify_file_contents
+from core.usage_budget import reserve_request
 from document.bagit_parser import PAYLOAD, TAGS
 
 VERSION = "1"
@@ -22,9 +27,31 @@ def delivery_problem(item):
     return ""
 
 
+def verify_originals(sources, *, actor_id=None):
+    """One deadline per selection. Interactive checks also share a preview slot."""
+    (source,) = sources
+    case_id = source.item.case_id
+    if actor_id is not None and not reserve_request(
+        "receipt-checks",
+        actor_id,
+        case_id,
+        installation_limit=144,
+        account_limit=36,
+        case_limit=72,
+        window=timedelta(minutes=1),
+    ):
+        raise AnalysisError("original_review_rate_limit")
+    with preview_slot(actor_id, case_id) if actor_id is not None else nullcontext():
+        deadline = monotonic() + (5 if actor_id is not None else 45)
+        verify_file_contents(source.item, case_id, deadline=deadline)
+
+
 def verify(sources, parameters):
     (source,) = sources
-    content, checksum = read_source(source)
+    return build_receipt(source, *read_source(source))
+
+
+def build_receipt(source, content, checksum):
     try:
         receipt = run_parser("bagit_receipt", content)
     except AnalysisError as error:

@@ -97,6 +97,22 @@ For imported call history, transfer verifies that retained calls match
 published CSV rows and any saved investigator links match the call parties.
 For screenshot messages, it verifies the sent-time source checksum when the
 original is included, including archived originals.
+For [BagIt receipts](analysis-extraction.md#check-a-bagit-delivery), the
+destination rechecks each retained ZIP, including archived originals.
+It verifies the manifests, status, checksums, file totals and member links.
+Each attempt, including a failed check, must cite one original document
+and record local processing. The reported source stays as recorded at
+the time of the check, even if someone later edits the document’s source.
+The ZIP cannot authenticate that label. Missing originals keep their
+receipts unavailable.
+
+Repeated receipts for one acquisition and reported source share a check
+during import. Allow up to 128 ZIP reads and 256 MiB per package, with 45
+seconds of verification checked between reads and results. If the data
+disagrees or a limit stops import, keep the original case and package.
+Check the receiving installation’s limits and supported delivery profile
+before trying again.
+
 Saved writing comparisons preserve their private pasted samples in the encrypted
 package. Packages with passage author assignments require a destination release
 that supports those assignments.
