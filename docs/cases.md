@@ -74,8 +74,8 @@ archived records, source links, and investigation history. Imported historical
 authors keep their displayed attribution. The verified importer owns the new
 case and can invite collaborators through normal case settings. External
 services start disabled. Accounts, collaborator access, invitation tokens,
-provider approvals, unfinished work and worker progress timestamps stay
-with the source installation.
+[weekly digests](#weekly-case-digests), provider approvals, unfinished work
+and worker progress timestamps stay with the source installation.
 Case transfer rejects packages containing an Evidence chat question longer than
 2,000 characters. Shortening a saved question could change its review scope.
 
@@ -183,6 +183,53 @@ Use [Case briefs](evidence.md#case-briefs) under Reports on the case overview
 to prepare a handoff. Case members can read revision history. Owners and
 editors save, issue and download reviewed copies. Whole-case transfers and case
 deletion include all saved revisions.
+
+### Weekly case digests
+
+Open **Case overview → Reports → Case digests** to catch up on recorded
+changes. A digest stays in Pandect. Opening one reads local records without
+sending email, looking up an account, running a model or starting new checks.
+
+1. The owner chooses **Set up my digest** or **Offer digest** beside an active,
+   verified collaborator. Choose new evidence, reviewed findings or both,
+   a weekday for the cutoff at midnight UTC, and whether to link issued
+   [case briefs](#case-briefs). Each person can have one schedule per case.
+2. The named recipient opens **Case digests** and chooses **Start my digests**
+   or **Decline**. The owner can see the subscription status. Only the
+   recipient can read their copies. Setting up your own digest starts it.
+3. After the cutoff, open the period you want. It starts at opt-in the first
+   week and at the preceding cutoff thereafter. A change exactly at the
+   cutoff belongs to the next period. Dates use your display timezone.
+   The weekly boundary stays in UTC, including across daylight saving changes.
+
+**New evidence** uses the time the original was added, regardless of when the
+event occurred. **Reviewed findings** shows decisions on individual items,
+including repeated reviews, with the reviewer and decision time. Open the
+linked record to check the underlying source and any later changes. Use
+**Back to digest** to return to the entry. Issued briefs link to the exact
+reviewed revision. Drafts, private notes, whole-run reviews and decisions
+on report-only items are excluded.
+
+The worker selects the newest 20 entries per topic retained when it prepares
+the digest. A plus sign means there were more. Records deleted before
+preparation or committed after selection can be absent. A digest keeps
+references, so an archived, removed or unverifiable entry may become
+unavailable. Restoring an original after the cutoff makes it available in
+**Evidence** again. It stays unavailable in the earlier digest because the
+restoration cannot confirm its state at the cutoff. The same rule applies
+to a finding that depends on a restored export. Opening a digest checks
+current case access and the retained links. The original reader checks file
+availability. The work indicator shows whether shared processing was still
+underway when the digest was prepared. Check **Processing** for current
+progress. [Delivery problems](background-tasks.md#weekly-case-digests) have
+a separate retry.
+
+Use **Stop my digests** to opt out. Withdrawing an offer, stopping delivery
+or removing the collaborator clears that subscription and its copies. Changing
+the collaborator's account in Django admin also clears them. Changing just the
+role preserves them. The originals, decisions and briefs remain. A new schedule
+requires a fresh opt-in, including after rejoining. Offers, subscriptions and
+digests stay on this installation and are included in the case deletion review.
 
 ## Case settings
 

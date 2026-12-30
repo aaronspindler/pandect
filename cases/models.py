@@ -200,6 +200,112 @@ class CaseMembership(models.Model):
             )
 
 
+class DigestSubscription(models.Model):
+    """Only the named recipient can start the offered weekly schedule."""
+
+    class Topics(models.TextChoices):
+        BOTH = "both", "New evidence and reviewed findings"
+        EVIDENCE = "evidence", "New evidence"
+        REVIEWS = "reviews", "Reviewed findings"
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    case = models.ForeignKey(
+        Case, on_delete=models.CASCADE, related_name="digest_subscriptions"
+    )
+    offered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+"
+    )
+    recipient = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+"
+    )
+    membership = models.OneToOneField(
+        CaseMembership,
+        null=True,
+        on_delete=models.CASCADE,
+        related_name="digest_subscription",
+    )
+    weekday = models.PositiveSmallIntegerField(
+        choices=list(
+            enumerate(
+                (
+                    "Monday",
+                    "Tuesday",
+                    "Wednesday",
+                    "Thursday",
+                    "Friday",
+                    "Saturday",
+                    "Sunday",
+                )
+            )
+        ),
+        verbose_name="Weekly cutoff at 00:00 UTC",
+    )
+    topics = models.CharField(max_length=8, choices=Topics, default=Topics.BOTH)
+    include_briefs = models.BooleanField(
+        default=False, verbose_name="Link case briefs issued during the week"
+    )
+    window_start = models.DateTimeField(null=True)
+    delivery = models.ForeignKey(
+        "core.TaskDelivery", null=True, on_delete=models.SET_NULL
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["case", "recipient"], name="one_case_digest_subscription"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    weekday__lte=6, topics__in=("both", "evidence", "reviews")
+                ),
+                name="case_digest_valid_schedule",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(membership__isnull=True, recipient=models.F("offered_by"))
+                    | (
+                        models.Q(membership__isnull=False)
+                        & ~models.Q(recipient=models.F("offered_by"))
+                    )
+                ),
+                name="case_digest_membership_or_owner",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Weekly digest subscription {self.pk}"
+
+
+class CaseDigest(models.Model):
+    """One published window. Keep pointers only, never a second evidence store."""
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    subscription = models.ForeignKey(
+        DigestSubscription, on_delete=models.CASCADE, related_name="digests"
+    )
+    starts_at = models.DateTimeField()
+    cutoff = models.DateTimeField()
+    published_at = models.DateTimeField(auto_now_add=True)
+    evidence = models.JSONField(default=list)
+    reviews = models.JSONField(default=list)
+    briefs = models.JSONField(default=list)
+    processing_pending = models.BooleanField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["subscription", "cutoff"], name="one_digest_per_case_cutoff"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(starts_at__lt=models.F("cutoff")),
+                name="case_digest_ordered_window",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Case digest {self.pk}"
+
+
 class CaseInvitation(models.Model):
     """A revocable, email-bound invitation; raw tokens are never stored."""
 

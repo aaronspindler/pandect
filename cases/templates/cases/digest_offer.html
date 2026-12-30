@@ -1,0 +1,25 @@
+{% extends "ui/base.html" %}
+{% block title %}Set up a weekly digest · {{ case.name }}{% endblock %}
+{% block content %}
+<div class="form-layout">
+  <a class="back-link" href="{% url 'cases:digests' case.pk %}">Back to case digests</a>
+  <div class="page-header"><div>
+    {% if member %}
+      <h1>Offer a digest to {{ member.user.get_username }}</h1>
+      <p>They can start or decline it in Case digests. Only they can read their copies.</p>
+    {% else %}
+      <h1>Set up my digest</h1>
+    {% endif %}
+    <p>The first week starts at opt-in. Each digest links up to 20 of the newest records per topic in this case. Delivery stays in Pandect.</p>
+  </div></div>
+  <form method="post" class="form-panel" data-unsaved-form>
+    {% csrf_token %}
+    {% if member %}<input type="hidden" name="recipient" value="{{ member.user_id }}">{% endif %}
+    {% include "ui/components/form_fields.html" %}
+    <div class="form-actions">
+      <button class="button button-primary" type="submit">{% if member %}Offer weekly digest{% else %}Start my digests{% endif %}</button>
+      <a class="button" href="{% url 'cases:digests' case.pk %}">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

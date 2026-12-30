@@ -57,6 +57,7 @@ start with [investigation workflows](#investigation-workflows).
 
 ### Review findings and share work
 
+- [Catch up on recorded case changes with a weekly digest](cases.md#weekly-case-digests).
 - [Follow automatic checks](analysis.md#retained-processing),
   [review findings](analysis.md#findings-and-related-records) and
   [mark important items and add dated notes](cases.md#important-items).

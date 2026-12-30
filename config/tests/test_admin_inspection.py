@@ -101,6 +101,8 @@ class AdminInspectionTests(TestCase):
         without_standalone_admin = {
             "accounts.HistoricalActor",  # Attribution in case readers
             "cases.BriefRevision",  # Case disclosure preview and history
+            "cases.CaseDigest",  # Recipient's private case history
+            "cases.DigestSubscription",  # Case owner and recipient only
             "cases.CaseMembership",  # Case inline
             "cases.CaseTransfer",  # Private transfer status
             "cases.CaseTransferDeletion",  # Temporary deletion fence

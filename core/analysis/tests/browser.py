@@ -1206,12 +1206,14 @@ class AnalysisBrowserTests(BrowserTestCase):
                 directory = page.get_by_role("navigation", name="Case destinations")
                 records = page.get_by_role("region", name="Case records")
                 reports = page.get_by_role("region", name="Reports")
-                expect(reports.get_by_role("link")).to_have_count(5)
-                expect(
-                    reports.get_by_role("link", name="Case briefs", exact=True)
-                ).to_have_attribute(
-                    "href", reverse("cases:briefs", args=[self.case.pk])
-                )
+                expect(reports.get_by_role("link")).to_have_count(6)
+                for label, route in (
+                    ("Case briefs", "cases:briefs"),
+                    ("Case digests", "cases:digests"),
+                ):
+                    expect(
+                        reports.get_by_role("link", name=label, exact=True)
+                    ).to_have_attribute("href", reverse(route, args=[self.case.pk]))
                 for label in (
                     "Findings",
                     "Conversations",

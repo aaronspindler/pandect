@@ -493,6 +493,11 @@ action. Keep acceptance after verification and show account-switching recovery
 when the email differs. Save role changes explicitly and confirm removals by name.
 See [cases](cases.md#invitations).
 
+[Case digests](cases.md#weekly-case-digests) keep the owner's offer separate
+from the recipient's choice. Show the period, cutoff and delivery time above
+source links. Distinguish skipped entries, current source availability, pending
+case work and delivery recovery. Place reviewed brief links after the changes.
+
 Private requests require current server-side access. Inaccessible objects use
 generic not-found responses. Prohibited writes use permission-denied responses.
 Enhanced uploads distinguish access errors from successful JSON, and reuse

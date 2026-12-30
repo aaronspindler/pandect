@@ -31,6 +31,8 @@
 <dt>Collaborators</dt>
 <dd>{{ collaborator_count }}</dd>
 </div>
+{% if subscription_count %}<div><dt>Digest offers and subscriptions</dt><dd>{{ subscription_count }}</dd></div>{% endif %}
+{% if digest_count %}<div><dt>Case digests</dt><dd>{{ digest_count }}</dd></div>{% endif %}
 {% if brief_revision_count %}<div><dt>Case brief drafts and reviewed revisions</dt><dd>{{ brief_revision_count }}</dd></div>{% endif %}
 <div>
 <dt>Pending invitations</dt>

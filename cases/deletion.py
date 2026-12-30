@@ -20,7 +20,7 @@ from core.storage import case_storage_key
 from core.task_delivery import task
 from core.usage_budget import CapacityLock, lock_capacity, reserve
 
-from .models import Case, CaseActivity
+from .models import Case, CaseActivity, CaseDigest
 from .record_scope import case_paths
 from .transfer_attribution import delete_unused_actors
 
@@ -160,6 +160,12 @@ def case_deletion_review(case):
         (case.pk, case.owner_id, case.name, case.description, counts, versions),
         (
             ("brief_revision_count", case.brief_revisions, ("reviewed_at",)),
+            (
+                "subscription_count",
+                case.digest_subscriptions,
+                ("recipient_id", "membership_id", "window_start"),
+            ),
+            ("digest_count", CaseDigest.objects.filter(subscription__case=case), ()),
             ("collaborator_count", case.memberships, ("user_id", "role")),
             ("pending_invitation_count", pending, ("role", "expires_at")),
             (

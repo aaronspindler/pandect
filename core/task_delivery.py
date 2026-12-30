@@ -19,6 +19,7 @@ from core.models.task_delivery import TaskDelivery, TaskStatus
 QUEUES = ("default", "analysis")
 TASK_MODULES = {
     "cases.deletion",
+    "cases.digests",
     "cases.transfer_tasks",
     "core.analysis.tasks",
     "core.case_search.lifecycle",

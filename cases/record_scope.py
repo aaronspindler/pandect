@@ -7,6 +7,7 @@ additional relationship to avoid affecting records outside that boundary.
 CASE_PATHS = {
     "core.analysisreportindex": ("result__case_id", "result__run__case_id"),
     "cases.case": ("pk",),
+    "cases.casedigest": ("subscription__case_id",),
     "text.eventdatereview": (
         "case_id",
         "result__case_id",

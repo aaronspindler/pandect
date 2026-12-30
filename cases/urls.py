@@ -4,6 +4,7 @@ from . import (
     activity,
     briefs,
     collaboration_views,
+    digest_views,
     settings_views,
     transfer_views,
     views,
@@ -57,6 +58,21 @@ urlpatterns = [
         name="transfer_download",
     ),
     path("<uuid:case_id>/", views.case_detail, name="case_detail"),
+    path("<uuid:case_id>/digests/", digest_views.index, name="digests"),
+    path("<uuid:case_id>/digests/new/", digest_views.offer, name="digest_setup"),
+    path(
+        "<uuid:case_id>/digests/offer/<uuid:membership_id>/",
+        digest_views.offer,
+        name="digest_offer",
+    ),
+    path(
+        "<uuid:case_id>/digests/manage/<uuid:subscription_id>/",
+        digest_views.action,
+        name="digest_action",
+    ),
+    path(
+        "<uuid:case_id>/digests/<uuid:digest_id>/", digest_views.detail, name="digest"
+    ),
     path("<uuid:case_id>/briefs/", briefs.index, name="briefs"),
     path("<uuid:case_id>/briefs/new/", briefs.edit, name="brief_new"),
     path(

@@ -310,6 +310,8 @@ RESET_FIELDS = {
 OMIT = {
     "accounts.historicalactor",
     "cases.caseactivity",
+    "cases.casedigest",
+    "cases.digestsubscription",
     "cases.caseinvitation",
     "cases.casemembership",
     "cases.casetransfer",

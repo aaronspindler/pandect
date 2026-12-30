@@ -341,7 +341,9 @@ def finding_queryset(
     )
 
 
-def resolved_findings(case, findings, *, with_content=False, references_only=False):
+def resolved_findings(
+    case, findings, *, with_content=False, references_only=False, through=None
+):
     """Resolve a page of citations. Reference-only views defer storage to the reader."""
     from core.analysis.address_estimates import require_current_geocode_reviews
     from core.analysis.important import has_available_citations
@@ -374,8 +376,9 @@ def resolved_findings(case, findings, *, with_content=False, references_only=Fal
         passage_runs.update(
             run.pk for run in runs.values() if needs_passage_content(run.operation)
         )
-    # Include the parent export in graph eligibility, even for indirect inputs.
-    through = timezone.now() if references_only else None
+    # Check parent exports at the requested cutoff, including indirect inputs.
+    if references_only and through is None:
+        through = timezone.now()
     cache_options = {
         "with_content": with_content,
         "active_only": True,

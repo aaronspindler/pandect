@@ -9,7 +9,7 @@ Choose meaningful states for each affected screen family and follow the
 | Screen family | Journeys and states to review |
 | --- | --- |
 | Shared navigation and search | All cases, Case overview, Evidence, Processing, Menu and Account. Check every destination at both widths, theme switching, filtered and empty results, keyboard return, and access loss. |
-| Cases and collaboration | Creation, rename conflicts, invitation delivery and recovery, role changes, and the case deletion inventory. |
+| Cases and collaboration | Creation, rename conflicts, invitation delivery and recovery, role changes, [digest](cases.md#weekly-case-digests) consent and retry, source return, opt-out, and the case deletion inventory. |
 | [Case transfer](cases.md#transfer-a-case) | Export inventory, recovery code, resumable upload, verification, import receipt and access to the new case. |
 | Evidence intake and reading | File and manual entry, archived records, source metadata, originals and previews, validation and retries, and evidence deletion. |
 | [Images and recordings](original-previews.md) | Gallery return, image zoom, unavailable previews, waveform preparation, transcript versions, markers and playback at a cited interval. |
