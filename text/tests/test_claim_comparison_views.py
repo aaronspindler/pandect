@@ -1,4 +1,5 @@
 import re
+from datetime import UTC, datetime
 from html import unescape
 from unittest.mock import patch
 from urllib.parse import urlencode
@@ -21,6 +22,7 @@ from core.analysis.tests.testing import (
     reviewed_retry,
 )
 from core.analysis.worker import process_run
+from core.evidence.retention import set_evidence_archive
 from core.models import AnalysisRun
 from core.tests.testing import EvidenceViewTestMixin
 from image.models import ImageEvidence
@@ -146,6 +148,13 @@ class ClaimComparisonViewTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(reading, self.response_quote)
         self.assertContains(reading, "AI suggestion")
         self.assertContains(reading, "Exact copy of claim")
+        self.assertContains(reading, "2 of 3 sources quoted")
+        self.assertContains(reading, "No verified quotation")
+        self.assertContains(reading, "In comparison order")
+        self.assertNotContains(reading, "Earliest timed passage")
+        self.assertContains(
+            reading, "Automatic confirmation. <mark>" + self.response_quote + "</mark>"
+        )
         self.assertContains(reading, f'href="{self.url("detail", self.notice)}"')
         self.assertContains(
             reading, f'href="{self.url("detail", duplicate, kind="text-message")}"'
@@ -439,6 +448,113 @@ class ClaimComparisonViewTests(EvidenceViewTestMixin, TestCase):
         run.refresh_from_db()
         self.assertEqual(run.status, "failed")
         self.assertFalse(hasattr(run, "result"))
+
+    def test_archiving_during_claim_review_withholds_the_stale_result(self):
+        queued = self.confirm(self.prepare())
+        run = AnalysisRun.objects.get(operation=self.operation)
+        with patch(
+            "core.analysis.gateway.GatewayClient.infer", return_value=self.run_reply()
+        ):
+            process_run(run.pk)
+        self.login("viewer")
+
+        def archive(*args):
+            set_evidence_archive(
+                self.users["owner"],
+                self.case.pk,
+                "text-message",
+                self.message.pk,
+                archived=True,
+            )
+
+        with patch("core.analysis.run_views.add_claim_warnings", side_effect=archive):
+            response = self.client.get(queued.url)
+        self.assertContains(response, "Reopen comparison", status_code=409)
+        self.assertNotIn("Booking R41", response.text)
+        self.assertNotIn(self.response_quote, response.text)
+        self.assertNotContains(self.client.get(queued.url), "Compare passages")
+
+    def test_losing_access_during_comparison_withholds_surrounding_text(self):
+        queued = self.confirm(self.prepare())
+        run = AnalysisRun.objects.get(operation=self.operation)
+        with patch(
+            "core.analysis.gateway.GatewayClient.infer", return_value=self.run_reply()
+        ):
+            process_run(run.pk)
+        self.login("viewer")
+        self.assertContains(self.client.get(queued.url), "Compare passages")
+
+        def revoke(*args):
+            CaseMembership.objects.filter(
+                case=self.case, user=self.users["viewer"]
+            ).delete()
+
+        with patch("core.analysis.run_views.add_claim_warnings", side_effect=revoke):
+            response = self.client.get(queued.url)
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn(self.claim_text, response.text)
+
+    def test_claim_trace_preserves_denial_times_and_access(self):
+        when = datetime(2026, 11, 18, 19, 30, tzinfo=UTC)
+        other = TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["editor"],
+            title="Harbour correction",
+            source="Harbour news",
+            sender=self.person,
+            recipient=self.person,
+            occurred_at=when,
+            body=f"We deny the report. “{self.claim_text}” is wrong. <i>Open</i>",
+        )
+        earlier = TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["editor"],
+            title="Earlier post",
+            source="Crossing updates",
+            sender=self.person,
+            recipient=self.person,
+            occurred_at=when.replace(hour=18),
+            collected_at=when,
+            body=self.claim_text,
+        )
+        choice = [f"text-message:{other.pk}", f"text-message:{earlier.pk}"]
+        draft = self.prepare(choice)
+        queued = self.confirm(
+            draft, source_id=source_id({"kind": "text-message", "id": earlier.pk})
+        )
+        run = AnalysisRun.objects.get(operation=self.operation)
+        reply = self.run_reply()
+        reply["items"][0].update(
+            source_id=source_id({"kind": "text-message", "id": other.pk}),
+            status="conflicting",
+            quote=self.claim_text,
+            reason="The quoted sentence is disputed.",
+        )
+        with patch("core.analysis.gateway.GatewayClient.infer", return_value=reply):
+            process_run(run.pk)
+        self.login("viewer")
+        reading = self.client.get(queued.url)
+        self.assertContains(reading, "Compare passages")
+        self.assertContains(reading, "Earliest timed passage", count=1)
+        self.assertContains(reading, "Harbour news")
+        self.assertContains(reading, "Same wording as the claim")
+        self.assertContains(
+            reading,
+            "We deny the report. “<mark>"
+            + self.claim_text
+            + "</mark>” is wrong. &lt;i&gt;Open&lt;/i&gt;",
+        )
+        self.assertNotContains(reading, "<i>Open</i>")
+        self.assertNotContains(
+            self.client.get(queued.url, {"finding": 1}), "Compare passages"
+        )
+        set_evidence_archive(
+            self.users["owner"], self.case.pk, "text-message", other.pk, archived=True
+        )
+        hidden = self.client.get(queued.url)
+        self.assertNotContains(hidden, "We deny the report")
+        self.assertNotContains(hidden, "Compare passages")
+        self.assertNotContains(hidden, "Harbour news")
 
     def test_supplied_call_transcript_pins_the_exact_attachment(self):
         call = PhoneCallEvidence.objects.create(

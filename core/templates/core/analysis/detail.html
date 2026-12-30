@@ -90,6 +90,7 @@
 
   {% if layout.first_source %}<a class="record-link" href="{% querystring run_query layout=layout.first_source %}#visible-structure">Visible structure</a>
   {% elif layout.source %}{% include 'image/analysis/visible_structure.html' %}{% endif %}
+  {% if claim_trace %}{% include 'core/analysis/claim_trace.html' with trace=claim_trace %}{% endif %}
   {% partial finding_filters %}
   {% if items %}
   {% if writing_profile %}<details class="disclosure writing-entries"{% if request.GET.page %} open{% endif %}><summary>All result entries · {{ finding_page.paginator.count }}</summary>{% endif %}

@@ -675,6 +675,9 @@ back to the filtered search or the cited reply.
 **Info → Imported source context** independently paginates native-thread messages
 and reply candidates at 25 in source order, covering the complete same-case/export
 population. Native IDs/multiple reply matches remain unverified references.
+When a CSV supplies both a parent reference and quoted text, [compare the
+reply excerpt](analysis-communications.md#compare-a-reply-excerpt) with the
+parent and any supplied earlier wording in that export.
 
 #### Daily breakdown
 

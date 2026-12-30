@@ -14,11 +14,11 @@ Choose meaningful states for each affected screen family and follow the
 | Evidence intake and reading | File and manual entry, archived records, source metadata, originals and previews, validation and retries, and evidence deletion. |
 | [Images and recordings](original-previews.md) | Gallery return, image zoom, unavailable previews, waveform preparation, transcript versions, markers and playback at a cited interval. |
 | [Evidence packets](evidence.md#evidence-packets) | Pending and selected originals, filters, source changes, draft edits, preview and offline download. |
-| Findings, analysis and Processing | Source and method selection, service settings and destinations, queued work and recovery, saved findings, report totals and citation round trips. |
+| Findings, analysis and Processing | Source and method selection, service settings and destinations, queued work and recovery, [quoted passages](analysis-communications.md#compare-passages), saved findings, report totals and citation round trips. |
 | [Evidence chat](analysis.md#evidence-chat) | Question scope, pending and failed replies, cited originals, saved chats and read-only access with services off. |
 | Important items | Mark evidence and findings, add and inspect dated notes, remove a mark, and return from the saved source to the appropriate list page. See [Important items](cases.md#important-items). |
 | People, vehicles, maps and chronology | Entity forms and linked records, protected deletion, trip preparation, map and date filters, place editing, and source navigation. |
-| Conversations, calls and imports | Exact message and call source links, saved sessions, attachments, timezone and participant or vehicle interpretation, import review, and stopped work. |
+| Conversations, calls and imports | Exact message and call source links, [reply excerpts](analysis-communications.md#compare-a-reply-excerpt), saved sessions, attachments, timezone and participant or vehicle interpretation, import review, and stopped work. |
 | [Request activity](request-activity.md) | Superuser access, filtered history, body availability and capture warnings. |
 | Accounts, public and operator screens | Sign-in and sign-out, verification and recovery, public capability pages, permission errors, unavailable content, and scoped Django admin. |
 

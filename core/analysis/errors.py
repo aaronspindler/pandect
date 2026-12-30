@@ -70,7 +70,8 @@ ERROR_MESSAGES = {
     **MODEL_VALIDATION_MESSAGES,
     "imessage_invalid_format": (
         "This file does not match a supported message CSV profile. "
-        "Use an 18-column iMessage or 15-column WhatsApp UTF-8 CSV."
+        "Use an 18-column iMessage or 15-column WhatsApp UTF-8 CSV. "
+        "Optional columns are Quoted text and, with it, Previous text."
     ),
     "imessage_multiple_chats": (
         "This export contains more than one chat label. "

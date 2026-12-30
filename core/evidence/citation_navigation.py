@@ -70,6 +70,7 @@ def citation_link(url, origin, case_id, label):
             "geo:trip_detail",
             "people:detail",
             "phone:conversation_detail",
+            "phone:reply_quote",
             "vehicle:detail",
         }
         or referring_screen.kwargs["case_id"] != case_id

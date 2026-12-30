@@ -40,6 +40,7 @@ from core.analysis.navigation import (
     run_url,
 )
 from core.analysis.operations import OPERATIONS, TRANSCRIPTION_COMPARISON
+from core.analysis.passages import changed_passage_response, claim_trace
 from core.analysis.presentation import measurement_formatter
 from core.analysis.published import earlier_identifier_rules, earlier_plate_warning
 from core.analysis.result_reader import ResultReader
@@ -352,6 +353,10 @@ def _add_result(request, context, inputs, writing, history, finding_history):
         add_reviews(request, context)
     elif run.operation == "claim_comparison":
         add_claim_warnings(case, result, context["items"])
+        if not context["focused_finding"]:
+            context["claim_trace"] = claim_trace(
+                context["items"], sources, run.parameters
+            )
     elif run.operation == "transcription":
         add_word_playback(
             case,
@@ -556,6 +561,10 @@ def _detail(request, case, run, *, review_form=None, status=200):
     _add_run_actions(request, context)
     if review_form is not None:
         context["review_form"] = review_form
+    if run.operation == "claim_comparison" and (
+        changed := changed_passage_response(request, case)
+    ):
+        return changed
     return render_live(request, "core/analysis/detail.html", context, status=status)
 
 
