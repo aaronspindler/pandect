@@ -58,6 +58,9 @@ POIs are editable investigator assertions, separate from evidence/contact
 addresses. Labels verify no residence, employment, ownership, or presence. POIs
 require coordinates, never trigger address lookups, and do not enter evidence
 analysis. They introduce no external service/inference route.
+The [investigation graph](analysis.md#investigation-graph) also lists them
+under **Places**. Adding, editing, reassigning or deleting a POI updates
+the case activity that the graph checks, including in air-gap mode.
 
 Diamond markers **P1**, **P2**, etc. match **Points of interest**. Popups show
 label/person and link to details; identical positions share a marker listing all
@@ -204,6 +207,19 @@ can need review again. Selecting or clearing an estimate refreshes geometry and
 preserves original observations and trip segmentation.
 When the operator switches back to a previous register release, Pandect reuses
 its matching retained check if available, including any saved review.
+
+### Reading the address match
+
+In **Trip address check**, compare **Register address match** with
+**Register position**. A confirmed unit can share a building or access
+point with other units. If the report omits the unit, a shared location can
+still support an estimate. It cannot establish which unit was involved.
+An unknown unit stays in the original address. Open the original geocoder
+result to see its alternatives. Earlier checks show only the details they saved.
+
+For “Oak Street between Elm and Pine”, a street point alone leaves a gap.
+Keep the report with its source. The [local road study](address-precision.md)
+shows what additional reference data could establish.
 
 ## Observation maps in findings
 

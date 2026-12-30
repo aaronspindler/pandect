@@ -2,6 +2,7 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 
 class SocialAccount(models.Model):
@@ -293,3 +294,42 @@ class PublicCapture(models.Model):
 
     def __str__(self):
         return f"Public capture {self.pk}"
+
+
+class TelegramReview(models.Model):
+    """One investigator decision on an exact occurrence in a retained export."""
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    case = models.ForeignKey("cases.Case", on_delete=models.CASCADE)
+    capture = models.ForeignKey(PublicCapture, on_delete=models.CASCADE)
+    source_row = models.PositiveIntegerField()
+    channel_id = models.PositiveBigIntegerField()
+    post_id = models.PositiveBigIntegerField()
+    revision = models.PositiveIntegerField()
+    person = models.ForeignKey(
+        "people.Person", on_delete=models.RESTRICT, null=True, blank=True
+    )
+    reason = models.CharField(max_length=500)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    reviewed_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("capture", "source_row", "revision"),
+                name="telegram_source_decision_once",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    source_row__gt=0,
+                    revision__gt=0,
+                    channel_id__gt=0,
+                    post_id__gt=0,
+                    reason__regex=r"\S",
+                ),
+                name="telegram_review_details",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Telegram review {self.pk}"

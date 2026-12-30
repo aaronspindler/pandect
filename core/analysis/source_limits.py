@@ -52,6 +52,29 @@ def check_operation_source_limits(case, operation, parameters, selections):
     from core.analysis.operations import OPERATIONS
     from phone.analysis.screenshot_messages import OPERATION, validate_selection
 
+    if operation == "email_attachments":
+        from document.analysis import attachments
+
+        if not 2 <= len(selections) <= 1 + attachments.MAX_EMAILS:
+            raise ValidationError(attachments.SELECTION_ERROR)
+
+    if operation == "travel_history":
+        from document.analysis import travel
+
+        if not 2 <= len(selections) <= travel.MAX_EMAILS or any(
+            s["kind"] != "document"
+            or s.get("result_id")
+            or s.get("attachment_id")
+            or s.get("geocode_candidate") is not None
+            for s in selections
+        ):
+            raise ValidationError(travel.SELECTION)
+
+    if operation in {"email_references", "exhibit_inventory"}:
+        from document.analysis.references import check_count
+
+        check_count(operation, len(selections))
+
     if operation == "source_dependence":
         from core.analysis.source_dependence import MAX_ORIGINALS
 
@@ -79,10 +102,26 @@ def check_operation_source_limits(case, operation, parameters, selections):
                 raise ValidationError(
                     f"Each original can have up to {MAX_DOCUMENT_CHARS:,} characters."
                 )
+    if operation == "droid_report":
+        from document.analysis import droid
+
+        if not 2 <= len(selections) <= 1 + droid.MAX_ORIGINALS:
+            raise ValidationError(droid.SELECTION_ERROR)
     if operation == "recording_comparison" and len(selections) != 2:
         raise ValidationError("Choose exactly two recordings or two saved transcripts.")
     if operation == OPERATION:
         validate_selection(parameters, selections)
+    if operation == "event_notices" and (
+        len(selections) != 2
+        or any(
+            s["kind"] != "text"
+            or s.get("result_id")
+            or s.get("attachment_id")
+            or s.get("geocode_candidate") is not None
+            for s in selections
+        )
+    ):
+        raise ValidationError("Choose exactly two original public post excerpts.")
     if operation == "document_comparison" and len(selections) != 2:
         raise ValidationError("Choose text from two different PDFs.")
     if operation == "text_topics" and parameters.get("_search_generation") == "briefs":
@@ -90,6 +129,14 @@ def check_operation_source_limits(case, operation, parameters, selections):
         if len(selections) != 1:
             raise ValidationError("A document brief section requires one original.")
         return
+    if operation == "bagit_receipt" and (
+        len(selections) != 1
+        or selections[0]["kind"] != "document"
+        or selections[0].get("result_id")
+        or selections[0].get("attachment_id")
+        or selections[0].get("geocode_candidate") is not None
+    ):
+        raise ValidationError("Choose one original BagIt ZIP document.")
     if operation == "qr_codes" and (
         len(selections) != 1
         or selections[0]["kind"] != "image"

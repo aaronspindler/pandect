@@ -1,5 +1,5 @@
 {% extends 'ui/base.html' %}
-{% load static %}
+{% load static l10n %}
 {% block title %}Conversations · {{ case.name }}{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'phone/conversations.css' %}">{% endblock %}
 {% block body_class %}conversation-page{% endblock %}
@@ -17,6 +17,7 @@
         <a class="record-link" href="{% url 'phone:instagram_start' case.pk %}?from=conversations{% if page_obj.number > 1 %}&amp;list_page={{ page_obj.number }}{% endif %}">Import Instagram messages</a>
         <a class="record-link" href="{% url 'phone:screenshot_upload' case.pk %}?from=conversations{% if page_obj.number > 1 %}&amp;list_page={{ page_obj.number }}{% endif %}">Import message screenshots</a>
     </nav>
+    <a class="record-link" data-workspace-document href="{% url 'phone:sms_estimate' case.pk %}{% if page_obj.number > 1 or instagram_page.number > 1 %}?page={{ page_obj.number|unlocalize }}&amp;instagram_page={{ instagram_page.number|unlocalize }}{% endif %}">Estimate SMS cost</a>
   </div>
   {% endif %}
 </header>

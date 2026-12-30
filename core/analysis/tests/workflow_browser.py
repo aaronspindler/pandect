@@ -1,8 +1,10 @@
 """Synthetic complete-findings and supporting-case-tool browser journeys."""
 
+import json
 import re
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -21,6 +23,7 @@ from core.analysis.services import start_run
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.sources import source_id
 from core.analysis.tests.test_gateway import CONFIG
+from core.analysis.tests.test_graph_leads import relationship
 from core.analysis.tests.testing import external_grant_kwargs, graph_photo
 from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
@@ -149,6 +152,96 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     "Enter"
                 )
                 expect(page.locator(".graph-groups")).to_be_visible()
+
+    @override_settings(PANDECT_AIRGAP=True)
+    def test_activity_calendar_week_sources_and_keyboard_return(self):
+        vehicle = Vehicle.objects.create(case=self.case, model="Station van")
+        for hour in (5, 6):
+            VehicleLocationEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title="Station entrance",
+                vehicle=vehicle,
+                address="Synthetic station",
+                observed_at=datetime(2026, 11, 1, hour, 30, tzinfo=UTC),
+            )
+        url = self.url("core:evidence:chronology", case_id=self.case.pk)
+        for engine in self.engines:
+            for scripts in (True, False):
+                with (
+                    self.subTest(engine=engine, scripts=scripts),
+                    self.browser_page(
+                        engine, java_script_enabled=scripts, timezone_id="Asia/Tokyo"
+                    ) as (_, page),
+                ):
+                    self.authenticate(page, self.viewer)
+                    if not scripts:
+                        page.set_viewport_size({"width": 390, "height": 844})
+                    page.goto(url + "?view=day&day=2026-11-01")
+                    page.get_by_role("link", name="Activity calendar").press("Enter")
+                    picker = page.get_by_role("form", name="Choose activity sources")
+                    expect(picker.get_by_label("Date", exact=True)).to_have_value(
+                        "2026-11-01"
+                    )
+                    picker.get_by_label("Conversation").select_option(index=1)
+                    picker.get_by_label("Vehicle").select_option(str(vehicle.pk))
+                    picker.get_by_role("button", name="Show week").press("Enter")
+                    week = page.locator("#activity-week")
+                    expect(week).to_contain_text("America/Toronto")
+                    expect(page.locator(".activity-matrix").last).to_contain_text(
+                        "UTC−04:00"
+                    )
+                    expect(page.locator(".activity-matrix").last).to_contain_text(
+                        "UTC−05:00"
+                    )
+                    if scripts:
+                        self.capture_layouts(page, engine, "calendar")
+                        page.locator(".activity-matrix").first.focus()
+                        self.capture(page, engine, "calendar-hours")
+                        page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                        self.capture_layouts(
+                            page, engine, "calendar-dark", section=week
+                        )
+                        if engine == "chromium":
+                            page.emulate_media(forced_colors="active")
+                            self.capture(page, engine, "calendar-forced")
+                            page.emulate_media(forced_colors="none")
+                            page.evaluate("document.documentElement.style.zoom='4'")
+                            self.assertLessEqual(
+                                page.evaluate("document.documentElement.scrollWidth"),
+                                1441,
+                            )
+                            page.evaluate("document.documentElement.style.zoom=''")
+                    week.get_by_role("link", name="Show UTC times").press("Enter")
+                    expect(page.locator(".activity-matrix").last).to_contain_text(
+                        "1 Nov 06:00 UTC"
+                    )
+                    week.get_by_role("link", name="Next week").press("Enter")
+                    expect(page.locator("[aria-current=date]")).to_contain_text("8 Nov")
+                    expect(picker.get_by_label("Vehicle")).to_have_value(
+                        str(vehicle.pk)
+                    )
+                    week.get_by_role("link", name="Previous week").press("Enter")
+                    week.get_by_role("link", name=re.compile("2 observations")).press(
+                        "Enter"
+                    )
+                    expect(
+                        page.get_by_role("link", name="Station entrance")
+                    ).to_have_count(2)
+                    page.get_by_role("link", name="Station entrance").first.press(
+                        "Enter"
+                    )
+                    page.get_by_role("link", name="Back to graph", exact=True).press(
+                        "Enter"
+                    )
+                    page.get_by_role("link", name="Back to activity calendar").press(
+                        "Enter"
+                    )
+                    expect(page.locator("[aria-current=date]")).to_contain_text("1 Nov")
+                    expect(picker.get_by_label("Vehicle")).to_have_value(
+                        str(vehicle.pk)
+                    )
+                    expect(picker.get_by_label("Conversation")).not_to_have_value("")
 
     def test_grouped_graph_keyboard_opens_exact_cited_message_and_returns(self):
         for engine in self.engines:
@@ -288,7 +381,76 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     page.get_by_role("link", name="Change findings").press("Enter")
                     expect(choices.first).to_be_checked()
 
-    def test_graph_shared_photo_keyboard_and_return(self):
+    def test_graph_lead_keyboard_review_and_source_return(self):
+        quote = "Morgan denied meeting Robin"
+        for engine in self.engines:
+            for scripts in (True, False):
+                with (
+                    self.subTest(engine=engine, scripts=scripts),
+                    self.browser_page(engine, java_script_enabled=scripts) as (_, page),
+                ):
+                    record = self.db(
+                        TextEvidence.objects.create,
+                        case=self.case,
+                        uploaded_by=self.owner,
+                        title="Retained account",
+                        body=f"Earlier. {quote}. Later.",
+                    )
+                    self.db(relationship, self.case, record, quote)
+                    self.authenticate(page, self.owner)
+                    if not scripts:
+                        page.set_viewport_size({"width": 390, "height": 844})
+                    graph = self.url("core:analysis:graph", case_id=self.case.pk)
+                    page.goto(graph)
+                    toggle = page.get_by_role("switch", name="Show suggested leads")
+                    lead = page.locator(".graph-group a").filter(has_text=quote)
+                    expect(toggle).not_to_be_checked()
+                    expect(lead).to_have_count(0)
+                    toggle.press("Space")
+                    expect(toggle).to_be_checked()
+                    expect(lead).to_contain_text("Denied · Awaiting review")
+                    if scripts:
+                        self.capture_layouts(page, engine, "graph-lead")
+                    lead.press("Enter")
+                    reader = page.locator(".graph-reader")
+                    expect(reader).to_contain_text("Denied · Awaiting review")
+                    expect(reader.locator("blockquote")).to_have_text(quote)
+                    if scripts:
+                        page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                        self.capture_layouts(
+                            page, engine, "graph-lead-reader", section=reader
+                        )
+                    reader.get_by_role("link", name="Open original").press("Enter")
+                    expect(page.locator("mark#cited-passage")).to_have_text(quote)
+                    page.get_by_role("link", name="Back to graph").press("Enter")
+                    expect(lead).to_be_focused()
+                    review = page.get_by_role("link", name="Review relationship")
+                    review.press("Enter")
+                    expect(page.locator(".relationship-list blockquote")).to_have_text(
+                        quote
+                    )
+                    page.get_by_role("button", name="Accept lead").press("Enter")
+                    expect(page.locator(".relationship-list")).to_contain_text(
+                        "Denied · Accepted"
+                    )
+                    page.get_by_role("link", name="Back to graph").press("Enter")
+                    expect(toggle).to_be_checked()
+                    toggle.press("Enter")
+                    expect(toggle).not_to_be_checked()
+                    expect(lead).to_contain_text("Denied · Accepted")
+                    lead.press("Enter")
+                    review.press("Enter")
+                    page.get_by_role("button", name="Reject lead").press("Enter")
+                    expect(page.locator(".relationship-list")).to_contain_text(
+                        "Denied · Rejected"
+                    )
+                    page.get_by_role("link", name="Back to graph").press("Enter")
+                    expect(toggle).not_to_be_checked()
+                    toggle.press("Space")
+                    expect(toggle).to_be_checked()
+                    expect(lead).to_have_count(0)
+
+    def _graph_photo(self):
         photo, inputs, items = graph_photo(self.case)
         run = AnalysisRun.objects.create(
             case=self.case,
@@ -303,6 +465,70 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 case=self.case, run=run, data={"items": items}
             )
         )
+        return photo, items
+
+    def test_review_graph_handoff_with_keyboard(self):
+        _, items = self._graph_photo()
+        editor = self.make_user("handoff-editor")
+        CaseMembership.objects.create(case=self.case, user=editor, role="editor")
+        for engine in self.engines:
+            for scripts in (True, False):
+                with (
+                    self.subTest(engine=engine, scripts=scripts),
+                    self.browser_page(engine, java_script_enabled=scripts) as (_, page),
+                ):
+                    self.authenticate(page, self.owner if scripts else editor)
+                    if not scripts:
+                        page.set_viewport_size({"width": 320, "height": 844})
+                    page.goto(
+                        self.url("core:analysis:graph", case_id=self.case.pk)
+                        + "?view=shared"
+                    )
+                    for item in items:
+                        page.get_by_role(
+                            "checkbox", name=re.compile(item["text"])
+                        ).press("Space")
+                    page.get_by_role("button", name="Preview handoff").press("Enter")
+                    expect(
+                        page.get_by_text("1 shared original", exact=True)
+                    ).to_be_visible()
+                    page.get_by_text("Preview JSON manifest", exact=True).press("Enter")
+                    expect(page.locator(".graph-manifest pre")).to_contain_text(
+                        "finding-to-original"
+                    )
+                    page.get_by_role("button", name="Save version 1").press("Enter")
+                    with page.expect_download() as waiting:
+                        page.get_by_role("button", name="Download manifest").press(
+                            "Enter"
+                        )
+                    data = json.loads(Path(waiting.value.path()).read_text())
+                    self.assertEqual(data["coverage"]["shared"], 1)
+                    page.get_by_role(
+                        "link", name="Choose findings for a new version"
+                    ).press("Enter")
+                    choice = page.get_by_role(
+                        "checkbox", name=re.compile(items[0]["text"])
+                    )
+                    expect(choice).to_be_checked()
+                    choice.press("Space")
+                    page.get_by_role("button", name="Preview handoff").press("Enter")
+                    page.get_by_role("button", name="Save version 2").press("Enter")
+                    page.get_by_role("button", name="Compare with version 2").press(
+                        "Enter"
+                    )
+                    expect(
+                        page.get_by_role("heading", name="Citations", exact=True)
+                    ).to_be_visible()
+                    expect(page.get_by_text("Removed", exact=True)).to_have_count(2)
+                    self.assertLessEqual(
+                        page.evaluate(
+                            "document.documentElement.scrollWidth - innerWidth"
+                        ),
+                        1,
+                    )
+
+    def test_graph_shared_photo_keyboard_and_return(self):
+        photo, items = self._graph_photo()
         for engine in self.engines:
             for scripts in (True, False):
                 with (
@@ -446,21 +672,28 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 ):
                     self.db(process_run, run_id)
                 page.reload()
+                finding = page.get_by_role("article", name="Potentially supporting")
+                expect(finding).to_be_visible()
+                expect(finding.get_by_text(response_quote, exact=True)).to_be_visible()
                 expect(
-                    page.get_by_text("Potentially supporting", exact=True).first
+                    finding.get_by_role("paragraph").filter(has_text="AI suggestion")
                 ).to_be_visible()
+                passages = page.locator("#claim-passages")
+                toggle = passages.get_by_text("Compare passages", exact=False)
+                toggle.press("Enter")
+                highlight = passages.get_by_text(response_quote, exact=True)
+                expect(highlight).to_be_visible()
                 expect(
-                    page.get_by_text(response_quote, exact=True).first
-                ).to_be_visible()
-                expect(
-                    page.get_by_text("AI suggestion", exact=True).first
-                ).to_be_visible()
+                    passages.locator("blockquote").filter(has_text=response_quote)
+                ).to_have_text(comparison.body)
+                toggle.press("Enter")
+                expect(highlight).to_be_hidden()
                 self.capture_layouts(page, engine, "claim-comparison-result")
                 page.emulate_media(color_scheme="dark", reduced_motion="reduce")
                 self.capture(page, engine, "claim-comparison-result-dark")
                 page.emulate_media(color_scheme="light", forced_colors="active")
                 self.capture(page, engine, "claim-comparison-result-forced-colors")
-                page.get_by_role("link", name=comparison.title, exact=True).first.press(
+                finding.get_by_role("link", name=comparison.title, exact=True).press(
                     "Enter"
                 )
                 expect(page.get_by_text(comparison.body, exact=True)).to_be_visible()
@@ -1071,7 +1304,9 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 claim.focus()
                 expect(claim).to_be_focused()
                 claim.press("Enter")
-                expect(page.get_by_text("tomorrow", exact=True).first).to_be_visible()
+                finding = page.get_by_role("article", name="tomorrow", exact=True)
+                expect(finding).to_be_visible()
+                expect(finding).to_be_focused()
                 page.get_by_role("link", name="Back to chronology").press("Enter")
                 expect(claim).to_be_focused()
                 original = page.locator(
@@ -1271,6 +1506,11 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("link", name="Recorded chronology")
                 ).to_have_attribute("href", target)
+                expect(
+                    page.get_by_role("link", name="Activity calendar")
+                ).to_have_attribute(
+                    "href", re.compile(r"view=calendar&day=2026-11-16&clock=utc")
+                )
                 earlier_day.get_by_role(
                     "link", name="Recorded events for 16 November 2026"
                 ).click()
@@ -1540,6 +1780,106 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(retry).to_have_count(0)
                 retried = self.db(AnalysisRun.objects.get, previous_run=prior)
                 self.assertEqual(retried.batch_id, self.batch.pk)
+
+    def test_inspect_literal_wording_differences_and_return_to_the_same_page(self):
+        records = []
+        for title, opening, unit in (
+            (
+                "Dispatch ledger",
+                "The duty officer did not approve the transfer of $600 on 12 April.",
+                "kg",
+            ),
+            (
+                "Harbour report",
+                "The duty officer did approve the transfer of €900 on 14 April.",
+                "g",
+            ),
+        ):
+            lines = [opening] + [
+                f"The receiving clerk counted {n + 10} crates at the loading bay "
+                "before the afternoon shift."
+                for n in range(90)
+            ]
+            lines.extend(
+                f"Batch {n} has a recorded weight of 50 {unit}." for n in range(10)
+            )
+            records.append(
+                TextEvidence.objects.create(
+                    case=self.case,
+                    uploaded_by=self.owner,
+                    title=title,
+                    body="\n".join(lines),
+                )
+            )
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "source_dependence",
+            [{"kind": "text", "id": str(record.pk)} for record in records],
+        )
+        process_run(run.pk)
+        url = self.url("core:analysis:detail", case_id=self.case.pk, run_id=run.pk)
+        for engine in self.engines:
+            for javascript in (True, False):
+                with (
+                    self.subTest(engine=engine, javascript=javascript),
+                    self.browser_page(engine, java_script_enabled=javascript) as (
+                        _,
+                        page,
+                    ),
+                ):
+                    self.authenticate(page, self.viewer)
+                    page.goto(url)
+                    expect(
+                        page.get_by_role("heading", name="Shared wording", exact=True)
+                    ).to_be_visible()
+                    expect(
+                        page.get_by_role("button", name="Save decision")
+                    ).to_have_count(0)
+                    heading = page.locator("#differences-heading")
+                    expect(heading).to_be_visible()
+                    expect(page.locator("#difference-1 mark")).to_have_text("not")
+                    expect(page.locator("#difference-2 mark")).to_have_text(
+                        ["$600", "€900"]
+                    )
+                    if javascript:
+                        self.capture(page, engine, "wording-report")
+                    page.get_by_role("link", name="View differences (13)").press(
+                        "Enter"
+                    )
+                    expect(heading).to_be_focused()
+                    if javascript:
+                        for theme in ("light", "dark"):
+                            page.emulate_media(
+                                color_scheme=theme, reduced_motion="reduce"
+                            )
+                            self.capture_layouts(
+                                page, engine, f"wording-{theme}", section=heading
+                            )
+                        page.emulate_media(forced_colors="active")
+                        heading.evaluate("element => element.scrollIntoView()")
+                        self.capture(page, engine, "wording-forced")
+                        page.emulate_media(forced_colors="none")
+                    else:
+                        page.set_viewport_size({"width": 390, "height": 844})
+                    if javascript:
+                        page.get_by_role("link", name="Next differences").press("Enter")
+                    else:
+                        page.locator("#difference-page").fill("2")
+                        page.get_by_role("button", name="Go to page").press("Enter")
+                    row = page.locator("#difference-13")
+                    expect(row).to_be_visible()
+                    expect(row.locator("mark")).to_have_text(["kg", "g"])
+                    for name, unit in (
+                        ("Dispatch ledger", "kg"),
+                        ("Harbour report", "g"),
+                    ):
+                        row.get_by_role("link", name=re.compile(name)).press("Enter")
+                        expect(page.locator("#cited-passage")).to_have_text(unit)
+                        page.get_by_role("link", name="Back to difference").press(
+                            "Enter"
+                        )
+                        expect(row).to_be_focused()
 
     def test_review_source_independence_with_keyboard_and_no_javascript(self):
         passage = "The night ferry was diverted to the west dock"

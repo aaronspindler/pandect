@@ -2,8 +2,10 @@
 {% load history_actors %}
 {% block title %}Narrative relationships · {{ case.name }}{% endblock %}
 {% block content %}
+{% if citation_back_url %}<a class="back-link" href="{{ citation_back_url }}">{{ citation_back_label }}</a>{% endif %}
 <header class="page-header">
   <h1>Narrative relationships</h1>
+  {% if focused %}<a class="record-link" href="{% url 'core:analysis:relationships' case.pk %}">All relationships</a>{% endif %}
 </header>
 {% include 'core/analysis/finding_navigation.html' with active='relationships' case=case only %}
 {% if page_obj %}
@@ -21,7 +23,7 @@
       <a class="record-link" href="{{ edge.finding_url }}">Inspect analysis and passage location</a>
     </div>
     {% if can_edit %}
-    <form method="post" action="{% url 'core:analysis:relationship_review' case.pk edge.pk %}" class="actions" aria-label="Review {{ edge.subject }} · {{ edge.predicate }} · {{ edge.object }}">
+    <form method="post" action="{% url 'core:analysis:relationship_review' case.pk edge.pk %}{% if citation_back_url %}?source_return={{ request.GET.source_return|urlencode }}{% endif %}" class="actions" aria-label="Review {{ edge.subject }} · {{ edge.predicate }} · {{ edge.object }}">
       {% csrf_token %}
       <input type="hidden" name="review_id" value="{{ edge.review_id|default:'' }}">
       <input type="hidden" name="page" value="{{ page_obj.number }}">

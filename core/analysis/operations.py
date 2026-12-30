@@ -14,8 +14,11 @@ from core.analysis.source_dependence import MAX_ORIGINALS, compare_sources
 from core.evidence.types import COMMUNICATION_KINDS as COMMUNICATIONS
 from core.evidence.types import KINDS
 from core.evidence.types import LOCATION_KINDS as LOCATIONS
+from document.analysis import attachments, droid, exhibits, references, travel
 from document.analysis import comparison as pdf_comparison
 from document.analysis import deterministic as documents
+from document.analysis.bagit import VERSION as BAGIT_VERSION
+from document.analysis.bagit import verify as verify_delivery
 from geo.analysis.deterministic import journey_claims, locations, movement
 from geo.analysis.external import geocoding, geographic_context
 from image.analysis import ai as image_ai
@@ -30,6 +33,8 @@ from phone.analysis.message_leads import MAX_CHARACTERS as LEAD_CHARACTERS
 from phone.analysis.message_leads import detect_message_leads
 from phone.analysis.screenshot_messages import OPERATION as SCREENSHOT_MESSAGES
 from phone.analysis.screenshot_messages import read_screenshots
+from socialmedia import event_notices
+from socialmedia.event_parser import MAX_CHARACTERS as NOTICE_CHARACTERS
 from text.analysis import ai as text_ai
 from text.analysis import deterministic as text
 from text.analysis import passages
@@ -72,7 +77,8 @@ INPUT_GUIDANCE = {
     "source_dependence": (
         f"Choose 2–{MAX_ORIGINALS} different originals. Choose a saved extraction "
         "instead of the file to check both wording and file bytes. Wording checks "
-        "need 8–5,000 words or numbers per source and up to 100,000 characters total."
+        "need 8–5,000 words or numbers per source and up to 100,000 characters total. "
+        "Inspect differences in either version. Search and comparison stay local."
     ),
     "copied_text": (
         "Choose at least two sources with eight or more words or numbers each. "
@@ -99,13 +105,45 @@ INPUT_GUIDANCE = {
         "UTF-8 text, .eml email, or unencrypted PDF, up to 16 MiB. Cloudflare OCR "
         "can separately read PDF pages without a text layer. Inspect "
         "uncertain or skipped pages against the original. Office formats "
-        "are unsupported."
+        "are unsupported. Select app order history and statement PDFs together "
+        "to check for the same payment. App order reviews allow up to eight "
+        "documents totaling 16 MiB or less."
+    ),
+    "email_attachments": (
+        "Choose one nonempty document, image or audio file up to 4 MiB and "
+        f"1–{attachments.MAX_EMAILS} .eml documents. Select up to 16 MiB in total. "
+        "Only named, direct Base64 attachments are checked. The comparison stays local."
+    ),
+    "event_notices": (
+        "Choose two public post excerpts, each containing one Event JSON-LD object "
+        f"with a title. Use up to {NOTICE_CHARACTERS:,} characters in total. "
+        "Record publication and collection times when adding each excerpt."
+    ),
+    "travel_history": (
+        f"Choose 2–{travel.MAX_EMAILS} supplied .eml flight confirmations or updates, "
+        "up to 16 MiB altogether. Each body must start with Flight itinerary and "
+        "describe one numbered leg. Compare the wording with any supported "
+        "FlightReservation markup in that body."
+    ),
+    "email_references": (
+        "Choose up to 16 original .eml documents, 16 MiB together. Check exact "
+        "Message-ID, In-Reply-To and References fields locally."
+    ),
+    "exhibit_inventory": (
+        "Choose one PDF with native text, its IPED CSV and up to 16 documents, "
+        "images or audio files. Use at most 16 MiB together. The CSV can have "
+        "up to 128 entries in English or Brazilian Portuguese and 256 KiB."
     ),
     "document_comparison": (
         "Choose one saved text extraction from each of two unencrypted PDFs. "
         f"Compare up to {passages.MAX_CHARACTERS:,} characters in total and up to "
         f"{pdf_comparison.MAX_TOKENS:,} words or numbers and "
         f"{pdf_comparison.MAX_PASSAGES} passages per PDF. Scans need separate review."
+    ),
+    "droid_report": (
+        "Choose one DROID .csv document (one row per file, up to 128 rows and "
+        f"512 KiB) and 1–{droid.MAX_ORIGINALS} other documents or images. "
+        "Match locally by size and SHA-256 or SHA-512. Up to 16 MiB together."
     ),
     "image_metadata": (
         "JPEG or PNG originals, up to 16 MiB. Metadata describes source "
@@ -114,6 +152,11 @@ INPUT_GUIDANCE = {
     "image_similarity": (
         "Choose two JPEG or single-frame PNG originals, up to 16 MiB together. "
         "Only the primary picture of a multi-picture JPEG is compared."
+    ),
+    "bagit_receipt": (
+        "Choose one self-contained BagIt 0.97 or 1.0 .zip document with UTF-8 "
+        "SHA-256 manifests. Up to 16 MiB compressed, 32 MiB expanded and 256 entries. "
+        "The check runs locally and never fetches missing files."
     ),
     "audio_metadata": (
         "Uncompressed 16-bit PCM WAV or AAC M4A, including retained call additions. "
@@ -211,7 +254,38 @@ OPERATIONS = {
         max_text_characters=LEAD_CHARACTERS,
     ),
     "native_text": Operation(
-        "Extract document text", documents.native_text, ("document",), version="5"
+        "Extract document text", documents.native_text, ("document",), version="8"
+    ),
+    "email_attachments": Operation(
+        "Find a file in email attachments",
+        attachments.compare,
+        ("document", "image", "audio"),
+        context_required=True,
+    ),
+    "event_notices": Operation(
+        "Compare event notices",
+        event_notices.compare,
+        ("text",),
+        context_required=True,
+        max_text_characters=NOTICE_CHARACTERS,
+    ),
+    "travel_history": Operation(
+        "Compare flight itineraries",
+        travel.compare,
+        ("document",),
+        context_required=True,
+    ),
+    "email_references": Operation(
+        "Check email references",
+        references.email_references,
+        ("document",),
+        context_required=True,
+    ),
+    "exhibit_inventory": Operation(
+        "Check report exhibits",
+        exhibits.exhibit_inventory,
+        ("document", "image", "audio"),
+        context_required=True,
     ),
     "document_comparison": Operation(
         "Compare PDF text",
@@ -219,6 +293,12 @@ OPERATIONS = {
         ("document",),
         context_required=True,
         max_text_characters=passages.MAX_CHARACTERS,
+    ),
+    "droid_report": Operation(
+        "Check file formats against DROID",
+        droid.compare,
+        ("document", "image"),
+        context_required=True,
     ),
     "image_metadata": Operation(
         "Inspect image metadata", image_metadata.image_metadata, ("image",), version="4"
@@ -228,6 +308,13 @@ OPERATIONS = {
         similarity.compare,
         ("image",),
         version="2",
+        context_required=True,
+    ),
+    "bagit_receipt": Operation(
+        "Check a BagIt delivery",
+        verify_delivery,
+        ("document",),
+        version=BAGIT_VERSION,
         context_required=True,
     ),
     "audio_metadata": Operation(
@@ -249,6 +336,7 @@ OPERATIONS = {
         qr_codes,
         ("image",),
         additional_on_evidence=True,
+        version="2",
         context_required=True,
     ),
     "plate_ocr": Operation(
@@ -285,7 +373,7 @@ OPERATIONS = {
         "Extract identifiers and dates",
         text.extract_entities,
         TEXT,
-        version="5",
+        version="6",
         max_text_characters=MAX_TEXT_CHARS,
     ),
     "pair_authorship": Operation(
@@ -315,6 +403,7 @@ OPERATIONS = {
         "Check source independence",
         compare_sources,
         TEXT,
+        version="2",
         context_required=True,
         max_text_characters=passages.MAX_CHARACTERS,
     ),
@@ -497,15 +586,34 @@ def get_operation(name):
 OPERATION_GROUPS = {
     "What is in these files?": {
         "native_text": "Read document and email text with page or line references.",
+        "email_attachments": (
+            "Compare the file’s size and SHA-256 with attachments, even after a rename."
+        ),
+        "event_notices": "Check two listings for changes in time, venue or status.",
+        "travel_history": (
+            "Review changes and cancellations in supplied flight emails."
+        ),
+        "email_references": (
+            "Find missing or conflicting message IDs across selected emails."
+        ),
+        "exhibit_inventory": (
+            "Check a report’s exhibit labels against its IPED list and supplied files."
+        ),
         "document_comparison": (
             "Choose two saved PDF text extractions to check wording and order "
             "against the original pages."
+        ),
+        "droid_report": (
+            "Check whether a supplied format report helps explain a missing preview."
         ),
         "image_metadata": (
             "Compare decoded image properties with embedded metadata claims."
         ),
         "image_similarity": (
             "Check two originals locally for identical bytes or possible visual reuse."
+        ),
+        "bagit_receipt": (
+            "Compare received files and covered metadata with their SHA-256 lists."
         ),
         "audio_metadata": (
             "Inspect recording properties and numerical signal intervals."

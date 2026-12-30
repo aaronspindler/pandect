@@ -1,0 +1,124 @@
+{% extends "core/analysis/base.html" %}
+{% load evidence_links %}
+{% block title %}Assemblyline report · {{ case.name }}{% endblock %}
+{% block content %}
+{% if original %}
+  <a class="back-link" href="{{ request.path }}{% querystring original=None %}">Choose another document</a>
+{% elif report %}
+  <a class="back-link" href="{% url 'core:evidence:detail' case.pk 'document' report.pk %}">Back to report</a>
+{% else %}
+  <a class="back-link" href="{% url 'core:evidence:list' case.pk %}">Back to evidence</a>
+{% endif %}
+<header class="page-header"><div><h1>Assemblyline report</h1></div></header>
+{% if problem %}
+  <p class="notice" role="alert">{{ problem }}</p>
+  {% if report %}<a class="record-link" href="{% url 'core:evidence:detail' case.pk 'document' report.pk %}">Open retained report</a>{% endif %}
+{% elif not original %}
+  <p>Choose one active document to compare with <strong>{{ report.title }}</strong>. Pandect checks the retained bytes on this installation. Nothing goes to Assemblyline.</p>
+  <p class="muted">Use a full submission response from Assemblyline v4 up to 1 MiB and an original up to 16 MiB.</p>
+  {% include 'ui/components/collection_search.html' with page=page query=query input_id='document-query' label='Find a document' placeholder='Title or filename' clear_url=request.path only %}
+  {% if page.object_list %}
+    <ul class="source-list">
+      {% for item in page %}
+        <li>
+          <a class="record-link" href="{% querystring original=item.pk %}">{{ item.title }}</a>
+          <div class="muted">{{ item.original_filename }} · {{ item.byte_size|filesizeformat }} · Added {{ item.created_at|date:"j M Y, H:i T" }}</div>
+        </li>
+      {% endfor %}
+    </ul>
+    {% include "ui/components/pagination.html" with page=page query=request.GET label="Document pages" only %}
+  {% elif query %}
+    {% include "ui/components/empty_state.html" with heading="No matching documents" message="Try another title or filename, or clear the search." only %}
+  {% else %}
+    {% include "ui/components/empty_state.html" with heading="No other active documents" message="An owner or editor can add the original to Evidence." only %}
+  {% endif %}
+{% else %}
+  <h2 id="root-outcome">{% if matches %}Root checksum matches{% elif summary.root %}Different root checksum{% else %}Root unresolved{% endif %}</h2>
+  {% if matches %}
+    <p>The digest alone cannot authenticate this report or establish compromise.</p>
+    <div class="actions">
+      <a class="record-link" href="#file-heading">{{ summary.files|length }} file{{ summary.files|length|pluralize }} in tree</a>
+      <a class="record-link" href="#services-heading">{{ summary.results }} service result{{ summary.results|pluralize }} · {{ summary.errors }} error{{ summary.errors|pluralize }}</a>
+    </div>
+    {% if summary.gaps %}
+      <details class="disclosure">
+        <summary>Coverage gaps · {{ summary.gaps|length }}</summary>
+        <ul>{% for gap in summary.gaps %}<li>{{ gap }}</li>{% endfor %}</ul>
+      </details>
+    {% endif %}
+  {% elif summary.root %}
+    <p>The submitted file has a different SHA-256. No observations are linked to this document.</p>
+    <p>Reported at /api_response/files/0/sha256 · <code>{{ summary.root }}</code></p>
+  {% else %}
+    <p>Expected one submitted file with an unambiguous SHA-256. Check the files and tree in the retained report. No observations are linked.</p>
+  {% endif %}
+  <div class="analysis-comparison">
+    {% with source=report role="Supplied report" %}{% partial source %}{% endwith %}
+    {% with source=original role="Selected document" %}{% partial source %}{% endwith %}
+  </div>
+  {% if summary.root %}
+    <p>{% if summary.reported_size is None %}Reported size missing or invalid{% else %}Reported size {{ summary.reported_size }} byte{{ summary.reported_size|pluralize }}{% endif %} · Verified document {{ original.byte_size }} byte{{ original.byte_size|pluralize }}</p>
+  {% endif %}
+  <p>Submission <bdi>{{ summary.sid|default:"ID missing" }}</bdi> · {{ summary.state|default:"State missing" }} · Server {{ summary.version }}</p>
+  <p>Submitted {{ summary.submitted|default:"time missing" }} · Completed {{ summary.completed|default:"time missing" }}</p>
+  {% if matches %}
+    <section class="analysis-section" aria-labelledby="file-heading">
+      <h2 id="file-heading" tabindex="-1">Reported files</h2>
+      <p>Child files and service outputs are references in the report. Missing results can reflect filters or gaps in the export.</p>
+      <p>Selected · {{ summary.selected|join:", "|default:"None listed" }}<br>Excluded · {{ summary.excluded|join:", "|default:"None listed" }}</p>
+      <ul class="source-list">
+        {% for item in summary.files %}
+          <li id="report-file-{{ item.number }}" tabindex="-1">
+            <strong>File {{ item.number }} · {% if item.parent %}Child{% else %}Root{% endif %} · {{ item.digest|slice:":12" }}…</strong>
+            {% if item.parent %}from <a class="record-link" href="#report-file-{{ item.parent }}">File {{ item.parent }}</a>{% endif %}
+            <div>{% if item.services %}Results from {{ item.services|join:", " }}{% else %}No named service result{% endif %}</div>
+            <details><summary>File reference</summary><p>{{ item.path }}</p></details>
+          </li>
+        {% empty %}<li>No verified path through the supplied file tree.</li>{% endfor %}
+      </ul>
+    </section>
+    <section aria-labelledby="services-heading">
+      <h2 id="services-heading" tabindex="-1">Service observations</h2>
+      <p>Section titles come from the reporting tools. Inspect the original report for the full context.</p>
+      <ul class="source-list">
+        {% for row in summary.observations %}
+          <li>
+            <h3><bdi>{{ row.name|default:"Service missing" }}</bdi> · {{ row.version|default:"Version missing" }}</h3>
+            <p class="muted">{% if row.number %}<a class="record-link" href="#report-file-{{ row.number }}">File {{ row.number }}</a>{% else %}Unresolved input{% endif %} · {{ row.digest|slice:":12" }}… · {{ row.created|default:"Result time missing" }}</p>
+            {% if row.error %}
+              <p class="notice">Service error · {{ row.error }} · {{ row.status|default:"Status missing" }}</p>
+            {% else %}
+              {% if row.partial %}<p class="notice">Partial result or completeness unknown</p>{% endif %}
+              {% if row.stopped %}<p>Service flagged the file for stopping further stages.</p>{% endif %}
+              {% for title in row.titles %}<p><bdi>{{ title|default:"Title missing" }}</bdi></p>{% empty %}<p>No section titles supplied.</p>{% endfor %}
+              {% for file in row.outputs %}
+                <p><strong>{{ file.kind }}</strong> · {% if file.number %}<a class="record-link" href="#report-file-{{ file.number }}">File {{ file.number }}</a> · {% elif file.kind == "Extracted" %}Unresolved · {% endif %}<bdi>{{ file.name|default:"Name missing" }}</bdi> · {% if file.digest %}{{ file.digest|slice:":12" }}…{% else %}Digest missing{% endif %}</p>
+              {% endfor %}
+            {% endif %}
+            <details><summary>Report references</summary>
+              <p>{{ row.path }}</p>
+              {% for title in row.titles %}<p>Title {{ forloop.counter }} · result/sections/{{ forloop.counter0 }}/title_text</p>{% endfor %}
+              {% for file in row.outputs %}<p>{{ file.path }} · {{ file.digest|default:"Digest missing" }}</p>{% endfor %}
+            </details>
+          </li>
+        {% empty %}<li>No attributable service observations.</li>{% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+  <details class="disclosure">
+    <summary>Submission references</summary>
+    <p>Assemblyline v4 full submission JSON · /api_server_version</p>
+    <p>/api_response/sid · /api_response/state · /api_response/times/submitted · /api_response/times/completed</p>
+    <p>/api_response/files/0/sha256 · /api_response/files/0/size · /api_response/params/services</p>
+  </details>
+{% endif %}
+{% endblock %}
+{% partialdef source %}
+  <section>
+    <h3>{{ role }}</h3>
+    {% url 'core:evidence:detail' case.pk 'document' source.pk as reader %}
+    <a class="record-link" href="{% citation_link reader request.get_full_path case.pk 'Back to report check' %}">{{ source.title }}</a>
+    <p>{{ source.original_filename }} · {% if source.collected_at %}Collected {{ source.collected_at|date:"j M Y, H:i:s T" }}{% else %}Collection time missing{% endif %}</p>
+    <details><summary>Verified SHA-256</summary><p><code>{{ source.sha256 }}</code></p></details>
+  </section>
+{% endpartialdef %}

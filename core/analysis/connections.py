@@ -7,8 +7,8 @@ from django.contrib import messages
 from django.contrib.postgres.aggregates import BoolOr
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import CharField, Count, F, OuterRef, Q, Subquery, Value
-from django.db.models.functions import Cast, Coalesce, Concat, Substr
+from django.db.models import CharField, Count, F, OuterRef, Q, Subquery, Value, Window
+from django.db.models.functions import Cast, Coalesce, Concat, RowNumber, Substr
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -27,7 +27,7 @@ from core.analysis.errors import AnalysisError
 from core.analysis.identifier_links import RULES, add_links, review_history, save_review
 from core.analysis.navigation import add_finding_returns
 from core.analysis.published import EARLIER_IDENTIFIER_CANDIDATES
-from core.models import AnalysisFindingSource, AnalysisReview
+from core.models import AnalysisFinding, AnalysisFindingSource, AnalysisReview
 
 IDENTIFIERS = {
     "email": "Email",
@@ -57,7 +57,8 @@ class IdentifierForm(FindingScopeForm):
 def _occurrences(case, queryset):
     return queryset.annotate(
         run_id=F("result__run_id"),
-        excerpt=F("preview"),
+        # Keep both columns when Django masks the window query's ordering fields.
+        excerpt=Substr("preview", 1, 300),
         important=marked_finding(case),
         raw_item=raw_finding_item(),
     ).only(
@@ -77,20 +78,23 @@ def _occurrences(case, queryset):
 
 def _latest_occurrences(case, matching):
     """Keep the newest occurrence per original, including across overlapping runs."""
-    originals = (
-        AnalysisFindingSource.objects.filter(case=case, finding__in=matching)
-        .order_by(
-            "kind",
-            "evidence_id",
-            "attachment_id",
-            "-finding__result__run__created_at",
-            "-finding__result__run_id",
-            "finding__item_index",
+    # Apply citation eligibility once before picking the first match per source.
+    return (
+        matching.filter(sources__case=case)
+        .annotate(
+            position=Window(
+                RowNumber(),
+                partition_by=[
+                    "sources__kind",
+                    "sources__evidence_id",
+                    "sources__attachment_id",
+                ],
+                order_by=["-result__run__created_at", "-result__run_id", "item_index"],
+            )
         )
-        .distinct("kind", "evidence_id", "attachment_id")
-        .values("finding_id")
+        .filter(position=1)
+        .distinct()
     )
-    return matching.filter(pk__in=Subquery(originals))
 
 
 def _page_rows(case, queryset, request, group):
@@ -124,8 +128,10 @@ def review(request, case_id, finding_id):
         match_digest=request.GET.get("key", ""),
         result__run__operation="entities",
     )
-    current = _latest_occurrences(case, matching)
-    finding = get_object_or_404(_occurrences(case, current), pk=finding_id)
+    # Apply the requested ID after ranking so a stale occurrence cannot win.
+    current = _latest_occurrences(case, matching).values("pk")
+    eligible = AnalysisFinding.objects.filter(case=case, pk__in=current)
+    finding = get_object_or_404(_occurrences(case, eligible), pk=finding_id)
     group = {
         "match_kind": kind,
         "match_digest": finding.match_digest,

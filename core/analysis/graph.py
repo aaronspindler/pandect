@@ -8,17 +8,15 @@ from itertools import batched
 from uuid import UUID
 
 from django.core.paginator import Paginator
-from django.db.models import F
 from django.http import Http404
 from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.http import require_safe
 
-from cases.permissions import case_context, get_case
+from cases.permissions import case_context
 from config.access import product_login_required
+from core.analysis import graph_live
 from core.analysis.catalogue import (
-    finding_queryset,
-    raw_finding_item,
     resolved_findings,
 )
 from core.analysis.errors import AnalysisError
@@ -29,9 +27,16 @@ from core.analysis.graph_groups import (
     bounded_graph,
     group_page,
 )
+from core.analysis.graph_leads import (
+    NARRATIVE,
+    graph_findings,
+    page_relationships,
+    valid_relationship,
+)
 from core.analysis.important import has_available_citations
 from core.analysis.navigation import finding_url
 from core.analysis.passages import needs_passage_content
+from core.analysis.projection import is_ai_suggestion
 from core.analysis.result_reader import citation_targets, source_excerpt
 from core.analysis.source_resolution import SourceResolutionCache, resolve_snapshots
 from core.analysis.sources import cited_text_range
@@ -103,8 +108,16 @@ def _valid_sighting_locations(anchors, sources):
     return not locations
 
 
-def _valid_passages(run, item, sources, cache):
+def _valid_passages(run, item, sources, cache, relationship):
     """Replay exact passages without treating a summary as a quotation."""
+    if run.operation == NARRATIVE:
+        if not relationship or len(sources) != 1:
+            return False
+        try:
+            (source,) = _cited_sources(run, set(sources), cache)
+            return valid_relationship(cache.case, relationship, item, source)
+        except AnalysisError, AttributeError, KeyError, TypeError, ValueError:
+            return False
     if needs_passage_content(run.operation, item["label"]):
         # The catalogue already verified temporal claims and document comparisons.
         return True
@@ -184,12 +197,14 @@ def _valid_passages(run, item, sources, cache):
     return True
 
 
-def _citation_url(case, page, finding, source, *, origin, label):
+def _citation_url(case, page, finding, source, *, show_leads, origin, label):
     query = {"page": page.number} if page else {"view": "citation"}
     url = reverse(
         "core:analysis:graph",
         args=[case.pk],
-        query=query | {"finding": finding.pk, "source": source.id},
+        query=query
+        | _lead_query(show_leads)
+        | {"finding": finding.pk, "source": source.id},
         fragment="citation",
     )
     return citation_link(url, origin, case.pk, label)
@@ -296,20 +311,16 @@ def _reader(case, actor, finding, run, sources, source, cache):
     return row
 
 
-def _graph_findings(case):
-    return (
-        finding_queryset(case, {}, case_wide_latest=True)
-        .exclude(result__run__operation="narrative_relationships")
-        .annotate(run_id=F("result__run_id"), raw_item=raw_finding_item())
-        .only("id", "result_id", "item_index", "label")
-    )
+def _lead_query(show_leads):
+    return {"leads": "1"} if show_leads else {}
 
 
-def _checked_citations(case, findings, cache):
-    for finding, run, sources, warning in resolved_findings(
-        case, findings, references_only=True
-    ):
+def _checked_citations(case, findings, cache, show_leads=False):
+    resolved = list(resolved_findings(case, findings, references_only=True))
+    relationships = page_relationships(case, resolved, show_leads)
+    for finding, run, sources, warning in resolved:
         raw = finding.raw_item
+        finding.relationship = relationships.get(finding.pk)
         by_id = {source.id: source for source in sources}
         if (
             not has_available_citations(run.operation, raw, by_id)
@@ -317,15 +328,15 @@ def _checked_citations(case, findings, cache):
             or set(raw["source_ids"]) != by_id.keys()
             or not isinstance(raw.get("anchors", []), list)
             or not all(_valid_citation(a, by_id) for a in raw.get("anchors", []))
-            or not _valid_passages(run, raw, by_id, cache)
+            or not _valid_passages(run, raw, by_id, cache, finding.relationship)
         ):
             by_id = {}
         yield finding, run, sources, warning, by_id
 
 
-def _case_citations(case):
+def case_citations(case, *, show_leads=False):
     """Check the size before resolving sources. Keep one route per original."""
-    findings = _graph_findings(case)
+    findings = graph_findings(case, show_leads)
     if findings[MAX_GRAPH_ITEMS:].exists():
         raise AnalysisError("graph_budget_exhausted")
     citations = defaultdict(dict)
@@ -337,7 +348,9 @@ def _case_citations(case):
             if position + len(batch) > MAX_GRAPH_ITEMS:
                 raise AnalysisError("graph_budget_exhausted")
             cache = SourceResolutionCache(case, active_only=True, check_files=False)
-            for finding, _, _, _, by_id in _checked_citations(case, batch, cache):
+            for finding, run, _, _, by_id in _checked_citations(
+                case, batch, cache, show_leads
+            ):
                 for source in by_id.values():
                     originals = citations[source.kind]
                     key = source.item.pk
@@ -351,7 +364,10 @@ def _case_citations(case):
                             raise AnalysisError("graph_budget_exhausted")
                     originals[key] = {
                         "estimate": estimate,
+                        "suggestion": is_ai_suggestion(run.operation, finding.raw_item),
+                        "relationship": finding.relationship,
                         "route": {
+                            **_lead_query(show_leads),
                             "page": position // FINDINGS_PER_PAGE + 1,
                             "finding": finding.pk,
                             "source": source.id,
@@ -369,6 +385,7 @@ def _finding_id(value):
 
 
 def _shared_originals(request, case):
+    show_leads = request.GET.get("leads") == "1"
     chosen = set(map(_finding_id, request.GET.getlist("chosen")))
     comparing = request.GET.get("compare") == "1"
     context = case_context(case, request.user) | {
@@ -376,11 +393,12 @@ def _shared_originals(request, case):
         "view": "shared",
         "limit": MAX_CHOSEN,
         "chosen": sorted(chosen),
+        "revise": _finding_id(v) if (v := request.GET.get("revise")) else None,
     }
     template = "core/analysis/graph_shared.html"
     if len(chosen) > MAX_CHOSEN:
         return render(request, template, context | {"oversized": True}, status=400)
-    findings = _graph_findings(case)
+    findings = graph_findings(case, show_leads)
     selected = findings.filter(pk__in=chosen)
     cache = SourceResolutionCache(case, active_only=True, check_files=False)
     number = request.GET.get("page")
@@ -390,7 +408,7 @@ def _shared_originals(request, case):
         page = Paginator(findings, FINDINGS_PER_PAGE).get_page(number)
         rows = []
         for finding, run, sources, warning, by_id in _checked_citations(
-            case, page, cache
+            case, page, cache, show_leads
         ):
             if not by_id and finding.pk in chosen:
                 return render(request, template, context | {"stale": True})
@@ -402,6 +420,7 @@ def _shared_originals(request, case):
                     row
                     | {
                         "pk": finding.pk,
+                        "relationship": finding.relationship,
                         "run_id": finding.run_id,
                         "title": sources[0].item.title,
                         "warning": warning,
@@ -431,7 +450,7 @@ def _shared_originals(request, case):
     groups = {}
     digests = Counter()
     for finding, run, sources, warning, by_id in _checked_citations(
-        case, selected, cache
+        case, selected, cache, show_leads
     ):
         if not by_id:
             return render(request, template, context | {"stale": True})
@@ -471,7 +490,13 @@ def _shared_originals(request, case):
         group["copies"] = digests[group["digest"]] if group["digest"] else 0
     ordered = sorted(groups.values(), key=lambda g: -g["count"])
     page = Paginator(ordered, FINDINGS_PER_PAGE).get_page(number)
-    query = {"view": "shared", "chosen": sorted(chosen), "compare": "1"}
+    query = {"view": "shared", "chosen": sorted(chosen), "compare": "1"} | _lead_query(
+        show_leads
+    )
+    if request.GET.get("accepted") == "1":
+        query["accepted"] = "1"
+    if context["revise"]:
+        query["revise"] = context["revise"]
     origin = reverse(
         "core:analysis:graph", args=[case.pk], query=query | {"page": page.number}
     )
@@ -482,6 +507,7 @@ def _shared_originals(request, case):
                 None,
                 edge["finding"],
                 edge["source"],
+                show_leads=show_leads,
                 origin=origin + "#" + edge["id"],
                 label="Back to shared originals",
             )
@@ -501,7 +527,11 @@ def _shared_originals(request, case):
 @product_login_required
 @require_safe
 def investigation_graph(request, case_id):
-    case = get_case(request.user, case_id)
+    return graph_live.render(request, case_id, _graph_page)
+
+
+def _graph_page(request, case):
+    show_leads = request.GET.get("leads") == "1"
     view = request.GET.get("view")
     if view in ("groups", "list"):
         section = request.GET.get("section", "conversations")
@@ -510,7 +540,7 @@ def investigation_graph(request, case_id):
         return bounded_graph(
             request,
             case,
-            partial(group_page, section=section, get_citations=_case_citations),
+            partial(group_page, section=section, get_citations=case_citations),
         )
     if view == "shared":
         return bounded_graph(request, case, _shared_originals)
@@ -518,15 +548,20 @@ def investigation_graph(request, case_id):
     citation = request.GET.get("source")
     navigation = citation_navigation_context(request)
     origin = navigation.get("citation_back_url", "")
-    findings = _graph_findings(case)
+    findings = graph_findings(case, show_leads)
     if view == "citation":
         findings = findings.filter(pk=_finding_id(selected or ""))
-    page = Paginator(findings, FINDINGS_PER_PAGE).get_page(request.GET.get("page"))
+    number = graph_live.finding_page_number(
+        request, findings, selected, FINDINGS_PER_PAGE
+    )
+    page = Paginator(findings, FINDINGS_PER_PAGE).get_page(number)
     groups = {}
     reader = None
     unavailable = 0
     cache = SourceResolutionCache(case, active_only=True, check_files=False)
-    for finding, run, sources, warning, by_id in _checked_citations(case, page, cache):
+    for finding, run, sources, warning, by_id in _checked_citations(
+        case, page, cache, show_leads
+    ):
         raw = finding.raw_item
         if not by_id:
             unavailable += 1
@@ -544,6 +579,7 @@ def investigation_graph(request, case_id):
             case,
             None if view == "citation" else page,
             finding,
+            show_leads=show_leads,
             origin=origin,
             label=navigation.get("citation_back_label", ""),
         )
@@ -553,6 +589,7 @@ def investigation_graph(request, case_id):
                 (source.item, source.attachment),
                 {
                     "title": source.item.title,
+                    "record_id": (source.attachment or source.item).pk,
                     "kind": KIND_LABELS[source.kind],
                     "source_kind": source.kind,
                     "attachment": addition_label(source, run.operation),
@@ -562,6 +599,7 @@ def investigation_graph(request, case_id):
             current = active and index == position
             edge = {
                 "row": row,
+                "relationship": finding.relationship,
                 "id": f"citation-{finding.pk}-{source.id}",
                 "url": link(source),
                 "active": active,
@@ -576,6 +614,18 @@ def investigation_graph(request, case_id):
                 reader = _reader(
                     case, request.user, finding, run, sources, source, cache
                 )
+                if relationship := finding.relationship:
+                    reader["relationship_url"] = reverse(
+                        "core:analysis:relationships",
+                        args=[case.pk],
+                        query={"lead": relationship.pk},
+                        fragment=f"relationship-{relationship.pk}",
+                    )
+                    reader["graph_url"] = reverse(
+                        "core:analysis:graph",
+                        args=[case.pk],
+                        query=_lead_query(show_leads) | {"page": page.number},
+                    )
                 retry = edge["url"].partition("#")[0]
                 if passages := reader.get("passages"):
                     reader["passages"] = Paginator(
@@ -596,7 +646,7 @@ def investigation_graph(request, case_id):
     if reader is None and (selected is not None or citation is not None):
         raise Http404
     return render(
-        request,
+        graph_live.at_page(request, page),
         "core/analysis/graph.html",
         case_context(case, request.user)
         | navigation
@@ -607,9 +657,8 @@ def investigation_graph(request, case_id):
             "reader": reader,
             "page": page,
             "unavailable": unavailable,
-            "pages_query": {"source_return": request.GET["source_return"]}
-            if navigation
-            else {},
+            "pages_query": _lead_query(show_leads)
+            | ({"source_return": request.GET["source_return"]} if navigation else {}),
             "origin": reader["retry_url"] + "#" + reader["edge"]["id"]
             if reader
             else "",

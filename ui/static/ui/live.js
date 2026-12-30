@@ -64,20 +64,24 @@
 
     // A collection remains stable until its reader explicitly requests fresh results.
     const collection = document.querySelector("[data-collection-kind]");
+    const graphRegion = document.querySelector(".graph-workspace");
     let notice, noticeStatus;
-    if (collection) {
+    if (collection || graphRegion) {
       notice = document.createElement("a");
       notice.className = "record-link";
       notice.textContent = "Show updated results";
       notice.dataset.refreshResults = "";
       notice.hidden = true;
-      noticeStatus = document.createElement("span");
+      noticeStatus = document.createElement(graphRegion ? "p" : "span");
       noticeStatus.className = "visually-hidden";
       noticeStatus.setAttribute("role", "status");
-      collection.before(noticeStatus, notice);
+      (collection || graphRegion).before(noticeStatus, notice);
     }
+    const graph = graphRegion && window.PandectGraph(graphRegion, {
+      notice, status: noticeStatus, signal, versions, retryUpdates,
+    });
     function showCollectionChange() {
-      if (!notice || !displayed || !versions) return;
+      if (!collection || !displayed || !versions) return;
       const kind = collection.dataset.collectionKind;
       const keys = kind === "case-tools" ? ["evidence", "findings", "important", "work"] :
         kind === "important" ? ["important", "evidence", "findings"] : [kind];
@@ -121,14 +125,17 @@
     function schedule() {
       clearTimeout(timer);
       if (!stopped && !document.hidden) {
+        const disconnected = !source || source.readyState !== EventSource.OPEN;
         if (paused()) {
           // A visibility change can arrive during the last failed request.
           if (snapshotDue) timer = setTimeout(refresh, 0);
+          // A paused graph still needs access checks when the stream is down.
+          else if (graph && disconnected) timer = setTimeout(forceRefresh, 30000);
           return;
         }
         const pending = localWork();
         const delay = pending && chatId ? 1000 : (caseBusy || pending ? 5000 : 30000);
-        const polling = forceNext || snapshotDue || failures || !source || source.readyState !== EventSource.OPEN;
+        const polling = forceNext || snapshotDue || failures || disconnected;
         const next = polling ? (forceNext ? 0 : snapshotDue && !failures ? 100 : delay * 2 ** failures) : Infinity;
         const untilDeadline = failures ? Infinity : Math.max(0, deadline - performance.now());
         const wait = Math.min(next, untilDeadline);
@@ -224,7 +231,11 @@
         const response = await fetch(statusUrl, {...options, headers: {Accept: "application/json"}});
         if (!checkAccess(response)) return;
         const snapshot = await response.json();
-        if (stopped || !window.PandectPrivateSession.checkRole(snapshot.role) || accessOnly) return;
+        if (stopped || !window.PandectPrivateSession.checkRole(snapshot.role)) return;
+        if (source?.readyState === window.EventSource?.CLOSED && nextStreamAttempt && Date.now() >= nextStreamAttempt) {
+          openStream(activity);
+        }
+        if (accessOnly) return;
         const changed = !versions || versions.work !== snapshot.versions.work ||
           (watchesTripWork && versions.evidence !== snapshot.versions.evidence) ||
           (versions.findings !== snapshot.versions.findings &&
@@ -274,6 +285,9 @@
           applyWaiting();
           fragmentDue = false;
         }
+        if (graph && !snapshotDue && !document.hidden) {
+          await graph.refresh(snapshot.versions, controller.signal);
+        }
         chatProgress = currentChat;
         versions = snapshot.versions;
         displayed ??= versions;
@@ -281,15 +295,12 @@
         if (!needsFragment && failures) showProgress();
         failures = 0;
         hideRetry();
-        if (source?.readyState === window.EventSource?.CLOSED && nextStreamAttempt && Date.now() >= nextStreamAttempt) {
-          openStream(activity);
-        }
       } catch {
-        if (stopped || accessOnly) return;
+        if (stopped || accessOnly || (graph && (snapshotDue || document.hidden))) return;
         if (loadSaved) refreshSaved = true;
         failures++;
         if (paused()) {
-          closeStream();
+          if (!graph) closeStream();
           retry.hidden = false;
           if (controls) {
             retry.textContent = "Retry updates";
@@ -305,10 +316,15 @@
         schedule();
       }
     }
+    function requestSnapshot() {
+      snapshotDue = true;
+      // Do not let a slow graph render hold up the next access check.
+      if (graph?.loading) controller?.abort();
+    }
     function forceRefresh() {
       if (stopped) return;
       // A missing page still needs an access check while progress is paused.
-      snapshotDue = true;
+      requestSnapshot();
       forceNext = !paused();
       refresh();
     }
@@ -328,21 +344,26 @@
     document.addEventListener("focusout", () => {
       if (waiting.size) setTimeout(() => { if (waiting.size && !stopped && !paused()) applyWaiting(); }, 0);
     }, listeners);
-    retry.addEventListener("click", event => {
-      if (controls && !window.PandectPage.isPlainClick(event)) return;
-      event.preventDefault();
+    function retryUpdates() {
       failures = 0;
       openStream(activity);
       forceRefresh();
+    }
+    retry.addEventListener("click", event => {
+      if (controls && !window.PandectPage.isPlainClick(event)) return;
+      event.preventDefault();
+      retryUpdates();
     }, listeners);
     retry.addEventListener("blur", () => { if (!failures) hideRetry(); }, listeners);
     document.addEventListener("visibilitychange", () => {
       clearTimeout(timer);
-      if (document.hidden) closeStream();
-      else if (!stopped) {
-        if (!paused()) openStream(activity);
+      if (document.hidden) {
+        closeStream();
+        if (graph?.loading) controller?.abort();
+      } else if (!stopped) {
+        if (!paused() || graph) openStream(activity);
         // An in-flight snapshot can predate the return to this tab.
-        snapshotDue = true;
+        requestSnapshot();
         refresh();
       }
     }, listeners);
@@ -358,8 +379,8 @@
     refresh();
     return {
       invalidate() {
-        if (snapshotDue || stopped || paused()) return;
-        snapshotDue = true;
+        if (snapshotDue || stopped || (paused() && !graph)) return;
+        requestSnapshot();
         if (!controller) schedule();
       },
       fallback() {

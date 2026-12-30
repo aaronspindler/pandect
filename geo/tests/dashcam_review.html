@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+<title>Test lane · GPS and frame review</title>
+<style>
+  :root { color-scheme:light dark; --paper:#fff; --ink:#151d30; --muted:#525f77; --action:#354bd1; --rule:#dfe4ee; --soft:#f6f8fc; --warn:#915000 }
+  @media (prefers-color-scheme:dark) { :root { --paper:#151a25; --ink:#edf1fa; --muted:#afbad0; --action:#a6b4ff; --rule:#2c3648; --soft:#0e121b; --warn:#ffc375 } }
+  body { margin:1.5rem auto 5rem; max-width:60rem; padding:0 1rem; font:1rem/1.5 system-ui; font-variant-numeric:tabular-nums; background:var(--paper); color:var(--ink); overflow-wrap:anywhere }
+  h1,h2,h3,p,figure { margin:0 0 .65rem }
+  h1 { font-size:1.8rem; letter-spacing:-.025em }
+  h2 { font-size:1.25rem }
+  p { max-width:74ch }
+  small,figcaption { color:var(--muted); font-size:.92rem }
+  a,summary { color:var(--action); text-underline-offset:.16em; cursor:pointer }
+  :focus-visible { outline:3px solid var(--action); outline-offset:3px }
+  :target { scroll-margin-top:1.25rem }
+  section { border-top:1px solid var(--rule); padding-block:1.2rem }
+  section:target h2 { text-decoration:underline var(--action) .14em; text-underline-offset:.18em }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr)); gap:1.5rem }
+  .sheet { padding:1.65rem; background-color:var(--soft); background-image:linear-gradient(var(--rule) 1px,transparent 1px),linear-gradient(90deg,var(--rule) 1px,transparent 1px); background-size:2.5rem 2.5rem; margin-bottom:.5rem }
+  .plot { position:relative; width:100%; height:17rem }
+  .plot a { display:grid; place-items:center; position:absolute; transform:translate(-50%,-50%); width:2.75rem; height:2.75rem; font-weight:700; background:var(--action); border-radius:50%; color:var(--paper); border:2px solid transparent; box-sizing:border-box }
+  .plot .gap { background:var(--paper); color:var(--warn); border:2px dashed var(--warn) }
+  .plot a:target { outline:4px double var(--ink); outline-offset:3px }
+  .track { padding:0; list-style:none; margin:.25rem 0 }
+  .track a { display:block; padding:.65rem 0; border-bottom:1px solid var(--rule) }
+  .track li:target, .track li:focus-within { background:var(--soft) }
+  summary { padding:.65rem 0 }
+  code { font-size:.9em }
+  .frames { margin-top:1rem }
+  img { display:block; width:100%; height:auto; margin-bottom:.4rem }
+  strong { color:var(--warn) }
+  nav { display:flex; gap:1.5rem; flex-wrap:wrap }
+  nav a { padding-block:.5rem }
+</style>
+<body>
+<header>
+  <small>Fictional study · BlackVue-style MP4 · 9 February 2026</small>
+  <h1>Test lane recording</h1>
+  <p>Four GPS seconds have possible frames. One falls in a video gap and one has a void fix. Choose a numbered position or use the original records.</p>
+</header>
+<main>
+<section class="grid" aria-label="Positions and sources">
+  <figure>
+    <h2>Relative positions</h2>
+    <div class="sheet">
+      <div class="plot">
+        {% for p in markers %}
+          <a id="position-{{ p.row }}" href="#interval-{{ p.row }}" {% if p.reason %}class="gap"{% endif %}
+             style="left:{{ p.x }}%;top:{{ p.y }}%"
+             aria-label="GPS point {{ p.row }} · {% if p.reason %}{{ p.reason }}{% else %}{{ p.frames|length }} possible frames{% endif %}">{{ p.row }}</a>
+        {% endfor %}
+      </div>
+    </div>
+    <figcaption>North up · Tiles off · Schematic, no inferred route. The dashed circle has no supported frames.</figcaption>
+  </figure>
+  <div>
+    <h2>Original GPS records</h2>
+    <small>Reported UTC · One-second precision · 6 records</small>
+    <ul class="track">
+    {% for p in rows %}
+      <li tabindex="-1" id="source-{{ p.row }}"><a href="#interval-{{ p.row }}">{{ p.row }} · {{ p.utc|slice:"11:19" }} · {% if p.reason %}{{ p.reason }}{% else %}{{ p.frames|length }} possible frames{% endif %}</a></li>
+    {% endfor %}
+    </ul>
+    <small>No record at 12:00:03. The 2,000 ms hold starting at 3,000 ms leaves a gap until 5,000 ms.</small>
+  </div>
+</section>
+<section id="clock" tabindex="-1">
+  <h2>Two clock references</h2>
+  <p><b>Reviewer proposal · Camera +{{ offset }} seconds ahead of GPS.</b> The review uses two generated flashes and the visible UTC clock to compare one-second windows. The first and last flashes mark known second boundaries. No time was rewritten.</p>
+  {% for row,tick,clock in cues %}
+    <p><a href="#interval-{{ row }}">Record {{ row }}</a> · Flash at {{ tick }} ms · Read on screen {{ clock }}</p>
+  {% endfor %}
+  <p><strong>Conflicting reading.</strong> A six-second offset disagrees with both cues. That proposal gives no supported interval.</p>
+  <details>
+    <summary>Original recording and decoder</summary>
+    <p>Stream {{ clip.stream }} · {{ clip.version }} · {{ clip.bytes }} bytes · {{ clip.frames|length }} frames · {{ clip.time_base }} s per presentation tick.</p>
+    SHA-256 <code>{{ clip.sha256 }}</code>
+  </details>
+</section>
+{% for p in rows %}
+<section id="interval-{{ p.row }}" tabindex="-1" aria-labelledby="title-{{ p.row }}">
+  <h2 id="title-{{ p.row }}">Record {{ p.row }} · {{ p.utc|slice:"11:19" }} UTC · {% if p.reason %}{{ p.reason }}{% else %}{{ p.begin }}–{{ p.end }} ms{% endif %}</h2>
+  <nav aria-label="Record {{ p.row }} links">
+    {% if p.fix == "A" %}<a href="#position-{{ p.row }}">Back to point {{ p.row }}</a>{% endif %}
+    <a href="#source-{{ p.row }}">Back to source {{ p.row }}</a>
+    <a href="#clock">Check clock references</a>
+  </nav>
+  <p>GPS {{ p.utc }} · Fix {{ p.fix }}{% if p.fix == "A" %} · {{ p.lat }}, {{ p.lon }}{% endif %}</p>
+  <p><small>MP4 bytes [{{ p.start }}, {{ p.stop }}) · Device field {{ p.device_ms }}</small><br><code>{{ p.raw }}</code></p>
+  {% if p.reason %}
+    <p><strong>Unresolved.</strong> No frames assigned.</p>
+  {% else %}
+    <p>These frames overlap the proposed window. Each interval begins at the frame’s presentation time and excludes its end. A fix cannot identify the driver.</p>
+    <div class="grid frames">
+    {% for f in p.frames %}
+      <figure>
+        <img src="data:image/jpeg;base64,{{ f.jpeg }}" width="480" height="270" alt="Generated lane, frame {{ f.tag }}{% if f.pts == 0 %}, first flash{% elif f.pts == 6000 %}, second flash{% endif %}">
+        <figcaption>Frame {{ f.tag }} · [{{ f.pts }}, {{ f.end }}) ticks · {{ clip.time_base }} s per tick</figcaption>
+        <details><summary>Decoded RGB checksum</summary><code>{{ f.rgb_sha256 }}</code></details>
+      </figure>
+    {% endfor %}
+    </div>
+  {% endif %}
+</section>
+{% endfor %}
+</main>
+</body>
+</html>

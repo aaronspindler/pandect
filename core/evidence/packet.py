@@ -16,6 +16,8 @@ from django.views.decorators.http import require_http_methods
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
+from core.analysis.errors import AnalysisError
+from core.analysis.source_resolution import SourceResolutionCache
 from core.evidence.collection import collection_context
 from core.evidence.packet_output import PacketExhibit, packet_context, packet_response
 from core.evidence.queries import active_at_cutoff, scoped_evidence
@@ -134,23 +136,29 @@ def _source_ref(value):
     return kind, UUID(identifier)
 
 
-def packet_sources(case, refs, *, active_only=False, file_rows=None):
+def source_version(row):
+    return sha256(
+        f"{row.sha256}:{row.edited_at}:{row.archive_changed_at}".encode()
+    ).hexdigest()
+
+
+def packet_sources(case, refs, *, active_only=False, file_rows=None, through=None):
     """Match versions and optionally collect files for a single verification budget."""
     sources = []
     for ref in refs:
         kind, pk = _source_ref(ref)
         rows = scoped_evidence(case, kind).filter(pk=pk, is_archived=False)
         fields = ["title", "sha256", "edited_at", "archive_changed_at"]
-        if active_only:
-            rows = active_at_cutoff(rows, kind, None)
+        if active_only or through:
+            rows = active_at_cutoff(rows, kind, through)
+        if through:
+            rows = rows.filter(created_at__gte=case.created_at, edited_at__lte=through)
         if file_rows is not None and kind in FILE_KINDS:
             fields.extend(("case_id", "file", "byte_size"))
         row = rows.only(*fields).first()
         if row is None:
             continue
-        version = sha256(
-            f"{row.sha256}:{row.edited_at}:{row.archive_changed_at}".encode()
-        ).hexdigest()
+        version = source_version(row)
         if refs[ref] and refs[ref] != version:
             continue
         if file_rows is not None and kind in FILE_KINDS:
@@ -172,6 +180,21 @@ def packet_sources(case, refs, *, active_only=False, file_rows=None):
     return sources
 
 
+def available_originals(case, refs, *, check_files=True):
+    """Match active versions, checking file availability before taking write locks."""
+    files = {} if check_files else None
+    selected = packet_sources(case, refs, active_only=True, file_rows=files)
+    targets = {source["ref"]: source for source in selected}
+    if files:
+        cache = SourceResolutionCache(case)
+        for ref, record in files.items():
+            try:
+                cache.require_file(record)
+            except AnalysisError:
+                del targets[ref]
+    return targets
+
+
 def signed_packet_refs(case, actor, sources, *, salt=SELECTION_SALT):
     refs = {source["ref"]: source["version"] for source in sources}
     return signing.dumps([str(case.pk), str(actor.pk), refs], salt=salt, compress=True)
@@ -188,15 +211,19 @@ def packet_refs(token, case, actor, *, salt=SELECTION_SALT):
     return refs
 
 
-def _picker_url(case, token, params=None, *, review=False):
+def _picker_url(case, token, params=None, *, review=False, route=None):
     query = QueryDict(mutable=True)
     for name in ("q", "type", "page", "important", "local_only"):
         if params and params.get(name):
             query[name] = params[name]
     if token:
         query["selection"] = token
-    route = "core:evidence:packet_review" if review else "core:evidence:packet"
-    return reverse(route, args=[case.pk], query=query)
+    if route:
+        name, args = route
+    else:
+        name = "core:evidence:packet_review" if review else "core:evidence:packet"
+        args = [case.pk]
+    return reverse(name, args=args, query=query)
 
 
 def _checked_sources(case, actor, data, selected):
@@ -234,17 +261,23 @@ def _checked_sources(case, actor, data, selected):
 @never_cache
 def packet_picker(request, case_id):
     case = get_case(request.user, case_id, edit=True)
+    return pick_sources(request, case)
+
+
+def pick_sources(request, case, *, follow_up=None):
+    """Carry pending selections, versions and filters across local case workflows."""
+    route = follow_up["route"] if follow_up else None
     data = request.POST
     token = data.get("selection", request.GET.get("selection", ""))
     action = data.get("action", "page" if "page" in data else "add")
-    editing = "title" in data
+    editing = not follow_up and "title" in data
     error = ""
     checked = []
     overflow = set()
     try:
         refs = packet_refs(token, case, request.user)
     except signing.BadSignature:
-        error = "This selection could not be opened. Start a new packet."
+        error = "This selection could not be opened. Choose the sources again."
         refs = {}
     sources = packet_sources(case, refs)
     if len(sources) != len(refs):
@@ -273,7 +306,7 @@ def packet_picker(request, case_id):
                 filters["local_only"] = "1"
         elif action == "page":
             filters["page"] = data.get("page", "1")
-        elif action in {"prepare", "resume"}:
+        elif not follow_up and action in {"prepare", "resume"}:
             if checked:
                 error = (
                     "Add the checked sources or clear the checks "
@@ -287,7 +320,7 @@ def packet_picker(request, case_id):
         token = ""
     elif [source["ref"] for source in sources] != list(refs):
         token = signed_packet_refs(case, request.user, sources)
-    local_only = filters.get("local_only") == "1"
+    local_only = bool(follow_up) or filters.get("local_only") == "1"
     search = action == "filter" and filters.get("q", "").strip() and not error
     if (
         request.method == "POST"
@@ -296,7 +329,7 @@ def packet_picker(request, case_id):
         and not checked
         and not search
     ):
-        return redirect(_picker_url(case, token, filters))
+        return redirect(_picker_url(case, token, filters, route=route))
     # Draft text and pending choices travel only in POST bodies.
     draft = _remaining_draft(data, refs, sources) if editing else None
     important_only = filters.get("important") == "1"
@@ -335,6 +368,8 @@ def packet_picker(request, case_id):
         row["checked"] = row["ref"] in pending
     elsewhere = [source for source in checked if source["ref"] not in visible]
     can_add_sources = len(sources) < MAX_EXHIBITS
+    if follow_up and error == EXHIBIT_LIMIT_MESSAGE:
+        error = f"Choose up to {MAX_EXHIBITS} originals for this review."
     return render(
         request,
         "core/evidence/packet_picker.html",
@@ -356,7 +391,8 @@ def packet_picker(request, case_id):
             if checked
             else "",
             "checked_elsewhere": elsewhere,
-            "picker_url": _picker_url(case, token, filters),
+            "picker_url": _picker_url(case, token, filters, route=route),
+            "follow_up": follow_up,
             "review_url": _picker_url(case, token, filters, review=True),
             "limit": MAX_EXHIBITS,
             "can_add_sources": can_add_sources,

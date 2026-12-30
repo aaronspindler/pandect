@@ -201,6 +201,27 @@ def conversation_list(request, case_id):
     )
 
 
+@product_login_required
+@require_safe
+def sms_estimate(request, case_id):
+    """Only serve the calculator. Drafts, names, links and rates stay in the tab."""
+    case = get_case(request.user, case_id, edit=True)
+    pages = {}
+    for name in ("page", "instagram_page"):
+        number = conversation_list_page(request.GET.get(name))
+        if number > 1:
+            pages[name] = number
+    return render(
+        request,
+        "phone/sms_estimate.html",
+        case_context(case, request.user)
+        | {
+            "nav_section": "analysis",
+            "back_url": reverse("phone:conversation_list", args=[case.pk], query=pages),
+        },
+    )
+
+
 def _comparison_day_form(case, current_pair_ids, requested_pair, current_days):
     try:
         first, second = requested_pair.split(",")

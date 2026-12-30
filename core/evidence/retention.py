@@ -11,7 +11,7 @@ from django.core.exceptions import ValidationError
 from django.db import DatabaseError, IntegrityError, transaction
 from django.utils import timezone
 
-from cases.permissions import get_case
+from cases.permissions import get_case, get_case_for_verified_user
 from core.analysis.automatic import start_added_evidence_analysis
 from core.analysis.errors import AnalysisError
 from core.evidence.capacity import EvidenceCapacityError
@@ -115,6 +115,9 @@ def submit_evidence(actor, case_id, kind, data, files, *, public_source=None):
             retain_uploaded_originals() as originals,
         ):
             case = get_case(actor, case_id, edit=True, lock=True)
+            if public_source == "telegram":
+                # The actor may have lost access while staging the file or waiting.
+                case = get_case_for_verified_user(actor.pk, case_id, edit=True)
             previous = (
                 model.objects.filter(
                     case=case, uploaded_by=actor, submission_id=submission_id
@@ -126,7 +129,9 @@ def submit_evidence(actor, case_id, kind, data, files, *, public_source=None):
             if public_source is not None:
                 from socialmedia import captures
 
-                if kind not in captures.KINDS:
+                if kind not in captures.KINDS or (
+                    public_source == "telegram" and kind != "document"
+                ):
                     raise ValueError("Unsupported public material.")
                 hit = captures.lead(case, public_source)
             form = evidence_form(kind)(
@@ -134,10 +139,16 @@ def submit_evidence(actor, case_id, kind, data, files, *, public_source=None):
                 files,
                 kind=kind,
                 instance=instance,
-                public_material=public_source is not None,
+                public_source=public_source,
             )
             if not form.is_valid():
                 return EvidenceSubmission(form)
+            if public_source == "telegram":
+                try:
+                    captures.validate_channel(form)
+                except ValidationError as error:
+                    form.add_error("file", error)
+                    return EvidenceSubmission(form)
             if previous:
                 if not _matches_original(previous, form, kind, submission_id):
                     return EvidenceSubmission(

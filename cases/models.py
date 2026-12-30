@@ -80,6 +80,83 @@ class Case(models.Model):
         super().save(*args, **kwargs)
 
 
+class FollowUp(models.Model):
+    """The gap and original scope stay fixed across every handoff."""
+
+    class Gap(models.TextChoices):
+        MISSING = "missing", "Missing material"
+        CONFLICT = "conflict", "Conflicting matches"
+        UNCERTAIN = "uncertain", "Unclear detail"
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name="follow_ups")
+    question = models.CharField(max_length=200)
+    gap = models.CharField(max_length=10, choices=Gap)
+    sources = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(question__regex=r"\S")
+                & models.Q(gap__in=("missing", "conflict", "uncertain"))
+                & ~models.Q(sources={}),
+                name="case_follow_up_gap",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Follow-up {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError("A confirmed gap keeps its original scope.")
+        kwargs["force_insert"] = True
+        super().save(*args, **kwargs)
+
+
+class FollowUpChange(models.Model):
+    """Each entry attributes the full assignment and state to one investigator."""
+
+    class Status(models.TextChoices):
+        OPEN = "open", "Open"
+        RESOLVED = "resolved", "Resolved"
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    task = models.ForeignKey(FollowUp, on_delete=models.CASCADE, related_name="changes")
+    number = models.PositiveIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    assignee = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    due_on = models.DateField(null=True, blank=True)
+    status = models.CharField(max_length=8, choices=Status, default=Status.OPEN)
+    sources = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["task", "number"], name="case_follow_up_change_number"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(number__gte=1, status="open", sources={})
+                | models.Q(number__gte=2, status="resolved"),
+                name="case_follow_up_change_state",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Follow-up {self.task_id} · Change {self.number}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError("Save a new change to this follow-up.")
+        kwargs["force_insert"] = True
+        super().save(*args, **kwargs)
+
+
 class BriefRevision(models.Model):
     """A private investigator draft, optionally issued after disclosure review."""
 
@@ -145,6 +222,11 @@ class CaseActivity(models.Model):
     def __str__(self):
         return f"Activity in case {self.case_id}"
 
+    def live_versions(self):
+        # The search revision includes person points of interest. Keep these
+        # UI invalidations separate from permanent deletion inventories.
+        return self.versions() | {"search": self.search}
+
     def versions(self):
         return {
             name: getattr(self, name)
@@ -198,6 +280,112 @@ class CaseMembership(models.Model):
             raise ValidationError(
                 {"user": "The owner already has access to this case."}
             )
+
+
+class DigestSubscription(models.Model):
+    """Only the named recipient can start the offered weekly schedule."""
+
+    class Topics(models.TextChoices):
+        BOTH = "both", "New evidence and reviewed findings"
+        EVIDENCE = "evidence", "New evidence"
+        REVIEWS = "reviews", "Reviewed findings"
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    case = models.ForeignKey(
+        Case, on_delete=models.CASCADE, related_name="digest_subscriptions"
+    )
+    offered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+"
+    )
+    recipient = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+"
+    )
+    membership = models.OneToOneField(
+        CaseMembership,
+        null=True,
+        on_delete=models.CASCADE,
+        related_name="digest_subscription",
+    )
+    weekday = models.PositiveSmallIntegerField(
+        choices=list(
+            enumerate(
+                (
+                    "Monday",
+                    "Tuesday",
+                    "Wednesday",
+                    "Thursday",
+                    "Friday",
+                    "Saturday",
+                    "Sunday",
+                )
+            )
+        ),
+        verbose_name="Weekly cutoff at 00:00 UTC",
+    )
+    topics = models.CharField(max_length=8, choices=Topics, default=Topics.BOTH)
+    include_briefs = models.BooleanField(
+        default=False, verbose_name="Link case briefs issued during the week"
+    )
+    window_start = models.DateTimeField(null=True)
+    delivery = models.ForeignKey(
+        "core.TaskDelivery", null=True, on_delete=models.SET_NULL
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["case", "recipient"], name="one_case_digest_subscription"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    weekday__lte=6, topics__in=("both", "evidence", "reviews")
+                ),
+                name="case_digest_valid_schedule",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(membership__isnull=True, recipient=models.F("offered_by"))
+                    | (
+                        models.Q(membership__isnull=False)
+                        & ~models.Q(recipient=models.F("offered_by"))
+                    )
+                ),
+                name="case_digest_membership_or_owner",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Weekly digest subscription {self.pk}"
+
+
+class CaseDigest(models.Model):
+    """One published window. Keep pointers only, never a second evidence store."""
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    subscription = models.ForeignKey(
+        DigestSubscription, on_delete=models.CASCADE, related_name="digests"
+    )
+    starts_at = models.DateTimeField()
+    cutoff = models.DateTimeField()
+    published_at = models.DateTimeField(auto_now_add=True)
+    evidence = models.JSONField(default=list)
+    reviews = models.JSONField(default=list)
+    briefs = models.JSONField(default=list)
+    processing_pending = models.BooleanField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["subscription", "cutoff"], name="one_digest_per_case_cutoff"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(starts_at__lt=models.F("cutoff")),
+                name="case_digest_ordered_window",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Case digest {self.pk}"
 
 
 class CaseInvitation(models.Model):

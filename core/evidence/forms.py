@@ -65,7 +65,7 @@ class EvidenceForm(BaseEvidenceForm):
     )
     expected_edited_at = forms.DateTimeField(required=False, widget=forms.HiddenInput)
 
-    def __init__(self, *args, kind, public_material=False, **kwargs):
+    def __init__(self, *args, kind, public_source=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["kind"].choices = ((kind, self.kind_label),)
         self.fields["kind"].initial = kind
@@ -126,17 +126,24 @@ class EvidenceForm(BaseEvidenceForm):
             ("title", *self.original_fields, "transcript", "file", *COMMON_FIELDS)
         )
         additional_names = (*SOURCE_FIELDS, *self.type_fields)
-        self.additional_fields = [self[name] for name in additional_names]
+        if public_source is not None:
+            from socialmedia.captures import configure_form
+
+            # Configure labels and limits before Django caches any bound fields.
+            configure_form(self, telegram=public_source == "telegram")
+            additional_names = [
+                name
+                for name in additional_names
+                if name not in ("source_url", "collected_at")
+            ]
+        self.additional_fields = [
+            self[name] for name in additional_names if not self.fields[name].disabled
+        ]
         self.primary_fields = [
             field
             for field in self.visible_fields()
-            if field.name not in additional_names
+            if field.name not in additional_names and not field.field.disabled
         ]
-
-        if public_material:
-            from socialmedia.captures import configure_form
-
-            configure_form(self)
 
     def configure_original_fields(self, kind):
         """Configure the concrete app's retained input fields."""

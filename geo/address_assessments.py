@@ -414,11 +414,12 @@ def _plausible_candidate(address, plausible):
     )
 
 
-def _record_register(details, reference, *, province):
+def _record_register(details, reference, address):
     if reference.release or reference.status in {"ambiguous", "no_match", "matched"}:
         details.update(
             register_release=reference.release,
-            register_province=province,
+            register_province=address.province,
+            register_unit=address.unit,
             register_reference=reference.reference,
             register_postal_code=reference.postal_code,
             register_attribution=reference.attribution,
@@ -535,9 +536,7 @@ def _assess(
     ):
         reference = lookup_address(address)
         if reference.revision == register_version:
-            postal_reason = _record_register(
-                details, reference, province=address.province
-            )
+            postal_reason = _record_register(details, reference, address)
             if point := _register_point(reference):
                 return _assess_register_point(
                     address, reference, point, matches, details

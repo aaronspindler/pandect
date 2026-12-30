@@ -20,6 +20,7 @@ from phone.instagram_parser import PARSER_VERSION
 from phone.message_csv import imported_message_time
 from phone.message_images import attach_message_attachments
 from phone.models import CommunicationContext
+from phone.reply_quotes import has_reply_quote
 from phone.screenshot_presentation import attach_screenshot_provenance
 
 
@@ -176,6 +177,7 @@ def reader_context(
         imported = imported or sources.filter(primary_message=item).first()
         context["communication_context"] = imported
         if imported:
+            context["has_reply_quote"] = has_reply_quote(case, imported)
             if imported.parser_version == PARSER_VERSION:
                 source = instagram_document_source(case, imported.source_document_id)
                 if source:

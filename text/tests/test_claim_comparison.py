@@ -11,10 +11,12 @@ from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase
 
 from core.analysis.errors import AnalysisError
+from core.analysis.passages import claim_trace
 from core.analysis.result_reader import citation_targets
 from core.analysis.sources import Source
 from text.analysis.ai import content_events
 from text.analysis.claim_comparison import compare_claim, validate_selection
+from text.analysis.deterministic import copied_text
 
 
 class ClaimComparisonTests(SimpleTestCase):
@@ -41,6 +43,8 @@ class ClaimComparisonTests(SimpleTestCase):
                         "body": body,
                         "sender_id": uuid4(),
                         "occurred_at": None,
+                        "sender": None,
+                        "collected_at": None,
                     }
                     | metadata
                 )
@@ -149,6 +153,134 @@ class ClaimComparisonTests(SimpleTestCase):
                 )
                 self.assertEqual(url, source.url)
 
+    def trace(self, result, sources, parameters=None):
+        items = [item | {"index": index} for index, item in enumerate(result["items"])]
+        return claim_trace(items, sources, parameters or self.parameters)
+
+    def test_quotation_context_for_disputed_crossing(self):
+        wording = "the midnight crossing to North Pier has been cancelled"
+        post = self.source(wording, kind="text-message")
+        parameters = {"claim": {"source_id": post.id, "start": 0, "end": len(wording)}}
+        # Classifications are supplied. Only the overlap check and citation
+        # validation run here. A shared quote can express opposite accounts.
+        examples = (
+            ("reprint", f"Harbour circular says {wording}.", wording, "supporting"),
+            (
+                "syndication",
+                f"Coast desk via Harbour circular. {wording}.",
+                wording,
+                "supporting",
+            ),
+            (
+                "denial",
+                f"We deny the report that {wording}. Service is running.",
+                wording,
+                "conflicting",
+            ),
+            ("question", f"Is it true that {wording}?", wording, "unresolved"),
+            (
+                "correction",
+                f"Yesterday we said {wording}. That was wrong.",
+                wording,
+                "conflicting",
+            ),
+            (
+                "mixed",
+                f"Thanks to Marina but Pat was awful. They say {wording}.",
+                wording,
+                "unresolved",
+            ),
+            (
+                "paraphrase",
+                "There will be no 00:00 sailing for the north landing.",
+                "no 00:00 sailing for the north landing",
+                "supporting",
+            ),
+            (
+                "routine",
+                "Before the midnight crossing to North Pier please check in.",
+                "the midnight crossing to North Pier",
+                "unresolved",
+            ),
+            (
+                "other language",
+                "El viaje de medianoche sigue en pie.",
+                "",
+                "unresolved",
+            ),
+            ("unrelated", "Harbour office reopens on Monday.", "", "unresolved"),
+        )
+        for label, body, quote, status in examples:
+            with self.subTest(example=label):
+                source = self.source(body)
+                if label in {"denial", "correction", "mixed"}:
+                    source = replace(
+                        source,
+                        kind="phone-call",
+                        attachment=SimpleNamespace(
+                            pk=uuid4(), sha256=source.item.sha256, transcript=body
+                        ),
+                    )
+                sources = [post, source]
+                self.assertEqual(
+                    bool(copied_text(sources, {})["items"]), quote == wording
+                )
+                scripted = self.row(
+                    source, quote=quote, status=status, reason="Scripted decision."
+                )
+                result = compare_claim(
+                    sources, parameters, infer=Mock(return_value={"items": [scripted]})
+                )
+                row = self.trace(result, sources, parameters)["rows"][1]
+                if not quote:
+                    self.assertIsNone(row["passage"])
+                    continue
+                self.assertEqual(row["same_words"], quote == wording)
+                passage = row["passage"]
+                self.assertEqual(passage["match"], quote)
+                self.assertEqual(passage["before"] + quote + passage["after"], body)
+
+    def test_trace_requires_the_chosen_claim_and_one_result_per_source(self):
+        sources = [self.claim, self.support]
+        result = compare_claim(
+            sources,
+            self.parameters,
+            infer=Mock(return_value={"items": [self.row()]}),
+        )
+        first, second = result["items"]
+        for items in ([first], [first, second, second], [first, first]):
+            with self.subTest(count=len(items)):
+                self.assertIsNone(self.trace({"items": items}, sources))
+        other = self.claim.text.index("Treat")
+        first.update(
+            text=self.claim.text[other:],
+            anchors=[self.claim.anchor(start=other, end=len(self.claim.text))],
+        )
+        self.assertIsNone(self.trace(result, sources))
+
+    def test_same_instant_is_a_tie_and_a_shifted_range_cannot_be_traced(self):
+        when = datetime(2026, 11, 18, 16, tzinfo=UTC)
+        self.claim.item.occurred_at = when
+        other = self.source(self.support.text, kind="text-message", occurred_at=when)
+        sources = [self.claim, other]
+        result = compare_claim(
+            sources,
+            self.parameters,
+            infer=Mock(return_value={"items": [self.row(other)]}),
+        )
+        trace = self.trace(result, sources)
+        self.assertEqual(trace["earliest"], when)
+        self.assertEqual(
+            [r["passage"]["reported"] for r in trace["rows"]], [when, when]
+        )
+        result["items"][1]["anchors"][0]["start"] = 1
+        trace = self.trace(result, sources)
+        self.assertIsNone(trace["rows"][1]["passage"])
+        self.assertEqual(trace["unquoted"], 1)
+        self.assertIsNone(trace["earliest"])
+        result["items"][0]["text"] = "unverified wording"
+        self.assertIsNone(self.trace(result, sources))
+
     def test_date_only_and_explicit_midnight_keep_their_precision(self):
         message = self.claim.item
         message.recipient_id = uuid4()
@@ -178,6 +310,16 @@ class ClaimComparisonTests(SimpleTestCase):
                 ]
                 self.assertEqual(record["reported_record_time"], time)
                 self.assertEqual(record["reported_record_date"], day)
+                trace = self.trace(result, [self.claim, self.support])
+                passage = trace["rows"][0]["passage"]
+                self.assertEqual(
+                    passage["reported"].isoformat() if time else passage["reported"],
+                    time,
+                )
+                self.assertEqual(
+                    passage.get("day").isoformat() if day else passage.get("day"), day
+                )
+                self.assertFalse(trace["ordered"])
                 values = result["items"][0]["values"]
                 self.assertEqual(values.get("Reported record time"), time)
                 self.assertEqual(values.get("Reported record date"), day)
@@ -319,6 +461,20 @@ class ClaimComparisonTests(SimpleTestCase):
                     }
                 ),
             )
-        self.assertEqual(
-            result["items"][1]["anchors"][0]["extraction_ranges"][0]["finding_index"], 1
-        )
+            self.assertEqual(
+                result["items"][1]["anchors"][0]["extraction_ranges"][0][
+                    "finding_index"
+                ],
+                1,
+            )
+            trace = self.trace(result, [self.claim, transcript])
+            passage = trace["rows"][1]["passage"]
+            self.assertEqual(passage["match"], "It was cancelled.")
+            self.assertNotIn("R17.", passage["before"])
+            self.assertEqual(passage["segment"], 2)
+            result["items"][1]["anchors"][0]["extraction_ranges"][0][
+                "finding_index"
+            ] = 0
+            self.assertIsNone(
+                self.trace(result, [self.claim, transcript])["rows"][1]["passage"]
+            )

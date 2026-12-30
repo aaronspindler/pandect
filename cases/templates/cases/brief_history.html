@@ -1,0 +1,102 @@
+{% extends 'cases/brief_reader.html' %}
+{% load history_actors %}
+{% block title %}{% if compare %}Compare reviews{% else %}Reconstruct review{% endif %} · Revision {{ first.number }}{% endblock %}
+{% block content %}
+{% url 'cases:brief_history' case.pk first.pk as history %}
+<article class="{% if reviews|length == 1 %}packet-preview packet-walkthrough{% else %}page-content packet-walkthrough{% endif %}">
+  <a class="back-link" href="{% url 'cases:brief_revision' case.pk first.pk %}">Back to case brief</a>
+  <header class="page-header">
+    <div>
+      <p class="eyebrow">Case brief · Revision {{ first.number }}</p>
+      <h1>{% if compare %}Compare with current evidence{% else %}Reconstruct review{% endif %}</h1>
+      <p><strong>Available by</strong> {{ reviews.0.time }}</p>
+    </div>
+    {% if compare %}<a class="button button-secondary" href="{{ history }}">Show earlier review only</a>
+    {% else %}<a class="button button-secondary" href="{{ history }}?compare=now">Compare with current evidence</a>{% endif %}
+  </header>
+  {% if problem %}
+    <p class="notice" role="alert">{% if problem.status == 422 %}The combined files exceed the verification limit. Open the individual revisions from the brief history.{% else %}{{ problem.message }}{% endif %}</p>
+  {% else %}
+    {% if compare %}
+      <p>Current checks cover the cited originals{% if reviews|length > 1 %} and the latest issued revision{% endif %}. {% if reviews|length == 1 %}No later revision has been issued.{% endif %}{% if selected %} <a class="record-link" href="#selected">Jump to selected originals</a>{% endif %}</p>
+    {% endif %}
+    <div class="brief-comparison">
+      {% for review in reviews %}
+      {% with revision=review.revision %}
+      <section class="packet-preview" aria-labelledby="revision-{{ revision.number }}">
+        <h2 id="revision-{{ revision.number }}">Revision {{ revision.number }}{% if review.complete %} · {{ revision.title }}{% endif %}</h2>
+        <p class="meta">Reviewed by {{ revision.reviewed_by|history_name:case }}{% if not forloop.first %} · {{ review.time }}{% endif %}<br>Coverage through {{ revision.cutoff|date:"j M Y" }} · Investigator entry</p>
+        {% if review.complete %}
+          <h3>Investigator interpretation</h3>
+          <p class="packet-context">{{ revision.conclusion }}</p>
+          {% if revision.questions %}<h3>Open questions</h3><p class="packet-context">{{ revision.questions }}</p>{% endif %}
+        {% else %}
+          <p class="notice"><strong>Partial history.</strong> {% if not review.exhibits %}The selection or its timing cannot be verified.{% else %}Some exhibits cannot be verified.{% endif %} The title, interpretation and questions may rely on missing material and are withheld.</p>
+        {% endif %}
+      </section>
+      {% endwith %}
+      {% endfor %}
+    </div>
+    <p class="muted">Reviewer names follow current account labels. Availability does not establish who read a record. Original links open the current private reader and may reveal withheld text.</p>
+    {% if selected %}
+    <section class="content-section" aria-labelledby="selected">
+      <h2 id="selected" tabindex="-1">Selected now</h2>
+      <p>For comparison only. The issued review stays unchanged.</p>
+      <ul class="record-list">
+        {% for source in selected %}
+          <li id="selected-{{ forloop.counter }}" tabindex="-1">
+            {% if source %}
+              <a class="record-link" href="{{ source.url }}">{{ source.title }}</a> · {% if source.late %}Added after review{% else %}Already in the case{% endif %}
+              {% if source.referenced %} · See also the reviewed selection{% endif %}
+              <p class="muted">{{ source.added }} · Version <code>{{ source.version|slice:":12" }}</code></p>
+            {% else %}A selected version changed or is unavailable. Choose the current original again.{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+    {% if pairs %}<h2>Cited originals</h2>{% endif %}
+    {% if compare and pairs|length > 1 %}
+    <nav class="brief-jumps" aria-label="Jump to citation">
+      {% for pair in pairs %}
+        <a href="#change-{{ forloop.counter }}">{{ forloop.counter }}. {{ pair.change }}{% if pair.subject %} · {{ pair.subject.title }}{% endif %}</a>
+      {% endfor %}
+    </nav>
+    {% endif %}
+    {% for pair in pairs %}
+    <section class="content-section">
+      {% if compare %}<h3 id="change-{{ forloop.counter }}" tabindex="-1">{{ pair.change }}{% if pair.arrival %} · {{ pair.arrival }}{% endif %}</h3>{% endif %}
+      <div class="brief-comparison">
+        {% for entry in pair.entries %}
+        <div class="packet-preview">
+          {% if entry %}
+            <p class="eyebrow">{% if compare %}Revision {{ entry.number }} · {% endif %}Exhibit {{ entry.slot }}</p>
+            {% if entry.exhibit %}
+            {% with exhibit=entry.exhibit %}
+              <h3 tabindex="-1" id="{{ entry.anchor }}">{{ exhibit.title }}</h3>
+              <p>{{ exhibit.kind }} · {{ exhibit.wording }}{% if exhibit.date %} · Reported {{ exhibit.date|date:"j M Y" }}{% endif %}</p>
+              <p class="packet-excerpt">{{ exhibit.excerpt }}</p>
+              <p class="packet-citation">{{ exhibit.citation }}</p>
+              {% if exhibit.source_sha256 %}<p>Disclosed SHA-256 · <code>{{ exhibit.source_sha256 }}</code></p>{% endif %}
+              <a class="record-link" href="{{ entry.url }}">Open {{ entry.label|lower }} · {{ entry.key }}<span class="visually-hidden"> · Revision {{ entry.number }}, exhibit {{ entry.slot }}</span></a>
+              <details>
+                <summary>Source version</summary>
+                <p>Added to case {{ entry.added }}</p>
+                <code>{{ entry.version }}</code>
+              </details>
+            {% endwith %}
+            {% elif entry.attribution_gap %}<p>The quoted span or its attribution cannot be verified.</p>
+            {% else %}<p>The source version or its availability at the time cannot be verified.</p>{% endif %}
+          {% else %}<p class="muted">No verified match in this revision.</p>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% if pair.current %}<p><a class="record-link" href="{{ pair.current }}">Inspect current original</a> · Version <code>{{ pair.current_version|slice:":12" }}</code> · Outside the reconstruction</p>{% endif %}
+      {% if pair.document %}
+        <p class="muted">Separate case work · {% if pair.extraction %}<a href="{{ pair.extraction.url }}">Native text v{{ pair.extraction.method }}</a> · {{ pair.extraction.status|capfirst }} · {{ pair.extraction.time }}{% if pair.extraction.late %} · Published after review{% endif %}. The brief cites the original only.{% else %}No verified single-document extraction time.{% endif %}</p>
+      {% endif %}
+    </section>
+    {% endfor %}
+  {% endif %}
+</article>
+{% endblock %}

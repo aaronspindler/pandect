@@ -41,6 +41,7 @@ def citation_link(url, origin, case_id, label):
         not in {
             "core:evidence:detail",
             "core:analysis:graph",
+            "core:analysis:relationships",
             "core:analysis:detail",
             "core:analysis:sighting_detail",
             "geo:trip_detail",
@@ -51,8 +52,11 @@ def citation_link(url, origin, case_id, label):
         or destination.kwargs["case_id"] != case_id
         or referring_screen.view_name
         not in {
+            "cases:brief_history",
             "cases:brief_revision",
             "cases:brief_walkthrough",
+            "cases:digest",
+            "cases:follow_up",
             "core:analysis:detail",
             "core:analysis:browse",
             "core:analysis:connections",
@@ -61,8 +65,13 @@ def citation_link(url, origin, case_id, label):
             "core:analysis:report",
             "core:analysis:sighting_detail",
             "core:chat:reply",
+            "core:evidence:travel_manifest",
+            "core:evidence:assemblyline",
             "core:evidence:chronology",
             "core:evidence:date_review",
+            "core:evidence:assignment_review",
+            "core:evidence:compare_times",
+            "core:evidence:time_comparison",
             "core:important:list",
             "core:working_sets:detail",
             "core:search:results",
@@ -70,6 +79,7 @@ def citation_link(url, origin, case_id, label):
             "geo:trip_detail",
             "people:detail",
             "phone:conversation_detail",
+            "phone:reply_quote",
             "vehicle:detail",
         }
         or referring_screen.kwargs["case_id"] != case_id

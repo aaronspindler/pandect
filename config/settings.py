@@ -244,8 +244,9 @@ ACCOUNT_EMAIL_VERIFICATION = "mandatory"
 ACCOUNT_DEFAULT_HTTP_PROTOCOL = origin.scheme
 ACCOUNT_ADAPTER = "accounts.adapter.PandectAccountAdapter"
 # allauth merges these actions into its stock authentication budgets.
-# Full CSV verification is deliberate work; summaries and progress do not consume it.
+# Bound explicit file checks separately from summaries and progress.
 ACCOUNT_RATE_LIMITS = {
+    "assemblyline_review": "10/m/user,30/m/key",
     "imessage_row_review": "10/m/user,30/m/key",
     "screenshot_import": "10/m/user,30/m/key",
     "invitation_open": "30/m/ip",

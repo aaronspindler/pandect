@@ -54,8 +54,8 @@ def workspace_destination(route, section):
         "prepare_trips",
     }:
         return "geo:case_map"
-    if route.view_name == "core:analysis:graph":
-        return route.view_name
+    if route.view_name in {"core:analysis:graph", "core:analysis:graph_handoff"}:
+        return "core:analysis:graph"
     if section == "connections" or route.view_name in {
         "core:analysis:browse",
         "core:analysis:detail",

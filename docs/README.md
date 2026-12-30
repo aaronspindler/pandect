@@ -43,20 +43,25 @@ start with [investigation workflows](#investigation-workflows).
 ### Add and inspect evidence
 
 - [Upload files or add a record](evidence.md#investigator-workflow),
-  [review duplicates](evidence.md#duplicate-checks) or
+  [review duplicates](evidence.md#duplicate-checks),
+  [inspect a captured web response](original-previews.md#inspect-a-warc-response) or
   [inspect originals and recordings](original-previews.md).
 - Import messages from [CSV](analysis-communications.md#message-csv-imports),
   [HTML](analysis-communications.md#message-html-imports),
   [Instagram](analysis-communications.md#instagram-message-imports)
   or [screenshots](analysis-communications.md#message-screenshot-imports).
+- [Review a supplied public Telegram channel](telegram.md) and compare posts.
 - [Import call history](evidence.md#call-history-csv-import),
   [attach call material](evidence.md#retained-call-material)
   or [read and compare conversations](evidence.md#reading-conversations).
+- [Review a travel manifest](evidence.md#travel-manifest-csv) and check a
+  traveler against an exact CSV row.
 - [Import vehicle locations](vehicle-location-imports.md),
   [follow trips on the map](maps.md) or [browse the chronology](chronology.md).
 
 ### Review findings and share work
 
+- [Catch up on recorded case changes with a weekly digest](cases.md#weekly-case-digests).
 - [Follow automatic checks](analysis.md#retained-processing),
   [review findings](analysis.md#findings-and-related-records) and
   [mark important items and add dated notes](cases.md#important-items).
@@ -67,6 +72,8 @@ start with [investigation workflows](#investigation-workflows).
 - [Search and read reports](analysis.md#reports-and-search),
   [ask a question in Evidence chat](analysis.md#evidence-chat)
   or [read retained synthesis results](synthesis.md).
+- [Assign a follow-up](cases.md#follow-ups) and review the evidence for its resolution.
+- [Review, compare and download graph selections](analysis.md#graph-handoffs).
 - [Prepare an evidence packet](evidence.md#evidence-packets) for selected excerpts.
   To move an investigation between installations, [transfer the case](cases.md#transfer-a-case).
 

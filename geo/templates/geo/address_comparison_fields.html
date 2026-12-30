@@ -6,6 +6,23 @@
   {% if details.candidate_address %}<div><dt>Geocoder address</dt><dd>{{ details.candidate_address }}</dd></div>{% endif %}
   {% if details.candidate_postal_code %}<div><dt>Geocoder postal code</dt><dd>{{ details.candidate_postal_code }}</dd></div>{% endif %}
   {% if details.register_postal_code %}<div><dt>Register postal code</dt><dd>{{ details.register_postal_code }}</dd></div>{% endif %}
+  {% if not compact and details.register_release %}
+    <div>
+      <dt>Register address match</dt>
+      <dd>
+        {% if details.register_reference %}
+          Civic address{% if details.register_unit %} and unit {{ details.register_unit }}{% endif %}
+        {% elif details.register_unit %}
+          No confirmation for unit {{ details.register_unit }} in this saved check
+        {% elif details.register_position %}
+          Shared location only
+        {% else %}
+          No confirmed address
+        {% endif %}
+      </dd>
+    </div>
+    <div><dt>Register position</dt><dd>{% if details.register_position %}Building or access estimate{% else %}No register point{% endif %}</dd></div>
+  {% endif %}
   {% if not compact and details.register_position %}<div><dt>Register coordinates (latitude, longitude)</dt><dd>{{ details.register_position.0|unlocalize }}, {{ details.register_position.1|unlocalize }}</dd></div>{% endif %}
   {% if details.register_distance_m is not None %}<div><dt>Distance to compared geocoder point</dt><dd>{{ details.register_distance_m|floatformat:'-1' }} m</dd></div>{% endif %}
   {% if not compact %}

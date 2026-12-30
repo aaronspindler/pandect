@@ -1,0 +1,14 @@
+{% extends 'core/analysis/base.html' %}
+{% block title %}Evidence changed · {{ case.name }}{% endblock %}
+{% block content %}
+{% partialdef live inline %}
+<section id="analysis-result" class="analysis-section" data-live-region data-live-poll="false">
+  <h1>Evidence changed</h1>
+  <p>Case evidence changed while the comparison was opening. Reopen it to check which sources are still available.</p>
+  <div class="actions">
+    <a class="button button-primary" href="{{ request.path }}">Reopen comparison</a>
+    <a class="button button-secondary" href="{% url 'core:evidence:list' case.pk %}">View evidence</a>
+  </div>
+</section>
+{% endpartialdef %}
+{% endblock %}

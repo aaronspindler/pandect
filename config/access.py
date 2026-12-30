@@ -214,7 +214,7 @@ class ProductUploadAccessMiddleware(MiddlewareMixin):
         elif private and large_text_form:
             limit = settings.DATA_UPLOAD_MAX_MEMORY_SIZE
         if allow_files:
-            limit = settings.DATA_UPLOAD_MAX_MEMORY_SIZE + request_file_limit(match)
+            limit = settings.DATA_UPLOAD_MAX_MEMORY_SIZE + request_file_limit(request)
         return self.load_body(
             request, body, limit, allow_files=allow_files, private=private
         )
@@ -243,7 +243,7 @@ class ProductUploadAccessMiddleware(MiddlewareMixin):
                 status=415,
                 code="package_required",
             )
-        limit = request_file_limit(match)
+        limit = request_file_limit(request)
         length = request.META.get("CONTENT_LENGTH", "")
         if length and (
             not length.isascii() or not length.isdecimal() or len(length) > 20

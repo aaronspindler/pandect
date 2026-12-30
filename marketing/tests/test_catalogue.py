@@ -264,6 +264,8 @@ class CapabilityCatalogueTests(SimpleTestCase):
             IMPORTS["instagram_messages"]["kinds"],
             ("document", "image", "text-message"),
         )
+        self.assertEqual(IMPORTS["telegram_channel"]["kinds"], ("document",))
+        self.assertEqual(IMPORTS["telegram_channel"]["requirement"], INCLUDED)
         self.assertIn("text-message", IMPORTS["imessage_import"]["kinds"])
         self.assertEqual(
             IMPORTS["screenshot_messages"]["kinds"], ("image", "text-message")

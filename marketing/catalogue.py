@@ -16,6 +16,7 @@ from core.parser_contract import (
     MAX_TRANSCRIPTION_SOURCE_BYTES,
 )
 from phone import call_history, instagram_parser
+from socialmedia import telegram
 
 MIB = 1024 * 1024
 
@@ -214,6 +215,93 @@ ANALYSES = {
         ),
         "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
     },
+    "email_attachments": {
+        "label": "Find a file in email attachments",
+        "description": (
+            "Check which emails contain a file with the same size and SHA-256. "
+            "Open the cited part even when several attachments share a name."
+        ),
+        "example": (
+            "The receipt also appears as scan-7.csv. A second file called "
+            "receipt.csv has a different amount and fails the comparison."
+        ),
+        "setup": "Included. Choose one file and up to eight individual EML documents.",
+        "limit": (
+            "Only named, direct Base64 attachments up to 4 MiB qualify. "
+            "A match cannot establish who wrote or copied the file."
+        ),
+        "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
+    },
+    "event_notices": {
+        "label": "Compare event notices",
+        "description": (
+            "Check a listing against a later announcement. Follow each time, venue "
+            "and status back to the supplied record."
+        ),
+        "example": (
+            "A Friday program still appears online. The venue’s Saturday update "
+            "quotes the old start and lists a new hall."
+        ),
+        "setup": "Included. Save two Event JSON-LD objects as public post excerpts.",
+        "limit": (
+            "Missing publication dates can leave the order unresolved. "
+            "A listing alone cannot establish a booking or attendance."
+        ),
+        "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
+    },
+    "travel_history": {
+        "label": "Compare flight itineraries",
+        "description": (
+            "Read a confirmation, an amendment and a cancellation together. "
+            "Check each reported departure against the original email."
+        ),
+        "example": (
+            "An airline moves an evening departure. The message still embeds "
+            "the earlier time and the return leg is missing."
+        ),
+        "setup": "Included. Choose two to eight EML documents in the supported layout.",
+        "limit": (
+            "Supports one labeled flight layout. Review traveler names separately. "
+            "An itinerary alone cannot show who boarded."
+        ),
+        "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
+    },
+    "email_references": {
+        "label": "Check email references",
+        "description": (
+            "See which replies point to the same missing email. Inspect each "
+            "header and every original that claims the referenced ID."
+        ),
+        "example": (
+            "Two replies name a message missing from the export. Add the next "
+            "export to check again while keeping the earlier result."
+        ),
+        "setup": "Included. Choose up to 16 individual EML documents.",
+        "limit": (
+            "Only explicit, supported header IDs count. A missing ID cannot "
+            "establish deletion or reveal what an earlier email said."
+        ),
+        "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
+    },
+    "exhibit_inventory": {
+        "label": "Check report exhibits",
+        "description": (
+            "Compare exhibit labels on PDF pages with a confirmed IPED list. "
+            "Check the listed files against retained originals."
+        ),
+        "example": (
+            "Page 3 cites Exhibit B. The list names A and C. Open the page "
+            "and review the inventory before recording the gap."
+        ),
+        "setup": (
+            "Included. Choose a PDF and its English or Brazilian Portuguese IPED CSV."
+        ),
+        "limit": (
+            "Scans and ambiguous labels need review. A legacy digest can suggest "
+            "a match. Only supplied files can be compared byte for byte."
+        ),
+        "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
+    },
     "document_comparison": {
         "label": "Compare PDF text",
         "description": (
@@ -230,6 +318,22 @@ ANALYSES = {
             "layout can affect reading order. Revision order remains unknown."
         ),
         "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
+    },
+    "droid_report": {
+        "label": "Check file formats against DROID",
+        "description": (
+            "Compare a supplier’s format identifications with the checks "
+            "Pandect makes before showing a preview."
+        ),
+        "example": (
+            "A scan named .jpg has no preview. Its bytes match a DROID row "
+            "reporting TIFF, a format the image preview cannot show."
+        ),
+        "setup": "Included for one supplied DROID CSV and up to eight originals.",
+        "limit": (
+            "The size and a labelled SHA-256 or SHA-512 must match uniquely. "
+            "A mismatch cannot show intent or whether a file is safe."
+        ),
     },
     "image_metadata": {
         "label": "Inspect an image’s recorded details",
@@ -263,6 +367,22 @@ ANALYSES = {
         "limit": (
             "Shared designs can match and small crops can be missed. Similarity "
             "cannot establish origin or alteration."
+        ),
+    },
+    "bagit_receipt": {
+        "label": "Check a BagIt delivery",
+        "description": (
+            "Compare each received file with the supplier’s SHA-256 list. "
+            "Keep a separate receipt for each acquisition."
+        ),
+        "example": (
+            "The supplier lists 124 files and sends 123. See which file is "
+            "missing and whether the received files match their checksums."
+        ),
+        "setup": "Included for a self-contained BagIt ZIP up to 16 MiB.",
+        "limit": (
+            "A match cannot authenticate the sender or show whether the supplier "
+            "listed everything requested. Only listed metadata is compared."
         ),
     },
     "audio_metadata": {
@@ -1139,6 +1259,29 @@ IMPORTS = {
             "senders remain in the source."
         ),
         "kinds": ("document", "image", "text-message"),
+        "requirement": INCLUDED,
+    },
+    "telegram_channel": {
+        "label": "Review public Telegram posts",
+        "description": (
+            "Compare posts from two supplied channel exports and check the original "
+            "JSON before linking a post to a person."
+        ),
+        "example": (
+            "A ferry notice changed from Pier 2 to Pier 4. Match the post ID "
+            "across captures and check the reported edit time."
+        ),
+        "setup": (
+            "Included. Use local storage with external services off. Supply one "
+            "permitted public channel export from Telegram Desktop at a time, "
+            f"up to {telegram.MAX_BYTES // 1024} KiB "
+            f"and {telegram.MAX_ENTRIES} entries."
+        ),
+        "limit": (
+            "The file covers only the exporting user’s messages. A missing post "
+            "does not prove deletion."
+        ),
+        "kinds": ("document",),
         "requirement": INCLUDED,
     },
     "screenshot_messages": {

@@ -149,6 +149,7 @@ stay with its entry point.
 | Analysis submission, worker execution, and retry | `core.analysis.services`, `core.analysis.worker`, `core.analysis.retries` |
 | Batch submission, preparation and checkpoints | `core.analysis.batch_submission`, `core.analysis.bulk`, `core.analysis.batch_progress` |
 | Analysis input snapshots, source resolution, and result validation | `core.analysis.source_selection`, `core.analysis.source_resolution`, `core.analysis.result_validation` |
+| [Reviewed graph selections](analysis.md#graph-handoffs) and version comparison | `core.analysis.graph_handoff`, `core.analysis.graph_manifest` |
 | Sighting review and address estimate selection | `core.analysis.sightings`, `core.analysis.address_estimates` |
 | Evidence chat submission, retry, and recovery | `core.evidence_chat.services` |
 | Evidence chat delivery, saved progress, and exhaustive review | `core.evidence_chat.jobs`, `core.evidence_chat.checkpoints`, `core.evidence_chat.full_review` |
@@ -160,6 +161,7 @@ stay with its entry point.
 | Instagram thread review and publication | `phone.instagram_imports`, `phone.instagram_publication` |
 | Screenshot message review and publication | `phone.screenshot_imports` |
 | Evidence packet selection, preview and download | `core.evidence.packet` |
+| Confirmed gaps and assignment history | `cases.follow_ups` with the local source picker in `core.evidence.packet` |
 | Case brief drafts, reviewed revisions and offline disclosure | `cases.briefs` and `core.evidence.packet_output` |
 | Writing samples, full-search requests and retained analysis | `text.analysis.writing_samples`, `text.writing_requests`, `text.analysis.writing_runs` |
 | Text claim source review and quotation matching | `text.claim_comparison_requests` |
@@ -234,7 +236,12 @@ checksum for bounded previews and parser-backed analysis. Audio playback verifie
 the original in chunks and passes the seekable file to the isolated parser for
 format and duration inspection. `core.csv_import`
 shares bounded CSV reading and local timestamp resolution. Import format rules
-and error messages live with the phone and vehicle importers.
+and error messages live with the phone, vehicle and
+[travel manifest](evidence.md#travel-manifest-csv) importers. The document
+app reads at most 32 KiB and 25 traveler rows synchronously. It verifies the
+file outside the case lock, then checks the active source, current role and
+reviewed choices again during atomic publication. The case stores one
+versioned review per original, with separate, row-specific person links.
 Audio decoding uses pinned PyAV with bundled FFmpeg libraries inside this same
 boundary; no FFmpeg executable or separate service is required. See the
 [recording profiles and bounds](original-previews.md#recordings).
@@ -282,6 +289,21 @@ stream outage, with a manual retry when automatic updates pause. Returning to
 a paused tab checks the session and case role using the activity endpoint
 without resuming progress requests. The ordinary status link remains available
 without JavaScript.
+
+The [investigation graph](analysis.md#investigation-graph) uses the same
+stream and polling fallback. A request with `X-Pandect-Live: graph` renders
+the current graph and reader together. The server rechecks the role and
+activity revisions after rendering. A concurrent write returns 409 for a
+fresh read. The optional `X-Pandect-Graph-Record` UUID locates a focused row
+only within the authorized group and day. The live revisions include the
+existing search counter, which advances with person point-of-interest
+writes. Permanent deletion inventory checks keep their own revision set.
+
+[Case access notifications](../cases/migrations/0023_case_access_events.py)
+wake the same listener on removal or a change of membership, a change of
+owner, suspension or deletion. The notification carries only the affected
+case UUID. Each connection checks its own current access before receiving an
+event. These triggers add no counters and perform no backfill.
 
 ## Session and access checks
 

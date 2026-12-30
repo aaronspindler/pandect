@@ -2,6 +2,7 @@
 
 import re
 from datetime import timedelta
+from unittest.mock import patch
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -10,15 +11,76 @@ from django.core import mail
 from django.utils import timezone
 from playwright.sync_api import expect
 
-from cases.models import Case, CaseInvitation, CaseMembership
+from cases.models import Case, CaseInvitation, CaseMembership, DigestSubscription
 from config.tests.browser_base import CaseBrowserTestCase
 from core.case_search.tests.fixtures import indexed
+from core.task_delivery import execute_delivery
 from document.models import DocumentEvidence
 from people.models import Person
 from text.models import TextEvidence
 
 
 class CaseCollaborationBrowserTests(CaseBrowserTestCase):
+    def test_opt_in_reopen_the_source_and_stop_digests_without_scripts(self):
+        # Exercise the real delivery claim against a completed UTC window.
+        midnight = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        for engine in self.engines:
+            viewer = self.make_user("reviewer-" + engine)
+            member = CaseMembership.objects.create(case=self.case, user=viewer)
+            inbox = self.url("cases:digests", case_id=self.case.pk)
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.sign_in(page)
+                page.goto(self.url("core:analysis:index", case_id=self.case.pk))
+                page.get_by_role("link", name="Case digests", exact=True).press("Enter")
+                page.get_by_role(
+                    "link", name=f"Offer digest to {viewer.username}"
+                ).press("Enter")
+                page.get_by_label("Weekly cutoff").select_option(
+                    str(midnight.weekday())
+                )
+                page.get_by_label("Topics").select_option("evidence")
+                page.get_by_role("button", name="Offer weekly digest").press("Enter")
+                expect(page.get_by_text("Offered", exact=False).last).to_be_visible()
+            source = self.make_text_record(f"Gate reopening notice · {engine}")
+            TextEvidence.objects.filter(pk=source.pk).update(
+                created_at=midnight - timedelta(hours=1)
+            )
+            with self.browser_page(engine, java_script_enabled=False) as (_, page):
+                self.sign_in(page, viewer)
+                page.goto(inbox)
+                with patch("cases.digest_views.timezone") as clock:
+                    clock.now.return_value = midnight - timedelta(days=1)
+                    page.get_by_role("button", name="Start my digests").press("Enter")
+                    expect(
+                        page.get_by_text("Your first digest", exact=False)
+                    ).to_be_visible()
+                plan = self.db(DigestSubscription.objects.get, membership=member)
+                self.db(execute_delivery, plan.delivery_id)
+                page.reload()
+                page.locator(".record-list a").first.press("Enter")
+                expect(
+                    page.get_by_role("heading", name="Weekly digest", exact=True)
+                ).to_be_visible()
+                self.assert_viewport_reflow(page, engine, "weekly-digest")
+                page.get_by_role("link", name=source.title).press("Enter")
+                page.get_by_role("link", name="Back to digest", exact=True).first.press(
+                    "Enter"
+                )
+                expect(page.get_by_role("link", name=source.title)).to_be_visible()
+                detail = page.url
+                page.get_by_role("link", name="Back to case digests").press("Enter")
+                page.get_by_text("Stop my digests", exact=True).press("Enter")
+                page.get_by_role("button", name="Stop and clear my digests").press(
+                    "Enter"
+                )
+                expect(
+                    page.get_by_text("You have no weekly digest", exact=False)
+                ).to_be_visible()
+                self.assertEqual(page.goto(detail).status, 404)
+
     def test_admin_case_deletion_requires_review_of_a_concurrent_change(self):
         self.owner.is_staff = self.owner.is_superuser = True
         self.owner.save(update_fields=["is_staff", "is_superuser"])

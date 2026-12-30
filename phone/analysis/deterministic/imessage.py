@@ -5,6 +5,7 @@ import hashlib
 import io
 import re
 from datetime import date
+from time import monotonic
 from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -12,7 +13,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 
 from core.analysis.errors import AnalysisError
-from core.analysis.sources import output
+from core.analysis.sources import Source, output
 from core.csv_import import (
     BoundedCSVRecords,
     BoundedCSVStream,
@@ -23,6 +24,7 @@ from core.storage import (
     canonical_bytes,
     file_identity,
     local_source_path,
+    open_private_file,
     private_file,
     storage_identity,
 )
@@ -88,8 +90,12 @@ WHATSAPP_HEADERS = (
     "Attachment info",
 )
 PARSER_BY_HEADERS = {
-    frozenset(HEADERS): PARSER_VERSION,
-    frozenset(WHATSAPP_HEADERS): WHATSAPP_PARSER_VERSION,
+    frozenset(headers + extra): version
+    for headers, version in (
+        (HEADERS, PARSER_VERSION),
+        (WHATSAPP_HEADERS, WHATSAPP_PARSER_VERSION),
+    )
+    for extra in ((), ("Quoted text",), ("Quoted text", "Previous text"))
 }
 # A valid CSV record can double each field character through quote escaping.
 MAX_RECORD_CHARS = (
@@ -201,14 +207,43 @@ def confirmed_people(parameters, case, *, roles=None):
     return people
 
 
+def reply_rows(context, deadline):
+    """Verify the entire CSV and keep only the reply and its explicit target."""
+    export = context.source_document
+    source = Source(str(export.pk), "document", export)
+    reply = parent = None
+    matches = 0
+    target = context.reply_to_id
+    for number, start, end, raw, version in _raw_rows(source, deadline=deadline):
+        if version != context.parser_version:
+            raise AnalysisError("source_changed")
+        if number == context.source_row:
+            reply = (number, start, end, raw)
+        if raw["Message ID"] == target:
+            matches += 1
+            parent = (number, start, end, raw)
+    return reply, parent, matches
+
+
 def _raw_rows(
-    source, *, source_format=None, include_media=False, review=None, checkpoint=None
+    source,
+    *,
+    source_format=None,
+    include_media=False,
+    review=None,
+    checkpoint=None,
+    deadline=None,
 ):
     """Yield logical records with their profile and verify file integrity at EOF."""
     if source.item.byte_size > import_file_limit():
         raise AnalysisError("imessage_import_limit")
     try:
-        with private_file(source.item, source.item.case_id).open("rb") as original:
+        stream = (
+            open_private_file(source.item, source.item.case_id, deadline=deadline)
+            if deadline is not None
+            else private_file(source.item, source.item.case_id).open("rb")
+        )
+        with stream as original:
             if source_format == "html":
                 bounded = BoundedCSVStream(original, byte_limit=import_file_limit())
                 with io.BufferedReader(bounded) as binary:
@@ -240,7 +275,8 @@ def _raw_rows(
                     byte_offset = 3 if original.read(3) == b"\xef\xbb\xbf" else 0
                     original.seek(0)
                     review["source_marker"] = marker
-            bounded = BoundedCSVStream(original, byte_limit=import_file_limit())
+            limit = import_file_limit() if deadline is None else source.item.byte_size
+            bounded = BoundedCSVStream(original, byte_limit=limit)
             with io.TextIOWrapper(
                 io.BufferedReader(bounded),
                 encoding="utf-8" if checkpoint else "utf-8-sig",
@@ -261,6 +297,8 @@ def _raw_rows(
                 if review is not None and byte_offset is not None:
                     review["headers"] = header
                 while True:
+                    if deadline is not None and monotonic() >= deadline:
+                        raise AnalysisError("preview_busy")
                     start = records.offset
                     byte_start = records.byte_offset
                     cells = next(reader, None)

@@ -3,6 +3,7 @@
 import json
 
 from core.analysis.errors import error_message
+from core.analysis.operations import get_operation
 from core.models import AnalysisResult, AnalysisRun
 from image.analysis.metadata import display_metadata
 from image.parsers import PREVIEW_MAX_SIDE
@@ -107,6 +108,11 @@ def image_metadata_panel(item):
         )
         if unsupported:
             panel["coverage"] = "This image format or profile is unsupported."
+            # Only the current parser's shared format check can rule out a preview.
+            panel["preview_unsupported"] = (
+                unsupported == "unsupported_image_format"
+                and result.run.method_version == get_operation("image_metadata").version
+            )
         else:
             panel["coverage"] = (
                 "The saved check did not return metadata for this image."

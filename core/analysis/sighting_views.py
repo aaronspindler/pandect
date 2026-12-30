@@ -19,12 +19,14 @@ from django.views.decorators.http import (
 )
 from django.views.decorators.vary import vary_on_headers
 
-from cases.permissions import case_context, get_case
+from cases.permissions import case_context, get_case, get_case_for_verified_user
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError
 from core.analysis.important import has_available_citations
 from core.analysis.navigation import (
     citation_context_links,
+    evidence_return_label,
+    evidence_return_url,
     finding_url,
     findings_list_query,
     retained_finding_url,
@@ -43,7 +45,7 @@ from core.analysis.sightings import (
     start_sighting,
     validate_current_sighting,
 )
-from core.analysis.source_resolution import SourceResolutionCache
+from core.analysis.source_resolution import SourceResolutionCache, require_active_images
 from core.case_search.discovery import discover, literal_query, related_sources
 from core.case_search.sources import name, vehicle_name
 from core.evidence.citation_navigation import citation_link, citation_navigation_context
@@ -53,6 +55,7 @@ from core.evidence.types import KIND_LABELS, LOCATION_KINDS
 from core.important.navigation import return_params
 from core.important.reader import reader_context
 from core.models import AnalysisFindingSource, AnalysisRun
+from image.comparisons import plate_pair
 
 
 class SightingForm(forms.Form):
@@ -406,6 +409,10 @@ def _navigation(request, case, run):
     params = return_params(request.GET)
     if context:
         params["source_return"] = request.GET["source_return"]
+    elif reader_url := evidence_return_url(case.pk, request.GET):
+        params["return_evidence"] = request.GET["return_evidence"]
+        context["citation_back_url"] = reader_url
+        context["citation_back_label"] = evidence_return_label(reader_url)
     elif (findings_back := findings_list_query(request.GET)) is not None:
         params["return_findings"] = urlencode(findings_back)
         context["findings_back_url"] = reverse(
@@ -421,7 +428,7 @@ def _navigation(request, case, run):
 
 
 def _detail(request, case, run, *, issue="", status=200):
-    context = case_context(case, request.user) | {"run": run, "issue": issue}
+    context = {"run": run, "issue": issue}
     context.update(_navigation(request, case, run))
     if not hasattr(run, "result") and run.status != AnalysisRun.Status.COMPLETE:
         return redirect("core:analysis:detail", case.pk, run.pk)
@@ -431,12 +438,12 @@ def _detail(request, case, run, *, issue="", status=200):
             run,
             cache=SourceResolutionCache(case, with_content=False, active_only=True),
         )
-    except AnalysisError:
-        context["unavailable"] = True
-    else:
         context |= _saved_detail(
             request, case, run, result, values, sources, context["sighting_url"]
         )
+    except AnalysisError:
+        context["unavailable"] = True
+    else:
         source_map = {str(source.id): source for source in sources}
         if has_available_citations(run.operation, result.data["items"][0], source_map):
             context.update(
@@ -448,10 +455,17 @@ def _detail(request, case, run, *, issue="", status=200):
                     source_url=context["sighting_url"],
                 )
             )
+    current = get_case_for_verified_user(request.user.pk, case.pk)
+    context.update(case_context(current, request.user))
     return render(request, "core/analysis/sighting_detail.html", context, status=status)
 
 
 def _saved_detail(request, case, run, result, values, sources, origin):
+    # Other proposals may need slow storage checks. Choose the current
+    # decision and any outlines only after those checks finish.
+    alternatives = _alternative_page(case, run, values, request.GET.get("alternatives"))
+    if alternatives.paginator.count:
+        require_active_images(case, sources)
     stale_code = ""
     try:
         validate_current_sighting(run, case, sources)
@@ -475,16 +489,26 @@ def _saved_detail(request, case, run, result, values, sources, origin):
             if source.kind in LOCATION_KINDS
         },
     )
+    links = _display_links(values["links"], endpoint)
+    if (
+        not stale_code
+        and latest
+        and latest.decision == "accepted"
+        and len(sources) == 2
+        and all(s.kind == "image" for s in sources)
+        and not result.findings.filter(hidden_from_catalogue=True).exists()
+    ):
+        if regions := plate_pair(case, links):
+            for member, region in zip(links[0]["endpoints"], regions, strict=True):
+                member["preview"] = region
     return {
         "result": result,
         "stale_code": stale_code,
         "anchor": endpoint(values["anchor"]),
-        "links": _display_links(values["links"], endpoint),
+        "links": links,
         "supporting": [endpoint(source) for source in values["supporting"]],
         "contrary": [endpoint(source) for source in values["contrary"]],
-        "alternatives": _alternative_page(
-            case, run, values, request.GET.get("alternatives")
-        ),
+        "alternatives": alternatives,
         "revision": latest.pk if latest else "",
         "outcome": review_outcome(latest),
         "history": history,

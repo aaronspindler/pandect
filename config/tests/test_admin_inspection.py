@@ -101,7 +101,11 @@ class AdminInspectionTests(TestCase):
         without_standalone_admin = {
             "accounts.HistoricalActor",  # Attribution in case readers
             "cases.BriefRevision",  # Case disclosure preview and history
+            "cases.CaseDigest",  # Recipient's private case history
+            "cases.DigestSubscription",  # Case owner and recipient only
             "cases.CaseMembership",  # Case inline
+            "cases.FollowUp",  # Confirmed gaps in Case records
+            "cases.FollowUpChange",  # Attributed follow-up history
             "cases.CaseTransfer",  # Private transfer status
             "cases.CaseTransferDeletion",  # Temporary deletion fence
             "cases.CaseTransferReceipt",  # Import receipt in Case overview
@@ -113,6 +117,7 @@ class AdminInspectionTests(TestCase):
             "core.HostedSearchItem",  # Private indexing receipt
             "core.CloudflareSearchRateLimit",  # Automatic shared request budget
             "core.UsageBudget",  # Automatic shared admission counters
+            "core.GraphRevision",  # Case-only graph handoff and history
             "core.NarrativeRelationship",  # Case relationship review
             "core.ChatAnalysisProposal",  # Reviewed in Evidence chat
             "core.ChatSelectionMember",  # Source-bound matching records
@@ -121,7 +126,10 @@ class AdminInspectionTests(TestCase):
             "core.ChatRoutingApproval",  # Retained pre-Agent routing approval
             "core.DeletionReview",  # Evidence confirmation
             "core.PendingFileDeletion",  # File cleanup command
+            "core.TimeComparison",  # Attributed history in Chronology
             "core.TaskDelivery",  # Private worker diagnostics
+            "document.TravelManifest",  # Confirmed review on the source CSV
+            "document.TravelerLink",  # Explicit investigator links in the review
             "geo.TripAddressAssessment",  # Case trip map and Processing review
             "geo.TripAddressAssessmentSource",  # Trip address source attribution
             "geo.VehicleLocationGpsLink",  # miTrail CSV and trip source attribution
@@ -150,10 +158,12 @@ class AdminInspectionTests(TestCase):
             "phone.ScreenshotMessageContext",  # Conversation source and time details
             "phone.ScreenshotMessageSource",  # Private linked image regions
             "socialmedia.PublicCapture",  # Supplied material in the evidence reader
+            "socialmedia.TelegramReview",  # Case post decisions and person history
             "socialmedia.SherlockScan",  # Person scan history and Processing
             "socialmedia.SherlockCandidate",  # Person profile review
             "socialmedia.SherlockSiteResult",  # Scoped scan coverage
             "socialmedia.SherlockReview",  # Attributed review history
+            "image.AssignmentReview",  # Attributed reviews on a retained image
             "text.EventDateReview",  # Append-only history in case chronology
             "text.WrittenAttribution",  # Source attribution in the case reader
         }

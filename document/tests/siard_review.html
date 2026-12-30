@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Invoice 0007 · Synthetic SIARD and CSV review</title>
+<style>
+  :root { color-scheme: light dark; --ink:#151d30; --paper:white; --rule:#dfe4ee; --action:#354bd1; --mark:#e7edff; --note:#915000 }
+  @media (prefers-color-scheme:dark) { :root { --ink:#edf1fa; --paper:#151a25; --rule:#2c3648; --action:#a6b4ff; --mark:#25335c; --note:#ffc375 } }
+  body { max-width:52rem; margin:2rem auto; padding:0 1rem; font:1rem/1.55 system-ui; color:var(--ink); background:var(--paper); overflow-wrap:anywhere }
+  h1, h2, h3, summary { line-height:1.25 }
+  h1 { font-size:1.7rem }
+  section { margin-top:2rem; border-top:2px solid var(--ink) }
+  a, summary { color:var(--action); cursor:pointer; text-underline-offset:.16em }
+  summary { padding:.75rem 0 }
+  :focus-visible { outline:.18rem solid var(--action); outline-offset:.2rem }
+  :target { background:var(--mark); scroll-margin-top:1rem }
+  p { margin:.6rem 0 }
+  article { border-top:1px solid var(--rule); padding:.55rem 0 }
+  article small:first-child { display:none }
+  article:target small:first-child { display:block }
+  article span { display:inline-block; margin-right:1.2rem }
+  code { font-size:.92em }
+  strong { color:var(--note) }
+  small { display:block; margin:.35rem 0; font-size:.9rem }
+</style>
+<body>
+<header id="start">
+  Synthetic study · Swiss ledger · November 2026
+  <h1>Which payments refer to invoice 0007?</h1>
+  <p>Company A and company B both issued 0007. Check company A’s invoice against the payment rows below. Rows 1 and 6 repeat exactly. The ledger alone cannot establish settlement or a balance.</p>
+  <p>Both exports recovered four expected row pairs across all invoices. Ignoring company added six mistaken pairs.</p>
+  <nav><a href="#SIARD">Review SIARD</a> &nbsp; <a href="#CSV">Review CSV with dictionary</a></nav>
+</header>
+<main>
+{% for method, delivery in deliveries.items %}
+  <section aria-labelledby="{{ method }}">
+    <h2 id="{{ method }}" tabindex="-1">{{ method }}{% if delivery.version %} {{ delivery.version }} · Archive{% else %} · Tables and dictionary{% endif %}</h2>
+    <p><strong>Partial coverage.</strong> {% if delivery.version %}Legacy rows, memos and external objects were excluded. Invoice row 1, c4 points outside the supplied files.{% else %}Only the selected fields in the two Ledger tables were supplied.{% endif %}</p>
+    <p>Match payment <code>account</code> and <code>ref</code> to invoice <code>company</code> and <code>number</code> using the {% if delivery.version %}declared foreign key{% else %}supplied dictionary{% endif %}.</p>
+    <ul>
+    {% for invoice, payment in delivery.result.pairs %}
+      <li><a href="#{{ method }}-Ledger.Invoices-{{ invoice }}">Invoice row {{ invoice }}</a> ↔ <a href="#{{ method }}-Ledger.Payments-{{ payment }}">Payment row {{ payment }}</a></li>
+    {% endfor %}
+    </ul>
+    <p>Payment row {{ delivery.result.nulls|join:", " }} lacks a company. Row {{ delivery.result.orphans|join:", " }} has no matching invoice. Invoice row 3 has no matching payment here.</p>
+    <details>
+      <summary>Try a reviewer’s join on invoice number alone</summary>
+      <p><strong>Unverified proposal.</strong> Close to discard. The supplied mapping stays unchanged.</p>
+      {% for pair in delivery.proposal.pairs %}
+        <div>Invoice row {{ pair.0 }} ↔ Payment row {{ pair.1 }}{% if pair not in delivery.result.pairs %} · Outside the supplied mapping{% endif %}</div>
+      {% endfor %}
+    </details>
+    <details>
+      <summary>Check files, declared keys and row counts</summary>
+      <small>{% if delivery.version %}Archive{% else %}Dictionary{% endif %} SHA-256 · <code>{{ delivery.sha256 }}</code></small>
+      {% for name, table in delivery.tables.items %}
+        <article>
+          <b>{{ name }}</b> · {{ table.declared }} declared · {% if table.rows == None %}excluded{% else %}{{ table.rows|length }} read{% endif %}
+          <small><code>{{ table.path }}</code>{% if table.sha256 %} · SHA-256 <code>{{ table.sha256 }}</code>{% endif %}</small>
+          Primary key · {{ table.primary|join:", "|default:"None declared" }}
+          {% if table.references %}<br>References {{ table.target }} · {% for source, target in table.references %}{{ source }} → {{ target }} {% endfor %}{% endif %}
+        </article>
+      {% endfor %}
+    </details>
+    {% for name, table in delivery.tables.items %}
+      {% if table.rows %}
+        <h3>{{ name }}</h3>
+        <small><code>{{ table.path }}</code> · {% if delivery.version %}XML rows and cells{% else %}Data records after the header and columns{% endif %}, numbered from 1</small>
+        {% for row in table.rows %}
+          <article id="{{ method }}-{{ name }}-{{ forloop.counter }}" tabindex="-1">
+            <small>{{ method }} · {{ name }} · <code>{{ table.path }}</code></small>
+            <b>Row {{ forloop.counter }}</b> &nbsp;
+            {% for column, value in row.items %}<span>c{{ forloop.counter }} · {{ column }} <b>{{ value|default_if_none:"NULL" }}</b></span>{% endfor %}
+            <small><a href="#{{ method }}">Back to {{ method }} links</a></small>
+          </article>
+        {% endfor %}
+      {% endif %}
+    {% endfor %}
+    <a href="#start">Compare deliveries</a>
+  </section>
+{% endfor %}
+</main>
+</body>
+</html>

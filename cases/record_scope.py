@@ -7,6 +7,22 @@ additional relationship to avoid affecting records outside that boundary.
 CASE_PATHS = {
     "core.analysisreportindex": ("result__case_id", "result__run__case_id"),
     "cases.case": ("pk",),
+    "cases.casedigest": ("subscription__case_id",),
+    "cases.followupchange": ("task__case_id",),
+    "image.assignmentreview": (
+        "case_id",
+        "event__case_id",
+        "schedule__case_id",
+        "report__case_id",
+    ),
+    "core.timecomparison": (
+        "case_id",
+        "member__case_id",
+        "member__trip__case_id",
+        "member__input__case_id",
+        "result__case_id",
+        "result__run__case_id",
+    ),
     "text.eventdatereview": (
         "case_id",
         "result__case_id",
@@ -34,6 +50,12 @@ CASE_PATHS = {
     "core.hostedsearchrefreshresult": (
         "refresh__index__case_key",
         "result__case_id",
+    ),
+    "document.travelmanifest": ("case_id", "document__case_id"),
+    "document.travelerlink": (
+        "manifest__case_id",
+        "manifest__document__case_id",
+        "person__case_id",
     ),
     "geo.pointofinterest": ("person__case_id",),
     "geo.tripaddressassessment": ("case_id", "lookup__case_id", "lookup__run__case_id"),
@@ -117,6 +139,11 @@ CASE_PATHS = {
     "phone.screenshotimportreview": ("run__case_id",),
     "phone.screenshotmessagecontext": ("case_id", "message__case_id"),
     "phone.screenshotmessagesource": ("case_id", "message__case_id", "image__case_id"),
+    "socialmedia.telegramreview": (
+        "case_id",
+        "capture__case_id",
+        "capture__document__case_id",
+    ),
     "socialmedia.socialaccount": ("person__case_id",),
     "socialmedia.sherlockscan": ("person__case_id",),
     "socialmedia.sherlockcandidate": ("person__case_id",),

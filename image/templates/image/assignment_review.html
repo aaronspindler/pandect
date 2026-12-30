@@ -1,0 +1,106 @@
+{% extends 'ui/base.html' %}
+{% load history_actors %}
+{% block title %}Assignments at the event · {{ case }}{% endblock %}
+{% partialdef interval %}{% if line.reading.end == 'open' %}From {{ line.reading.start }} · Open end{% else %}{{ line.reading.start }} to {{ line.reading.end }}{% endif %}{% endpartialdef %}
+{% block content %}
+<div class="page-content">
+  <a class="back-link" href="{{ index }}">Back to assignments</a>
+  <header class="page-header">
+    <h1>{% if accounts %}{{ review.resource }} · {{ review.get_kind_display }}{% else %}Confirm assignment details{% endif %}</h1>
+    <p><a class="record-link" id="event-original" data-workspace-anchor-focus href="{{ original }}"{% if form %} target="_blank" rel="noopener"{% endif %}>{{ event.title }}{% if form %}<span class="visually-hidden"> (new tab)</span>{% endif %}</a> · Image added {{ event.created_at|date:"j M Y, H:i:s T" }}</p>
+  </header>
+  {% if problem %}<p class="notice" role="alert">{{ problem }}</p>{% endif %}
+  {% if conflict %}<p class="notice" role="alert">{{ conflict }}</p>{% endif %}
+  {% if accounts %}
+    {% with clock=review.snapshot.clock %}
+    <section class="content-section" aria-labelledby="event-time">
+      <h2 id="event-time">Event at {{ clock.at }}{% if clock.until %} until {{ clock.until }} (exclusive){% endif %} · UTC{{ clock.event_offset }}</h2>
+      <p>{% if saved %}<strong>{% if saved.current %}Current review{% else %}Earlier review{% endif %}</strong> · {{ saved.reviewed_by|history_name:case }} · {{ saved.created_at|date:"j M Y, H:i:s T" }}{% else %}<strong>Preview</strong> · Unsaved readings{% endif %}</p>
+      <dl class="metadata-grid">
+        {% for account in accounts %}
+          <div>
+            <dt>{{ account.label }}</dt>
+            <dd>
+              <strong>{{ account.answer }}</strong>
+              {% for line in account.covering %}
+                <br>{% if account.covering|length > 1 %}{{ line.reading.name }} · {{ line.reading.role }} · {% endif %}{% if line.status == 'Possible' %}Possible · {% endif %}
+                {% partial interval %}
+                · <a class="record-link" href="#{{ line.anchor }}">Line {{ line.number }}<span class="visually-hidden"> · {{ account.label }} reading</span></a>
+              {% endfor %}
+              <br><a class="record-link" href="#{{ account.key }}">{{ account.source.title }}</a> · UTC{{ account.offset }}
+            </dd>
+          </div>
+        {% endfor %}
+      </dl>
+      <p>Only these two accounts were checked{% if clock.through %} using records available by {{ clock.through }} UTC{% endif %}. An assignment cannot establish who was present or used the resource.</p>
+      {% if form %}
+        {% if current %}<p class="notice">Saving replaces the current review by {{ current.reviewed_by|history_name:case }} from {{ current.created_at|date:"j M Y, H:i:s T" }}. The earlier version stays in history.</p>{% endif %}
+        <div class="actions">
+          <button form="readings" type="submit" name="save" value="{{ revision }}" class="button button-primary">{% if current %}Save revised review{% else %}Save review{% endif %}</button>
+          <a class="record-link" href="#details">Edit readings</a>
+        </div>
+      {% endif %}
+    </section>
+    {% endwith %}
+    {% for account in accounts %}
+      <section class="content-section" aria-labelledby="{{ account.key }}">
+        <h2 id="{{ account.key }}" tabindex="-1">{{ account.label }} · {{ account.source.title }}</h2>
+        <p>{{ account.lines|length }} nonblank line{{ account.lines|length|pluralize }} · UTC{{ account.offset }} · Added by {{ account.source.uploaded_by|history_name:case }} on {{ account.source.created_at|date:"j M Y, H:i:s T" }}</p>
+        <ul class="record-list">
+        {% for line in account.lines %}
+          <li class="record-row"><div>
+            <strong>{{ line.status }}</strong>{% if line.reading.use == 'assignment' %} · {{ line.reading.name }} · {{ line.reading.role }}<br>{% partial interval %}{% endif %}
+            <p><a class="record-link" id="{{ line.anchor }}" data-workspace-anchor-focus href="{{ line.url }}"{% if form %} target="_blank" rel="noopener"{% endif %}>Line {{ line.number }}<span class="visually-hidden"> of {{ account.source.title }}{% if form %} (new tab){% endif %}</span></a> · <q>{{ line.quote }}</q></p>
+          </div></li>
+        {% endfor %}
+        </ul>
+      </section>
+    {% endfor %}
+  {% endif %}
+  {% if saved and can_edit %}
+    <p><a class="record-link" href="{{ index }}?schedule={{ review.schedule_id }}&amp;report={{ review.report_id }}">Check these sources again</a></p>
+  {% endif %}
+  {% if form %}
+    <form method="post" id="readings" novalidate>
+      {% csrf_token %}
+      <section class="content-section" aria-labelledby="details">
+        <h2 id="details" tabindex="-1">Event and clocks</h2>
+        <p>Use the time shown by the image or confirmed for the event. Enter YYYY-MM-DD with a time such as 18:03 or 18:03:10 when known. Use one fixed UTC offset per source, for example +00:00 or -04:00.</p>
+        <div class="field-grid">{% include 'ui/components/form_fields.html' %}</div>
+      </section>
+      <p>For each assignment, confirm the name, role, start and end. For an unknown name use <strong>?</strong>. Enter <strong>open</strong> only if the assignment has no end. Mark an ambiguous line <strong>Unclear</strong>.</p>
+      {% for group in groups %}
+        <section class="content-section" aria-labelledby="input-{{ group.key }}">
+          <h2 id="input-{{ group.key }}">{{ group.label }} · {{ group.source.title }}</h2>
+          <p>Added {{ group.source.created_at|date:"j M Y, H:i:s T" }}</p>
+          {% for line in group.lines %}
+            <fieldset class="form-layout">
+              <legend>Line {{ line.number }} · <q>{{ line.quote }}</q></legend>
+              <div class="field-grid">{% include 'ui/components/form_fields.html' with form=line.form required_group=True %}</div>
+            </fieldset>
+          {% endfor %}
+        </section>
+      {% endfor %}
+      <div class="form-actions">
+        <button class="button button-primary" type="submit">Compare assignments</button>
+        <a class="button button-secondary" href="{{ index }}">Change originals</a>
+      </div>
+    </form>
+  {% endif %}
+  {% if not problem %}
+    <details class="disclosure">
+      <summary>How times and coverage work</summary>
+      <div class="disclosure-body">
+        <p>Method 1 · An event covers its stated second, minute or day unless you enter an exclusive end. Each assignment includes the start and excludes the end. A dated change without a time could be anywhere that day.</p>
+        <p><strong>Covers</strong> applies throughout the event. <strong>Possible</strong> can cover some or all of it. <strong>Excluded</strong> means a heading or a different resource. Overlaps and unclear lines stay visible.</p>
+        {% if saved %}
+          <div class="actions">
+            {% if day %}<a class="record-link" href="{% url 'core:evidence:chronology' case.pk %}?view=day&amp;day={{ day }}">Open the starting day in Chronology</a>{% endif %}
+            <a class="record-link" href="{% url 'core:analysis:connections' case.pk %}?q={{ review.resource|urlencode }}">Check repeated identifiers</a>
+          </div>
+        {% endif %}
+      </div>
+    </details>
+  {% endif %}
+</div>
+{% endblock %}

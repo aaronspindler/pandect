@@ -40,6 +40,11 @@ entries still open the exact saved result. Ordinary extracted text remains
 searchable. Date mentions are available in **Chronology**, and inferred message
 groupings in **Conversations**.
 
+When a saved finding leaves a gap, owners and editors can choose
+**Start a follow-up** to [assign the check](cases.md#follow-ups). The
+follow-up cites the exact finding. Opening a proposal leaves the assignment
+and any finding review unchanged.
+
 **Character offsets** in a finding or saved example use the retained range.
 The first character starts at zero and the end is excluded. Offsets 0–7 refer
 to the first seven characters. The **Characters** label in exact search results
@@ -130,8 +135,22 @@ Open **Investigation graph** in the case navigation to see which findings cite
 the same original. Each page checks up to six current findings and shows up to three
 citations per finding at a time. An original or call attachment appears once
 on the page even when several findings cite it. Matching names or checksums
-alone do not combine records. Narrative relationships stay in their own review
-screen.
+alone do not combine records.
+
+Turn on **Show suggested leads** to include unreviewed AI suggestions and
+unresolved [narrative relationships](#narrative-relationships). Accepted
+relationships appear with either setting. Rejected ones stay out of the graph.
+The same rule applies before pagination, shared-original comparisons and group
+counts. Changing the setting clears the current selection. A replay of the same
+suggestion at the same passage keeps its review and counts once.
+
+Read the quotation and qualification beside the review status. Accepting a
+lead about “Morgan denied meeting Robin” keeps the denial. Acceptance does
+not establish a meeting or identify either person. Only separately saved
+links count toward a case person’s group. Use **Review relationship** to
+check or change the decision, or **View relationship** with viewer access.
+**Back to graph** returns to the filtered findings. A changed or unavailable
+passage cannot contribute a link.
 
 Select a finding to highlight its displayed sources and inspect the citation.
 Both the finding link and the citation flag **Low OCR score** when a saved
@@ -151,6 +170,21 @@ Opening a citation checks the selected file’s size and SHA-256 up to the
 the original reader and show that their bytes were not checked in the graph.
 An unreadable or changed file leaves the saved citation visible with **Retry
 source**. Browsing starts no analysis or hosted search.
+
+With JavaScript, the graph checks for changes when the case updates or
+you return to the tab. A first result or a new link on an existing branch
+can appear in place. If the results would move or a focused citation link
+would disappear, choose **Show updated results**. The same choice appears
+when you are working in the source reader or comparison form. This
+checks the case again and follows the selected citation or focused original
+to its current page. Open checksum details and checked findings carry over.
+If graph refreshes pause after repeated failures, access checks continue
+through the case stream or a status poll. **Retry updates** resumes graph
+refreshes. Without JavaScript, follow a graph link or reload to check again.
+
+If the selected finding is superseded, its source is archived or the open
+group disappears, the graph clears the unavailable selection and explains
+the change. A change in case access clears the private page.
 
 #### Shared originals
 
@@ -176,6 +210,70 @@ establish independent accounts. This check does not inspect email parts or
 infer dependencies from similar wording. Use source comparison for separate
 review. An unavailable citation blocks the comparison. Choose current findings
 again if access, source eligibility or the latest run changes.
+
+#### Graph handoffs
+
+Only owners and editors can preview and save a new selection. Under
+**Shared originals**, select one to 24 findings and choose **Preview handoff**.
+Open a finding to check its evidence. Review the source references and JSON
+before **Save version**. Anyone with current case access can open **Saved
+handoffs**, compare versions and download the HTML relationship table or
+JSON manifest. Store both files privately. They identify a case and specific
+records. Neither grants access.
+
+By default, the selection includes derived findings with accepted, rejected,
+unresolved or unreviewed decisions. Only accepted AI suggestions qualify.
+**Accepted decisions only** narrows both kinds to accepted items. **Held**
+counts available findings outside the filter and shows how many are AI
+suggestions. Their contents and identifiers stay out of the files.
+Changing a selection restores **Show suggested leads** when needed.
+An exact replay of a narrative relationship uses the original review.
+The handoff omits the quoted passage.
+A shared original has citations from at least two
+included findings. Each acquisition counts once, with a separate identity for
+each call attachment.
+
+Pandect checks current case access, retained inputs, citations and original file
+checksums before showing or downloading links. It checks serialized calls
+and observations against their retained hashes too. After acquiring the case
+lock, Pandect reloads the account, membership and case activity before saving
+or downloading. It skips an entire finding if a required source is archived,
+missing, changed or inaccessible. These omissions
+have no labels, links or counts, even in older versions. A stale confirmation
+requires another preview. Choose fewer findings for selections exceeding 100
+links or 256 KiB of JSON. Each request checks up to 16 MiB of original files,
+including both sides of a comparison.
+
+`pandect-graph-v1` contains the case and selection UUIDs, version number,
+accepted-only filter, coverage and links. Each `cites` link goes from a
+finding to an original. It identifies the run, result, finding, method, source
+and original, with the decision at save, AI or derived origin, SHA-256 and
+any attachment, audio digest, extraction or supported position. Positions
+can identify character ranges, pages, image regions, time intervals and
+import rows. Each `extraction_ranges` entry pairs offsets in the extraction
+with `original_anchors` for the corresponding original page, image region or
+recording interval. An empty list means the original position is unavailable.
+Each finding can have up to 1,000 positions, including extraction ranges
+and their original positions. Files omit evidence contents, filenames,
+comments, credentials and provider settings.
+
+Use **Choose findings for a new version** on the latest version to revise the
+same selection. **Compare versions** follows the idea of
+[historical views in LemonGraph](https://github.com/NationalSecurityAgency/lemongraph#features).
+Pandect keeps reference fingerprints and decisions in its own case database.
+Both versions use currently verifiable references before any totals or
+differences are computed. When filters differ, compare accepted findings in
+both. Links, citations and decisions have separate change lists. A corrected
+citation can replace another only when reprocessing explicitly links the
+runs and the same operation and original identify one unique pair. Otherwise
+the comparison shows additions and removals. Each review appears once,
+including when a finding cites several originals. A split or merge of
+findings keeps separate decisions.
+
+Use [case transfer](cases.md#transfer-a-case) to move original evidence.
+Graph versions stay on the source installation. Pandect has no manifest
+import. A destination preview needs an investigator's handoff example and
+verified mapping of the transferred references first.
 
 #### Case groups and group list
 
@@ -263,6 +361,12 @@ If the list has shortened, it opens the last available page.
 Extraction can stop at 2,000 occurrences. A match establishes shared wording
 and leaves identity, ownership and source independence open.
 
+Earlier extractions could read the digits in a CVE as a phone number. If a
+saved phone starts at the first digit of a CVE in the same source and result,
+Pandect excludes it from comparisons, ranking boosts and link review. The
+original finding remains in history. [Run the current check](analysis-communications.md#supported-text-operations)
+to recover numbers missed beside a CVE.
+
 **Possible links** compares each cited phone or email with reported contact
 details in [People](people.md). Explicit identifiers match whole, case-sensitive
 [vehicle plates or VINs](vehicles.md) and [reported usernames](people.md#social-accounts).
@@ -280,6 +384,10 @@ requires a fresh review. **Link review history** lets all case members open
 the saved support, alternatives, reviewer and time for each decision.
 Archived or changed sources withhold that snapshot until they can be verified.
 
+For a reassigned number or shared account, compare
+[dated assignments at an image event](chronology.md#check-assignments-at-an-image-event)
+before drawing conclusions from a present-day match.
+
 ### Narrative relationships
 
 Open **Findings → Narrative relationships** or follow the link from
@@ -287,7 +395,8 @@ Open **Findings → Narrative relationships** or follow the link from
 [suggested relationship](analysis-communications.md#suggest-narrative-relationships)
 against its quotation. Choose **Open source** to read the surrounding passage.
 Owners and editors can accept, reject or mark a lead unresolved. Saving a
-decision returns you to that row.
+decision returns you to that row. From a graph citation, the reader opens
+just that relationship. Choose **All relationships** to see the full list.
 
 Check the latest reviewer and time before changing a decision. If another
 review arrives first, Pandect keeps it and asks you to review it again.
@@ -325,12 +434,24 @@ copy warnings, tolerances and position sources. Each connection applies to one
 pair and leaves identity and shared events unresolved. Decisions belong to the
 proposal. Overlapping proposals can keep separate decisions.
 
+A current proposal **Accepted for review** can appear under
+[Saved comparisons](analysis-extraction.md#review-a-saved-image-pair) on
+either image. This requires one direct connection between two images, two
+visible plate readings and both retained source previews. Inspect the
+rectangles in the saved pixel order before EXIF rotation. The individual
+readings still link to their exact crops and methods. A sighting decision
+does not establish that the images share pixels or depict the same vehicle.
+
 Saving and reviewing use local records. Superseded inputs leave a historical
 proposal with review closed. Archived, missing or changed originals withhold
 the result and download. Restoring an archived original can make the result
 available after verification. Start a new proposal to use newer comparisons.
 
 ## Evidence chat
+
+On a saved reply, **Start a follow-up from this original** opens a
+[case follow-up](cases.md#follow-ups) for an eligible cited original.
+The investigator confirms the gap and chooses who should check it.
 
 A verified owner or editor can ask a question when the Cloudflare destinations
 are configured and external services are enabled. Open **Evidence chat** in the
@@ -461,11 +582,32 @@ transcription. Choose only one version of each original or call addition.
 
 The local check shows matching file groups first, then shared passages and
 the remaining pairs. File matches use the same SHA-256 checksums as the
-exact-byte report, including recording bytes for call additions. Wording
-uses [Find repeated wording](analysis-communications.md#supported-text-operations)
-with an eight-word minimum, up to 5,000 words or numbers per source and
-100,000 characters total. Check both quotations in context. A template or
-quoted passage can explain a match. Partial extractions can omit material.
+exact-byte report, including recording bytes for call additions. This
+comparison and its source search run locally. New comparison reports stay
+out of hosted search and Evidence chat.
+
+Each text needs 8–5,000 words or numbers. The selection can contain up to
+100,000 characters. Check the counts of compared and skipped pairs. A file
+without a selected extraction still participates in the byte comparison.
+Partial extractions can omit material.
+
+Version 2 also checks for edits throughout a long account. For example,
+replacing every seventh word can leave no eight-word passage intact.
+**Ordered token alignment** measures how much of the two texts occurs in
+the same order. At 85% or above, **Whole texts** compares the full selected
+texts. Below 85%, **Shared passage only** compares the longest run of at
+least eight matching words or numbers and its adjoining punctuation.
+A template or quotation can explain that match. See the
+[comparison rules and test cases](analysis-communications.md#long-documents-and-literal-differences).
+
+Open **View differences** on a pair. Read both versions of each change,
+including punctuation, amounts, units and missing words. **No text at
+offset** marks an empty position in that version. Open the adjacent
+context, original passage or selected extraction entry. **Back to
+difference** returns to that row. The download lists each difference as
+the first source’s start and end followed by the second source’s start
+and end. These character offsets count from zero and exclude the end.
+For an extraction, each successive entry starts after a joining newline.
 
 Open a pair to inspect its originals, collection details and any available
 primary message export row. The comparison keeps the reported source and
@@ -477,8 +619,12 @@ match, chain or cycle never establishes independent support.
 
 Decisions apply to the selected pair in that result. A newer equivalent
 comparison closes review on the earlier version and starts with no decisions.
-Archiving or losing an input withholds the result and download. The download
-contains the original comparison. Open the saved result for review history.
+Version 1 decisions and reasons remain readable. An accepted earlier review
+can still warn about a matching claim. A new decision applies to its own
+comparison. Archiving or losing an input withholds the result and download.
+Version 2 checks the selected extraction’s text, order and anchors again
+at processing, retry and review. The download contains the original
+comparison. Open the saved result for review history.
 
 ## Retained processing
 
@@ -554,11 +700,15 @@ for fresh review. A request that can run entirely locally can still proceed
 when services are paused. Retrying a saved request returns its original runs.
 
 The source picker shows 25 sources per page and keeps selections during
-search and paging. It includes exact extractions and call additions.
+search and paging. Eligible methods include exact extractions and call
+additions. **Extract document text** accepts original documents only.
+To compare saved PDF extractions, choose **Compare PDF text**.
 **Find evidence** checks eligible sources locally. When related search is
 enabled, it also sends the submitted query to Cloudflare AI Search unless you
-choose **Local only**. Check coverage and inspect the passage before choosing
-a source. Only the matching transcript, extraction version or address estimate
+choose **Local only**. The
+[email attachment comparison](analysis-extraction.md#find-a-file-in-email-attachments)
+always searches locally. Check coverage and inspect the passage before
+choosing a source. Only the matching transcript, extraction version or address estimate
 carries its excerpt and inspection link. A match on the original itself may
 also show other sources on that record under a separate heading. Related
 sources receive the same eligibility checks as local choices. The picker follows
@@ -567,6 +717,10 @@ available choices. **Search all case material locally**
 opens a separate tab for records outside the picker’s scope. Paging, clearing a
 query and changing selections stay local. The same search choices apply when comparing plans with
 locations or selecting observations and supporting records for sighting groups.
+
+For a supplier’s ZIP, [Check a BagIt delivery](analysis-extraction.md#check-a-bagit-delivery)
+always uses local search. Review the separate receipt for each acquisition in
+**Processing**, including files that are missing, changed or outside the list.
 
 Assign a writing sample or session boundary directly beside each source. A missing
 page returns you to the first page. If a selected source becomes unavailable,
@@ -631,7 +785,9 @@ Workers check current verified edit access and exact source integrity before
 work, transfer and publication. Cancellation prevents publication. Requests
 already sent remain with their recipients. Duplicate delivery cannot reclaim
 running or completed runs. **Run again** retains the original processing backend.
-Review its current destination and material before retrying. For an automatic
+For **Extract document text**, a changed source snapshot blocks a rerun.
+Choose the current documents in a new run to review them together.
+Review the current destination and material before retrying. For an automatic
 extraction, the notice also covers eligible text checks from the original batch
 and any lookup of up to eight words in the case search index. If a destination
 or the case setting changes, reopen the notice before sending anything externally.
@@ -642,6 +798,9 @@ Confirm an interrupted worker stopped before recovery. See
 
 - [Extraction](analysis-extraction.md): formats, parser isolation, anchors, partial
   coverage and synthetic evaluation for documents/images/audio/OCR/transcription.
+- [Email references](analysis-extraction.md#check-email-references) and
+  [report exhibits](analysis-extraction.md#check-report-exhibits) compare
+  selected originals locally and keep each earlier review.
 - [Communications](analysis-communications.md): text spans, sample adequacy,
   native/inferred sessions, participant review, and CSV imports for iMessage and WhatsApp.
 - [Locations](analysis-locations.md): gaps, grouping, dwell, proximity, co-location,

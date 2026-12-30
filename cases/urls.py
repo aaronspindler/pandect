@@ -2,8 +2,11 @@ from django.urls import path
 
 from . import (
     activity,
+    brief_history,
     briefs,
     collaboration_views,
+    digest_views,
+    follow_ups,
     settings_views,
     transfer_views,
     views,
@@ -57,12 +60,63 @@ urlpatterns = [
         name="transfer_download",
     ),
     path("<uuid:case_id>/", views.case_detail, name="case_detail"),
+    path("<uuid:case_id>/follow-ups/", follow_ups.index, name="follow_ups"),
+    path(
+        "<uuid:case_id>/follow-ups/sources/",
+        follow_ups.sources,
+        name="follow_up_sources",
+    ),
+    path("<uuid:case_id>/follow-ups/new/", follow_ups.create, name="follow_up_new"),
+    path(
+        "<uuid:case_id>/follow-ups/original/<str:kind>/<uuid:evidence_id>/",
+        follow_ups.original,
+        name="follow_up_original",
+    ),
+    path(
+        "<uuid:case_id>/follow-ups/finding/<uuid:result_id>/<int:item_index>/",
+        follow_ups.create,
+        name="follow_up_finding",
+    ),
+    path(
+        "<uuid:case_id>/follow-ups/<uuid:task_id>/", follow_ups.detail, name="follow_up"
+    ),
+    path(
+        "<uuid:case_id>/follow-ups/<uuid:task_id>/sources/",
+        follow_ups.sources,
+        name="follow_up_replacement",
+    ),
+    path(
+        "<uuid:case_id>/follow-ups/<uuid:task_id>/resolve/",
+        follow_ups.detail,
+        {"resolving": True},
+        name="follow_up_resolve",
+    ),
+    path("<uuid:case_id>/digests/", digest_views.index, name="digests"),
+    path("<uuid:case_id>/digests/new/", digest_views.offer, name="digest_setup"),
+    path(
+        "<uuid:case_id>/digests/offer/<uuid:membership_id>/",
+        digest_views.offer,
+        name="digest_offer",
+    ),
+    path(
+        "<uuid:case_id>/digests/manage/<uuid:subscription_id>/",
+        digest_views.action,
+        name="digest_action",
+    ),
+    path(
+        "<uuid:case_id>/digests/<uuid:digest_id>/", digest_views.detail, name="digest"
+    ),
     path("<uuid:case_id>/briefs/", briefs.index, name="briefs"),
     path("<uuid:case_id>/briefs/new/", briefs.edit, name="brief_new"),
     path(
         "<uuid:case_id>/briefs/<uuid:revision_id>/",
         briefs.revision,
         name="brief_revision",
+    ),
+    path(
+        "<uuid:case_id>/briefs/<uuid:revision_id>/history/",
+        brief_history.review,
+        name="brief_history",
     ),
     path(
         "<uuid:case_id>/briefs/<uuid:revision_id>/revise/",

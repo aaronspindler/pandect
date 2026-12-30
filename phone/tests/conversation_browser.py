@@ -2362,8 +2362,14 @@ class ConversationBrowserTests(BrowserTestCase):
                     page.get_by_role("heading", name="Processing", exact=True, level=1)
                 ).to_be_visible()
                 expect(page.get_by_text("Summaries are being queued.")).to_be_visible()
-                page.get_by_role("link", name="Back to sessions & summaries").press(
-                    "Enter"
+                # The Processing fragment takes focus when the document finishes.
+                page.wait_for_url("**#processing-history", wait_until="load")
+                back = page.get_by_role("link", name="Back to sessions & summaries")
+                back.focus()
+                expect(back).to_be_focused()
+                back.press("Enter")
+                expect(page).to_have_url(
+                    self.live_server_url + self.reader_path + "?tab=instances"
                 )
                 expect(action).to_be_visible()
                 action.press("Enter")

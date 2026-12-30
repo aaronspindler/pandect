@@ -35,7 +35,11 @@ status or model permissions. See [maps](maps.md) for map coverage and privacy.
 
 Private pages are served without caching. Back and Forward recheck access
 before displaying a private page. When the workspace detects a session or role
-change, it clears the previous contents and offers **All cases**.
+change, it clears the previous contents and offers **All cases**. A connected
+case tab rechecks access as soon as the database commits a collaborator
+removal, role change, ownership change, suspension or deletion. A disconnected
+tab checks on the next successful poll or reconnection. Hidden tabs check
+when you return.
 
 ### Transfer a case
 
@@ -56,6 +60,12 @@ a destination that supports those matches. The package records which
 messages were matched and who confirmed each match. See
 [case transfer limits](operations.md#case-transfer).
 
+A [travel manifest](evidence.md#travel-manifest-csv) needs a destination with
+the same supported profile. Both package formats retain its rows, decisions,
+reviewer and explicit person links. Verification compares every literal cell
+with the packaged CSV and checks interpretations and row eligibility before
+publication.
+
 On the destination, sign in to a verified account and choose **All cases →
 Import case**. Check the receiving hostname and upload limit. Upload the
 encrypted package (up to 4 GiB), then enter its recovery code. Ask the
@@ -74,8 +84,10 @@ archived records, source links, and investigation history. Imported historical
 authors keep their displayed attribution. The verified importer owns the new
 case and can invite collaborators through normal case settings. External
 services start disabled. Accounts, collaborator access, invitation tokens,
-provider approvals, unfinished work and worker progress timestamps stay
-with the source installation.
+[weekly digests](#weekly-case-digests), provider approvals, unfinished work
+and worker progress timestamps stay with the source installation.
+[Graph handoff versions](analysis.md#graph-handoffs) also stay with the
+source case. Download a reviewed table or manifest separately.
 Case transfer rejects packages containing an Evidence chat question longer than
 2,000 characters. Shortening a saved question could change its review scope.
 
@@ -97,12 +109,54 @@ For imported call history, transfer verifies that retained calls match
 published CSV rows and any saved investigator links match the call parties.
 For screenshot messages, it verifies the sent-time source checksum when the
 original is included, including archived originals.
+For [BagIt receipts](analysis-extraction.md#check-a-bagit-delivery), the
+destination rechecks each retained ZIP, including archived originals.
+It verifies the manifests, status, checksums, file totals and member links.
+Each attempt, including a failed check, must cite one original document
+and record local processing. The reported source stays as recorded at
+the time of the check, even if someone later edits the document’s source.
+The ZIP cannot authenticate that label. Missing originals keep their
+receipts unavailable.
+
+Repeated receipts for one acquisition and reported source share a check
+during import. Allow up to 128 ZIP reads and 256 MiB per package, with 45
+seconds of verification checked between reads and results. If the data
+disagrees or a limit stops import, keep the original case and package.
+Check the receiving installation’s limits and supported delivery profile
+before trying again.
+
+For [flight itineraries](analysis-extraction.md#compare-flight-itineraries),
+the destination rebuilds the comparison locally from the verified emails.
+Import stops if the fields or history disagree or the reader fails.
+Every run, including a failed attempt, must record local processing without
+a model route. When an original is unavailable, the saved history remains
+withheld.
+
+Allow up to 128 email reads and 256 MiB for these comparisons per package
+and 45 seconds of verification, checked between reads and reports. Repeated
+selections can reuse the last 64 parsed messages within one import. If
+a limit stops the import, keep the original case and package and check
+the receiving installation’s limits before retrying.
+
+For [app order history](analysis-extraction.md#app-order-history), import
+replays the extraction locally in its original document order. It checks all
+pages, source regions, summaries, warnings, coverage and comparisons together,
+including competing bank entries. A missing original keeps the review
+unavailable. A mismatch or an exceeded [package verification limit](operations.md#case-transfer)
+stops the import before publication. Keep the source case and encrypted package
+until the destination has verified and opened the case.
 Saved writing comparisons preserve their private pasted samples in the encrypted
 package. Packages with passage author assignments require a destination release
 that supports those assignments.
 Packages with [event date decisions](chronology.md#review-possible-event-dates)
 require a destination release that supports those decisions. They retain both
 source references, competing readings and decision history.
+[Assignment reviews](chronology.md#check-assignments-at-an-image-event)
+require a destination release that supports them. Both versions of transfer
+keep the image, both Text sources and the investigator's readings together.
+Import checks their identities, timestamps, checksums and row coverage.
+Only the newest review of that resource on the image may be current.
+Deleting a review can leave the retained history without a current entry.
 Packages with Sherlock history require a destination release that supports
 [Sherlock scans](people.md#find-accounts-with-sherlock). Expired scans travel
 as interrupted attempts, with the deadline recorded as their finish time.
@@ -115,6 +169,56 @@ use. Retrying an already imported snapshot with the same account opens the
 existing case if it remains accessible. A case package is sensitive. Server
 expiry limits download and staging access. The package and recovery code you
 download remain usable until you dispose of them.
+
+### Follow-ups
+
+Open **Case overview → Case records → Follow-ups**. All current case members
+can review the list. Owners and editors can record a gap with **New follow-up**.
+
+1. Select up to 12 active originals, choose **Add selected sources**, then
+   **Review gap**. Search stays local. For a single intake record, choose
+   **More → Start a follow-up** on the original. From a saved finding, use
+   **Start a follow-up** to keep its exact result and item number. A cited
+   [Evidence chat reply](analysis.md#evidence-chat) can hand off its eligible
+   original without copying the answer.
+2. Name the check and choose **Missing material**, **Conflicting matches** or
+   **Unclear detail**. Choose a current, verified owner or editor and optionally
+   a due date. Check the sources and confirm the gap before creating the task.
+3. Open a follow-up to change the assignment or due date. **Open** includes
+   overdue work. **Overdue** shows open items past the due date in the
+   [case reporting timezone](#conversation-reporting-timezone), which defaults
+   to UTC. A deadline stays a date. Changing timezone can change today's list.
+4. Choose **Resolve follow-up**. Use **Choose completion evidence** to cite
+   replacement or newly collected originals, then review the proposed resolution.
+   Only **Confirm resolution** closes the task. **Reopen follow-up** keeps the
+   earlier decision and its citations under **History**. An earlier resolution
+   is read-only. Use **Current assignment** to return to the latest review.
+
+If the task or evidence changed while you were editing, **Your unsaved
+changes** keeps your proposal visible. Review the current assignment and
+sources before entering the change again. A change in the availability of
+completion evidence also requires fresh review before reopening.
+
+For example, two replies can refer to the same missing parent. Select both
+replies in one task and describe which message you need. A later import with
+that identifier is a candidate. Check its contents before citing it. Conflicting
+matches can remain open. A proposal, correction or import never assigns work
+or resolves a gap automatically.
+
+Every change records who made it, when, the assignee, the due date and the
+status. Each source link rechecks the case and saved reference. An unavailable
+version leaves a gap in coverage. An original selected by version stays
+unavailable after an edit or archive and restore. Cite a newly reviewed
+version separately. The task records the investigator's assessment of the
+selected scope. It cannot establish that a record never existed.
+
+Removing access also removes access to follow-up links. An open assignment to
+a former editor or imported investigator shows **Needs reassignment**. Choose
+a current owner or editor before resolving it. Transfers include the history
+and require a compatible destination. Imports check the order of changes,
+the date each retained source became available and the exact finding number.
+They never grant the assignee access.
+Follow-ups send no email or reminders.
 
 ### Working sets
 
@@ -180,9 +284,58 @@ deletion removes all case marks and notes.
 ### Case briefs
 
 Use [Case briefs](evidence.md#case-briefs) under Reports on the case overview
-to prepare a handoff. Case members can read revision history. Owners and
-editors save, issue and download reviewed copies. Whole-case transfers and case
-deletion include all saved revisions.
+to prepare a handoff. Case members can read revision history and
+[reconstruct an issued review](evidence.md#reconstruct-a-review). Owners
+and editors can also compare a new selection without saving, save a draft,
+issue a revision and download reviewed copies. Whole-case transfers and
+case deletion include all saved revisions.
+
+### Weekly case digests
+
+Open **Case overview → Reports → Case digests** to catch up on recorded
+changes. A digest stays in Pandect. Opening one reads local records without
+sending email, looking up an account, running a model or starting new checks.
+
+1. The owner chooses **Set up my digest** or **Offer digest** beside an active,
+   verified collaborator. Choose new evidence, reviewed findings or both,
+   a weekday for the cutoff at midnight UTC, and whether to link issued
+   [case briefs](#case-briefs). Each person can have one schedule per case.
+2. The named recipient opens **Case digests** and chooses **Start my digests**
+   or **Decline**. The owner can see the subscription status. Only the
+   recipient can read their copies. Setting up your own digest starts it.
+3. After the cutoff, open the period you want. It starts at opt-in the first
+   week and at the preceding cutoff thereafter. A change exactly at the
+   cutoff belongs to the next period. Dates use your display timezone.
+   The weekly boundary stays in UTC, including across daylight saving changes.
+
+**New evidence** uses the time the original was added, regardless of when the
+event occurred. **Reviewed findings** shows decisions on individual items,
+including repeated reviews, with the reviewer and decision time. Open the
+linked record to check the underlying source and any later changes. Use
+**Back to digest** to return to the entry. Issued briefs link to the exact
+reviewed revision. Drafts, private notes, whole-run reviews and decisions
+on report-only items are excluded.
+
+The worker selects the newest 20 entries per topic retained when it prepares
+the digest. A plus sign means there were more. Records deleted before
+preparation or committed after selection can be absent. A digest keeps
+references, so an archived, removed or unverifiable entry may become
+unavailable. Restoring an original after the cutoff makes it available in
+**Evidence** again. It stays unavailable in the earlier digest because the
+restoration cannot confirm its state at the cutoff. The same rule applies
+to a finding that depends on a restored export. Opening a digest checks
+current case access and the retained links. The original reader checks file
+availability. The work indicator shows whether shared processing was still
+underway when the digest was prepared. Check **Processing** for current
+progress. [Delivery problems](background-tasks.md#weekly-case-digests) have
+a separate retry.
+
+Use **Stop my digests** to opt out. Withdrawing an offer, stopping delivery
+or removing the collaborator clears that subscription and its copies. Changing
+the collaborator's account in Django admin also clears them. Changing just the
+role preserves them. The originals, decisions and briefs remain. A new schedule
+requires a fresh opt-in, including after rejoining. Offers, subscriptions and
+digests stay on this installation and are included in the case deletion review.
 
 ## Case settings
 
@@ -262,7 +415,8 @@ execution settings.
 
 The case owner can select a named timezone in **Case settings → Conversation
 reporting**. It defines the day boundaries for every investigator
-using **Daily breakdown**. Counts use UTC until the owner chooses a timezone.
+using **Daily breakdown** and for [overdue follow-ups](#follow-ups). Both use UTC
+until the owner chooses a timezone.
 
 To analyze existing and future one-to-one conversations, the owner can enable
 **Automatically analyze daily conversations** when the message-session model

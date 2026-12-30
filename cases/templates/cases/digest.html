@@ -1,0 +1,82 @@
+{% extends "ui/base.html" %}
+{% load history_actors %}
+{% block title %}Weekly digest · {{ case.name }}{% endblock %}
+{% block content %}
+<div class="page-content">
+  <a class="back-link" href="{% url 'cases:digests' case.pk %}">Back to case digests</a>
+  <header class="page-header"><div>
+    <h1>Weekly digest</h1>
+    <p>From {{ digest.starts_at|date:"j M Y, H:i:s T" }} up to {{ digest.cutoff|date:"j M Y, H:i:s T" }}.</p>
+    <p class="muted">Delivered {{ digest.published_at|date:"j M Y, H:i T" }} · Changes at the cutoff belong to the next digest.</p>
+  </div></header>
+  <nav class="section-nav" aria-label="Digest sections">
+    {% if plan.topics != "reviews" %}<a href="#new-evidence">New evidence · {{ evidence|length }}{% if digest.evidence|length > limit %}+{% endif %}</a>{% endif %}
+    {% if plan.topics != "evidence" %}<a href="#reviews">Reviewed findings · {{ reviews|length }}{% if digest.reviews|length > limit %}+{% endif %}</a>{% endif %}
+    {% if plan.include_briefs %}<a href="#briefs">Issued case briefs · {{ briefs|length }}{% if digest.briefs|length > limit %}+{% endif %}</a>{% endif %}
+  </nav>
+  {% if digest.processing_pending %}
+    <p class="notice">Case work was still in progress at delivery. <a href="{% url 'core:analysis:processing' case.pk %}">Check Processing</a></p>
+  {% endif %}
+  {% if plan.topics != "reviews" %}
+    <section class="content-section" aria-labelledby="new-evidence">
+      <h2 id="new-evidence">New evidence</h2>
+      {% if digest.evidence|length > limit %}<p class="notice">More originals were added. Showing the newest {{ limit }}. <a href="{% url 'core:evidence:list' case.pk %}">Browse evidence</a></p>{% endif %}
+      <ul class="record-list">
+        {% for original in evidence %}
+          {% if original %}
+            <li>
+              <a class="collection-row" href="{{ original.url }}" id="{{ original.anchor }}" aria-labelledby="{{ original.anchor }}-title" aria-describedby="{{ original.anchor }}-date">
+                {% include "core/evidence/type_icon.html" with kind=original.digest_kind only %}
+                <span class="collection-row-content">
+                  <strong class="collection-row-title" id="{{ original.anchor }}-title">{{ original.title }}</strong>
+                  <span class="collection-row-meta" id="{{ original.anchor }}-date">{{ original.kind_label }} · Added {{ original.created_at|date:"j M Y, H:i T" }}</span>
+                </span>
+              </a>
+            </li>
+          {% else %}<li class="record-row">Original unavailable</li>{% endif %}
+        {% empty %}<li>No new originals found for this period.</li>{% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+  {% if plan.topics != "evidence" %}
+    <section class="content-section" aria-labelledby="reviews">
+      <h2 id="reviews">Reviewed findings</h2>
+      {% if digest.reviews|length > limit %}<p class="notice">More decisions were recorded. Showing the newest {{ limit }}.</p>{% endif %}
+      <ul class="record-list">
+        {% for review in reviews %}
+          {% if review %}
+            <li>
+              <a class="collection-row" href="{{ review.url }}" id="decision-{{ review.pk }}" aria-labelledby="finding-{{ review.pk }}" aria-describedby="review-{{ review.pk }}">
+                {% include 'ui/components/icon.html' with name='file-search' only %}
+                <span class="collection-row-content">
+                  <strong class="collection-row-title" id="finding-{{ review.pk }}">{{ review.label }}</strong>
+                  <span class="collection-row-meta" id="review-{{ review.pk }}">
+                    {{ review.get_decision_display }} · {{ review.reviewed_by|history_name:case }} · {{ review.created_at|date:"j M Y, H:i T" }}
+                    {% if review.uses_ai %} · AI suggestion{% endif %}{% if review.partial %} · Partial analysis{% endif %}
+                    {% if review.warning %} · {{ review.warning }}{% endif %}
+                  </span>
+                </span>
+              </a>
+            </li>
+          {% else %}<li class="record-row">Reviewed finding unavailable</li>{% endif %}
+        {% empty %}<li>No decisions on individual findings found for this period.</li>{% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+  {% if plan.include_briefs %}
+    <section class="content-section" aria-labelledby="briefs">
+      <h2 id="briefs">Issued case briefs</h2>
+      {% if digest.briefs|length > limit %}<p class="notice">More briefs were issued. Showing the newest {{ limit }}.</p>{% endif %}
+      {% if missing_briefs %}<p class="notice">A reviewed revision is unavailable.</p>{% endif %}
+      <ul class="record-list">
+        {% for brief in briefs %}
+          <li class="record-row">
+            <a class="record-link" href="{% url 'cases:brief_revision' case.pk brief.pk %}">{{ brief.title }} · Revision {{ brief.number }}</a>
+            <span class="muted">Issued {{ brief.reviewed_at|date:"j M Y, H:i T" }}</span>
+          </li>
+        {% empty %}{% if not missing_briefs %}<li>No case briefs issued during this period.</li>{% endif %}{% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+</div>
+{% endblock %}

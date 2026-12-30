@@ -1,5 +1,6 @@
 """Assemble and page saved findings from authorized versions of their sources."""
 
+import re
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -34,7 +35,10 @@ from core.evidence.source_clocks import message_event_time, reported_message_day
 from core.evidence.types import KIND_LABELS
 from core.important.reader import reader_context
 from core.models import AnalysisArtifact, AnalysisResult, AnalysisReview
-from document.analysis.presentation import verify_statement_reviews
+from document.analysis.presentation import (
+    current_statement_results,
+    verify_statement_reviews,
+)
 from geo.address_assessments import add_candidate_address_checks
 from geo.analysis import presentation as geo_presentation
 from image.analysis.metadata import display_metadata
@@ -46,6 +50,16 @@ from image.analysis.presentation import (
 from image.previews import marked_preview_region
 from phone.analysis import presentation as phone_presentation
 from phone.models import CommunicationContext
+
+SOURCE_RETURN_LABELS = {
+    "document_comparison": "Back to comparison",
+    "email_references": "Back to comparison",
+    "exhibit_inventory": "Back to comparison",
+    "event_notices": "Back to comparison",
+    "email_attachments": "Back to comparison",
+    "bagit_receipt": "Back to receipt",
+    "droid_report": "Back to comparison",
+}
 
 
 @dataclass(frozen=True)
@@ -245,6 +259,12 @@ class ResultReader:
         ]
         if self.run.operation == "native_text":
             verify_statement_reviews(items, self.result.data.get("items", []))
+            if any(item.get("transactions") for item in items):
+                context["current_statement"] = (
+                    current_statement_results(self.case)
+                    .filter(pk=self.result.pk)
+                    .exists()
+                )
         if self.run.operation == "geocode_locations":
             _add_estimate_decisions(
                 self.case,
@@ -445,12 +465,17 @@ class ResultReader:
             if source_id in self.source_map
         ]
         item["sources"] = links
-        if self.run.operation == "document_comparison" and not self.selection.focused:
+        back_label = SOURCE_RETURN_LABELS.get(self.run.operation)
+        if back_label and not self.selection.focused:
             origin = f"{self.request.get_full_path()}#finding-link-{item['number']}"
             for link in links:
+                for position in link.get("more_positions", []):
+                    position["url"] = citation_link(
+                        position["url"], origin, self.case.pk, back_label
+                    )
                 for key in ("url", "original_url"):
                     link[key] = citation_link(
-                        link[key], origin, self.case.pk, "Back to comparison"
+                        link[key], origin, self.case.pk, back_label
                     )
         if self.selection.focused:
             context_links = citation_context_links(
@@ -515,6 +540,13 @@ class ResultReader:
             ),
             "observed_at": getattr(source.item, "observed_at", None),
         }
+        if self.run.operation in {"email_references", "exhibit_inventory"}:
+            from document.analysis.presentation import reference_links
+
+            if positions := reference_links(source, anchors):
+                link["url"] = positions[0]["url"]
+                link["label"] += " · " + positions[0]["label"]
+                link["more_positions"] = positions[1:]
         if self.run.operation == "recording_comparison" and source.derived_result_id:
             link["label"] = f"Transcript {source.derived_result_id[:8]}"
             link["derived_label"] = source.item.title
@@ -592,6 +624,13 @@ def citation_targets(
         None,
     )
     if source.kind == "document":
+        if operation == "email_attachments" and len(anchors) == 1:
+            path = anchors[0].get("email_part")
+            if isinstance(path, str) and re.fullmatch(
+                r"[1-9][0-9]{0,2}(?:\.[1-9][0-9]{0,2}){0,10}", path
+            ):
+                original_url += f"?email_part={path}#email-part-{path}"
+                url = original_url
         pages = {anchor["page"] for anchor in display_anchors if anchor.get("page")}
         if len(pages) == 1:
             original_url += f"?document_page={pages.pop()}#document-preview"
@@ -613,8 +652,16 @@ def citation_targets(
     ):
         # The selected claim is run context and has no projected finding ID.
         url = f"{url}?passage={span[0]}-{span[1]}#cited-passage"
-    elif focused and source.kind == "text" and source.derived_result_id is None:
+    elif (
+        (focused or operation == "event_notices")
+        and source.kind == "text"
+        and source.derived_result_id is None
+    ):
         for anchor in anchors:
+            field = anchor.get("capture_field")
+            if operation == "event_notices" and field in ("published", "collected"):
+                url = f"{url}?info=1#capture-{field}"
+                break
             start, end = anchor.get("start"), anchor.get("end")
             if type(start) is int and type(end) is int and 0 <= start < end:
                 url = reverse(

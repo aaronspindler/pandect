@@ -1,0 +1,106 @@
+{% extends 'ui/base.html' %}
+{% load static evidence_links tz %}
+{% block title %}Activity calendar · {{ case }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'core/daily-chronology.css' %}"><link rel="stylesheet" href="{% static 'core/activity-calendar.css' %}">{% endblock %}
+{% block content %}
+<div class="page-content chronology-view activity-calendar">
+  <header class="page-header"><h1>Activity calendar</h1></header>
+  {% include 'ui/components/form_errors.html' %}
+  {% include 'core/evidence/_chronology_views.html' with active='calendar' %}
+  {% if unavailable %}
+    <section class="empty-state">
+      <h2>Calendar totals unavailable</h2>
+      <p>{% if limited %}Try again in a minute.{% else %}This comparison exceeded the grouping limit. No partial counts are shown.{% endif %} Use the Daily timeline to inspect records.</p>
+    </section>
+  {% else %}
+    <form class="activity-picker" data-workspace-form method="get" aria-label="Choose activity sources">
+      <input type="hidden" name="view" value="calendar">
+      <input type="hidden" name="zone" value="{{ account_timezone }}">
+      {% if show_utc %}<input type="hidden" name="clock" value="utc">{% endif %}
+      {% for field in form %}{% include 'ui/components/form_field.html' with field=field required_group=True only %}{% endfor %}
+      <button class="button button-primary" type="submit">Show week</button>
+    </form>
+    {% if not form.errors %}
+      {% if lanes %}
+        <section id="activity-week" tabindex="-1" data-workspace-anchor-focus aria-labelledby="week-heading">
+          <header class="section-header">
+            <h2 id="week-heading">{{ days.0.day|date:"j M Y" }} – {{ days.6.day|date:"j M Y" }}</h2>
+            <nav class="actions" aria-label="Calendar weeks">
+              {% if previous_week %}<a data-workspace-link class="record-link" href="{{ previous_week }}">Previous week</a>{% endif %}
+              {% if next_week %}<a data-workspace-link class="record-link" href="{{ next_week }}">Next week</a>{% endif %}
+            </nav>
+          </header>
+          <div class="day-controls">
+            <p class="muted">Days use {{ account_timezone }}. Counts link to retained originals.</p>
+            {% if account_timezone != 'UTC' %}
+              {% if show_utc %}<a data-workspace-link class="record-link" href="{% querystring clock=None %}">Show local times</a>
+              {% else %}<a data-workspace-link class="record-link" href="{% querystring clock='utc' %}">Show UTC times</a>{% endif %}
+            {% endif %}
+          </div>
+          <div class="activity-columns activity-head" aria-hidden="true">
+            <span>Day</span>{% for lane in lanes %}<span>{{ lane.label }}</span>{% endfor %}
+          </div>
+          <ol class="activity-days" role="list">
+            {% for row in days %}
+              <li class="activity-columns{% if row.day == selected.day %} activity-selected{% endif %}">
+                <a data-workspace-link class="record-link" href="{{ row.url }}"{% if row.day == selected.day %} aria-current="date"{% endif %}>{{ row.day|date:"D j M" }}</a>
+                {% if row.messages %}{% include 'core/evidence/_activity_count.html' with count=row.messages label='message' only %}{% endif %}
+                {% if row.observations %}{% include 'core/evidence/_activity_count.html' with count=row.observations label='observation' only %}{% endif %}
+              </li>
+            {% endfor %}
+          </ol>
+          <p class="help-text">Each original cited in current findings counts once. Grouped copies count as one message per day. Estimates stay separate.</p>
+          {% for lane in lanes %}
+            {% if lane.unplaced %}<a class="record-link" href="{{ lane.unplaced }}">{{ lane.label }} with unknown dates</a>{% endif %}
+          {% endfor %}
+        </section>
+        <section class="activity-hours" aria-labelledby="hours-heading">
+          <h2 id="hours-heading">Recorded activity by local hour</h2>
+          <p class="help-text">Columns follow {{ account_timezone }}.{% if show_utc %} Each cell also gives its start in UTC.{% endif %} A dot marks unknown coverage, an asterisk partial coverage and a dash a skipped hour. Zero means reported coverage with no records.</p>
+          {% for lane in lanes %}
+            <h3 class="activity-source" id="hour-source-{{ forloop.counter }}">{{ lane.label }} · {{ lane.group.title }} <small>· {{ lane.group.label }}</small></h3>
+            <div class="activity-matrix" role="region" tabindex="0" aria-label="{{ lane.label }} by local hour">
+              <table aria-labelledby="hour-source-{{ forloop.counter }}">
+                <thead><tr><th scope="col">Day</th>{% for hour in hours %}<th scope="col">{{ hour|stringformat:"02d" }}</th>{% endfor %}</tr></thead>
+                <tbody>
+                  {% for day,entry in lane.week.items %}
+                    <tr{% if day == selected.day %} class="activity-selected"{% endif %}>
+                      <th scope="row">{{ day|date:"D j" }}</th>
+                      {% for slots in entry.hours %}
+                        <td>
+                        {% for slot in slots %}
+                          <span class="activity-slot{% if slot.count >= 10 %} activity-many{% elif slot.count %} activity-some{% endif %}">
+                            {% if slot.count or slot.coverage != 'Unknown' %}{{ slot.count }}{% else %}<span class="sr-only">No records</span>{% endif %}{% if slot.coverage == 'Unknown' %}<span aria-hidden="true">·</span>{% elif slot.coverage == 'Partial' %}*{% endif %}
+                            <span class="sr-only"> · {{ slot.coverage }} coverage</span>
+                            {% if slot.shortened %}<small>{{ slot.shortened }}</small>{% endif %}
+                            {% if slots|length > 1 %}<small>UTC{{ slot.offset }}</small>{% endif %}
+                            {% if show_utc %}<small>{{ slot.start|utc|date:"j M H:i" }} UTC</small>{% endif %}
+                          </span>
+                        {% empty %}<span aria-hidden="true">—</span><span class="sr-only">Skipped hour</span>{% endfor %}
+                        </td>
+                      {% endfor %}
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% endfor %}
+        </section>
+        <section class="activity-coverage" aria-labelledby="coverage-heading">
+          <h2 id="coverage-heading">Collection coverage</h2>
+          <p>Only a retained statement about the whole export supports a collection interval. A gap in the records cannot establish inactivity.</p>
+          {% for lane in lanes %}
+            <p><strong>{{ lane.label }}</strong> · {% if lane.statement %}
+              <a class="record-link" href="{% citation_link lane.statement.url request.get_full_path case.pk 'Back to activity calendar' %}">{{ lane.statement.title }}</a>
+              reports continuous collection for the <a href="{% citation_link lane.statement.export request.get_full_path case.pk 'Back to activity calendar' %}">source export</a>
+              {% if show_utc %}from {{ lane.statement.start|utc|date:"j M Y H:i:s" }} until {{ lane.statement.end|utc|date:"j M Y H:i:s" }} UTC{% else %}from {{ lane.statement.start|date:"j M Y H:i:s O" }} until {{ lane.statement.end|date:"j M Y H:i:s O" }}{% endif %}.
+            {% else %}Unknown. No single matching collection statement.{% endif %}</p>
+          {% endfor %}
+        </section>
+      {% else %}
+        <p class="empty-state">Choose a conversation, a vehicle or both to compare recorded activity for the week.</p>
+      {% endif %}
+    {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

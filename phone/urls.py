@@ -10,6 +10,7 @@ from phone import (
     instagram_thread_views,
     instance_summary_views,
     instance_views,
+    reply_quotes,
     screenshot_retained,
     screenshot_views,
     views,
@@ -20,12 +21,22 @@ from text.contact_search_views import contact_search
 app_name = "phone"
 urlpatterns = [
     path(
+        "messages/exports/<uuid:context_id>/quoted-reply/",
+        reply_quotes.reply_quote,
+        name="reply_quote",
+    ),
+    path(
         "conversations/<uuid:first_person_id>/<uuid:second_person_id>/instances/<uuid:instance_id>/grouping/",
         instance_views.grouping_details,
         name="grouping_details",
     ),
     path(
         "conversations/", conversation_views.conversation_list, name="conversation_list"
+    ),
+    path(
+        "conversations/sms-estimate/",
+        conversation_views.sms_estimate,
+        name="sms_estimate",
     ),
     path(
         "instagram/new/", instagram_intake_views.instagram_start, name="instagram_start"

@@ -21,6 +21,7 @@ def screenshot_destination(case):
 @register.inclusion_tag("core/evidence/processing_notice.html")
 def processing_notice(case, *kinds, rerun=None, actor=None):
     kinds = kinds or FILE_KINDS
+    uploads_files = not rerun and bool(set(kinds).intersection(FILE_KINDS))
     scope = analysis_scope(case, kinds)
     routes = list(scope["executions"].values())
     if "text-message" in kinds and case.automatic_message_leads_enabled and not rerun:
@@ -35,7 +36,6 @@ def processing_notice(case, *kinds, rerun=None, actor=None):
         )
         if rerun
         else "",
-        "remote_files": not rerun
-        and settings.PANDECT_MEDIA_BACKEND == "r2"
-        and bool(set(kinds).intersection(FILE_KINDS)),
+        "remote_files": uploads_files and settings.PANDECT_MEDIA_BACKEND == "r2",
+        "audit_files": uploads_files and settings.PANDECT_REQUEST_ACTIVITY_ENABLED,
     }

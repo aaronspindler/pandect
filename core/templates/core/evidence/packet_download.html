@@ -33,7 +33,8 @@
     @media print {
       :root { color: #000; background: #fff; }
       body { max-width: none; padding: 0; }
-      article { border-top-color: #777; }
+      article { border-top-color: #777; break-inside: avoid; }
+      .packet-excerpt { orphans: 3; widows: 3; }
       .screen-only { display: none; }
       h1, h2, h3 { break-after: avoid; }
       .entry-meta { break-after: avoid; }
@@ -47,23 +48,25 @@
 <main>
   <header>
     <h1>{{ title|force_escape }}</h1>
+    {% partialdef notice inline %}
     <p>Selected excerpts prepared for disclosure. The preparer may have removed or redacted material.</p>
-    <p class="screen-only">Use your browser’s Print command to print or save as PDF. Turn off browser headers and footers.</p>
+    <p class="screen-only">Open the downloaded file to print or save as PDF. Turn off browser headers and footers.</p>
+    {% endpartialdef %}
   </header>
   {% partialdef content inline %}
   {% if brief %}
   <section aria-labelledby="brief-conclusion">
-    <p>Case brief · Revision {{ brief.number }} · Evidence cutoff {{ brief.cutoff|date:"j M Y" }}</p>
+    <p>Case brief · Revision {{ brief.number }} · Evidence cutoff <span data-copy="cutoff">{{ brief.cutoff|date:"j M Y" }}</span></p>
     <h2 id="brief-conclusion">Investigator interpretation</h2>
-    <p class="packet-citation">{{ brief.conclusion|force_escape }}</p>
-    {% if brief.questions %}<h2>Open questions</h2><p class="packet-citation">{{ brief.questions|force_escape }}</p>{% endif %}
+    <p class="packet-citation" data-copy="conclusion">{{ brief.conclusion|force_escape }}</p>
+    {% if brief.questions %}<h2>Open questions</h2><p class="packet-citation" data-copy="questions">{{ brief.questions|force_escape }}</p>{% endif %}
   </section>
   {% endif %}
   <nav aria-labelledby="packet-index">
     <h2 id="packet-index">Exhibit index</h2>
     <ol>
       {% for number, exhibit in exhibits %}
-        <li><a href="#exhibit-{{ number|unlocalize }}">{{ exhibit.title|force_escape }}</a></li>
+        <li data-exhibit="{{ number|unlocalize }}"><a data-copy="title" href="#exhibit-{{ number|unlocalize }}">{{ exhibit.title|force_escape }}</a></li>
       {% endfor %}
     </ol>
   </nav>
@@ -72,13 +75,15 @@
     <p class="meta">Dates come from the preparer. Undated entries appear last.</p>
     <ul>
       {% for number, exhibit in chronology %}
-        <li>
+        <li data-exhibit="{{ number|unlocalize }}">
+          <span data-copy="date">
           {% if exhibit.date %}
             <time datetime="{{ exhibit.date|date:'Y-m-d' }}">{{ exhibit.date|date:'j M Y' }}</time>
           {% else %}
             <span>Undated</span>
           {% endif %}
-          · <a href="#exhibit-{{ number|unlocalize }}">Exhibit {{ number|unlocalize }} · {{ exhibit.title|force_escape }}</a>
+          </span>
+          · <a href="#exhibit-{{ number|unlocalize }}">Exhibit <span data-copy="number">{{ number|unlocalize }}</span> · <span data-copy="title">{{ exhibit.title|force_escape }}</span></a>
         </li>
       {% endfor %}
     </ul>
@@ -86,21 +91,23 @@
   <section aria-labelledby="packet-exhibits">
     <h2 id="packet-exhibits">Exhibits</h2>
     {% for number, exhibit in exhibits %}
-      <article id="exhibit-{{ number|unlocalize }}">
-        <h3>Exhibit {{ number|unlocalize }} · {{ exhibit.title|force_escape }}</h3>
+      <article id="exhibit-{{ number|unlocalize }}" data-exhibit="{{ number|unlocalize }}">
+        <h3>Exhibit <span data-copy="number">{{ number|unlocalize }}</span> · <span data-copy="title">{{ exhibit.title|force_escape }}</span></h3>
         <p class="meta entry-meta">
-          {{ exhibit.kind|force_escape }} ·
+          <span data-copy="kind">{{ exhibit.kind|force_escape }}</span> ·
+          <span data-copy="date">
           {% if exhibit.date %}
             <time datetime="{{ exhibit.date|date:'Y-m-d' }}">{{ exhibit.date|date:'j M Y' }}</time>
           {% else %}
             Undated
           {% endif %}
+          </span>
         </p>
-        {% if exhibit.wording %}<p class="meta">{{ exhibit.wording|force_escape }}</p>{% endif %}
-        <p class="packet-excerpt">{{ exhibit.excerpt|force_escape }}</p>
-        {% if exhibit.citation %}<p class="packet-citation"><strong>Source reference</strong><br>{{ exhibit.citation|force_escape }}</p>{% endif %}
+        {% if exhibit.wording %}<p class="meta" data-copy="wording">{{ exhibit.wording|force_escape }}</p>{% endif %}
+        <p class="packet-excerpt" data-copy="excerpt">{{ exhibit.excerpt|force_escape }}</p>
+        {% if exhibit.citation %}<p class="packet-citation"><strong>Source reference</strong><br><span data-copy="citation">{{ exhibit.citation|force_escape }}</span></p>{% endif %}
         {% if exhibit.source_sha256 %}
-          <p class="meta hash"><small>Retained source SHA-256<br><span class="digest">{{ exhibit.source_sha256|force_escape }}</span></small></p>
+          <p class="meta hash"><small>Retained source SHA-256<br><span class="digest" data-copy="include_checksum">{{ exhibit.source_sha256|force_escape }}</span></small></p>
         {% endif %}
       </article>
     {% endfor %}

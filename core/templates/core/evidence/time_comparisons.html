@@ -1,0 +1,27 @@
+{% extends 'ui/base.html' %}
+{% load history_actors %}
+{% block title %}Compare times · {{ case }}{% endblock %}
+{% block content %}
+<div class="form-layout">
+  <a class="back-link" href="{% url 'core:evidence:chronology' case.pk %}?view=day">Daily timeline</a>
+  <header class="page-header"><h1>Compare times</h1></header>
+  {% if can_edit %}
+    <p>Open <strong>Extract document text</strong> for a statement in the document checks. Choose <strong>Compare times</strong> beside a transaction, then select a call and an observation from a possible trip.</p>
+    <a class="button button-primary" href="{% url 'core:analysis:processing' case.pk %}?kind=document#processing-history">Browse document checks</a>
+  {% endif %}
+  <section class="content-section" aria-labelledby="saved">
+    <h2 id="saved">Saved comparisons</h2>
+    <ul class="record-list">
+      {% for item in page %}
+        <li class="record-row"><div>
+          <a class="record-link" href="{% url 'core:evidence:time_comparison' case.pk item.pk %}">{{ item.created_at|date:'j M Y, H:i:s T' }} · {{ item.reviewed_by|history_name:case }}</a>
+          <p>{{ item.pk|stringformat:"s"|slice:":8" }} · {{ item.timezone }} · {{ item.window_minutes }} minute{{ item.window_minutes|pluralize }} · {{ item.rows|length }} statement line{{ item.rows|length|pluralize }}</p>
+        </div></li>
+      {% empty %}
+        <li>No comparisons saved yet.{% if not can_edit %} An owner or editor can save one from a statement.{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% include 'ui/components/pagination.html' with page=page label='Saved comparisons' query=request.GET anchor='saved' only %}
+  </section>
+</div>
+{% endblock %}

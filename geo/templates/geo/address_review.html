@@ -24,7 +24,8 @@
   <section class="content-section" aria-labelledby="address-comparison">
     <h2 id="address-comparison">Address comparison</h2>
     {% include 'geo/address_comparison_fields.html' with details=details only %}
-    {% if details.register_position %}<p class="muted">The register’s point estimates the address location and can represent a building, driveway, or road access.</p>{% endif %}
+    {% if details.register_position %}<p class="muted">The point can represent a building, driveway, or road access. It cannot locate an individual unit.</p>{% endif %}
+    {% if assessment.reason == 'address_unsupported' %}<p class="muted">A street point alone cannot locate an intersection or the stretch between two roads. This check needs a civic address.</p>{% endif %}
     {% if details.register_attribution %}<p class="muted">{{ details.register_attribution }}{% if details.register_province == 'YT' %} <a href="https://yukon.ca/en/your-government/open-government/open-government-licence-yukon" rel="noreferrer">Yukon licence</a>{% endif %}</p>{% endif %}
     <a class="record-link" href="{{ lookup_url }}">Open original geocoder result</a>
     {% if can_edit and current and assessment.outcome == 'failed' %}<p class="muted">Open the original result and choose <strong>Run again</strong> to start a new private lookup.</p>{% endif %}

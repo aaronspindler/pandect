@@ -156,6 +156,14 @@ original scan travel with the case. An archived original stays labelled in
 the history. Retained material linked to a scan prevents deleting the person
 whose scan it was. A match alone does not establish account ownership.
 
+#### Telegram post decisions
+
+Open a [retained public channel post](telegram.md) to record why it relates to
+a person. The person page links to the exact current and earlier entries,
+including archived sources. A link does not identify the author or add a
+social account. Retained links prevent deleting the person even after a
+correction.
+
 ### Points of interest
 
 **Add POI** preselects the person. Home, Work, and custom labels are investigator

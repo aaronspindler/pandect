@@ -1,0 +1,101 @@
+{% extends "ui/base.html" %}
+{% block title %}Case digests · {{ case.name }}{% endblock %}
+{% block content %}
+<div class="page-content">
+  <a class="back-link" href="{% url 'core:analysis:index' case.pk %}">Back to Case overview</a>
+  <header class="page-header"><div>
+    <h1>Case digests</h1>
+    {% if plan %}
+      <p>{{ plan.get_topics_display }}{% if plan.include_briefs %} · Issued briefs{% endif %} · Every {{ plan.get_weekday_display }} at 00:00 UTC</p>
+    {% elif is_owner %}
+      <p>Catch up on records added and decisions made each week. Digests stay in this case.</p>
+    {% else %}
+      <p>You have no weekly digest. The case owner can offer you one here.</p>
+    {% endif %}
+  </div></header>
+  {% if plan %}
+    {% if plan.window_start %}
+      {% if problem %}
+        <div class="notice">
+          <h2>{{ problem }}</h2>
+          <p>The period ending {{ cutoff|date:"j M Y, H:i T" }} is still open for delivery. Retry keeps the same cutoff.</p>
+          <form method="post" action="{% url 'cases:digest_action' case.pk plan.pk %}">
+            {% csrf_token %}
+            <input type="hidden" name="delivery" value="{{ plan.delivery_id|default:'' }}">
+            <button class="button" name="action" value="retry">Retry delivery</button>
+          </form>
+        </div>
+      {% else %}
+        <p>Next cutoff · {{ cutoff|date:"j M Y, H:i T" }}</p>
+      {% endif %}
+      <section class="content-section" aria-labelledby="digest-history">
+        <h2 id="digest-history">Your digests</h2>
+        <ul class="record-list">
+          {% for issue in history %}
+            <li class="record-row">
+              <a class="record-link" href="{% url 'cases:digest' case.pk issue.pk %}">{{ issue.starts_at|date:"j M Y, H:i T" }} to {{ issue.cutoff|date:"j M Y, H:i T" }}</a>
+              <span class="muted">Delivered {{ issue.published_at|date:"j M Y, H:i T" }}</span>
+            </li>
+          {% empty %}
+            <li>Your first digest will appear here after the cutoff.</li>
+          {% endfor %}
+        </ul>
+        {% include 'ui/components/pagination.html' with page=history label='Your digests' query=request.GET anchor='digest-history' only %}
+      </section>
+      <details>
+        <summary>Stop my digests</summary>
+        <p>This clears your digest history and stops future deliveries. Case records stay in place.</p>
+        <form method="post" action="{% url 'cases:digest_action' case.pk plan.pk %}">
+          {% csrf_token %}
+          <button class="button button-danger" name="action" value="stop">Stop and clear my digests</button>
+        </form>
+      </details>
+    {% else %}
+      <p>The owner offered you a weekly digest in Pandect. Coverage starts when you opt in. You can stop at any time.</p>
+      <form method="post" action="{% url 'cases:digest_action' case.pk plan.pk %}" class="actions">
+        {% csrf_token %}
+        <button class="button button-primary" name="action" value="accept">Start my digests</button>
+        <button class="button" name="action" value="decline">Decline</button>
+      </form>
+    {% endif %}
+  {% elif is_owner %}
+    <a class="button button-primary" href="{% url 'cases:digest_setup' case.pk %}">Set up my digest</a>
+  {% endif %}
+  {% if is_owner %}
+    <section class="content-section" id="recipients" aria-labelledby="recipients-heading">
+      <h2 id="recipients-heading">Collaborator digests</h2>
+      <p>Choose a cutoff and topics for each recipient. Only they can opt in and read their digests.</p>
+      <ul class="record-list">
+        {% for member in members %}
+          <li class="record-row">
+            <div>
+              <strong>{{ member.user.get_username }}</strong>
+              <span class="muted">{{ member.get_role_display }}</span>
+              {% if member.digest_subscription %}
+                {% with offer=member.digest_subscription %}
+                  <p>{% if offer.window_start %}Subscribed{% else %}Offered{% endif %} · {{ offer.get_weekday_display }} · {{ offer.get_topics_display }}{% if offer.include_briefs %} · Issued briefs{% endif %}</p>
+                {% endwith %}
+              {% endif %}
+            </div>
+            {% if member.digest_subscription %}
+              <details>
+                <summary>Withdraw for {{ member.user.get_username }}</summary>
+                <p>This removes the offer and clears their digests. To change the schedule, make a new offer.</p>
+                <form method="post" action="{% url 'cases:digest_action' case.pk member.digest_subscription.pk %}">
+                  {% csrf_token %}
+                  <button class="button button-danger" name="action" value="stop">Withdraw digest</button>
+                </form>
+              </details>
+            {% else %}
+              <a class="button" href="{% url 'cases:digest_offer' case.pk member.pk %}" aria-label="Offer digest to {{ member.user.get_username }}">Offer digest</a>
+            {% endif %}
+          </li>
+        {% empty %}
+          <li><a class="record-link" href="{% url 'cases:case_settings' case.pk %}#case-access">Manage case access</a></li>
+        {% endfor %}
+      </ul>
+      {% include 'ui/components/pagination.html' with page=members parameter='members' label='Collaborators' query=request.GET anchor='recipients' only %}
+    </section>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,17 @@
+{% load document_reader %}
+<dl class="analysis-measurements">
+  {% for field in item.flight_fields %}
+    <div>
+      <dt><a id="flight-{{ item.number }}-{{ field.field }}" data-workspace-anchor-focus href="{% travel_link field %}">{{ field.label }}</a></dt>
+      <dd>
+        <bdi>{{ field.value|default:"Missing from wording" }}</bdi>
+        {% if field.markup and field.markup != field.value %}
+          <div{% if not field.conflict %} class="muted"{% endif %}>
+            {% if field.conflict %}<strong>Conflicting markup</strong>{% else %}Markup{% endif %} · <bdi>{{ field.markup }}</bdi>
+          </div>
+        {% endif %}
+        <div class="muted">{% if field.header %}Date header{% else %}Part {{ field.part }}{% if field.line %} · line {{ field.line }}{% endif %}{% endif %}{% if field.markup and field.markup == field.value %} · markup agrees{% endif %}</div>
+      </dd>
+    </div>
+  {% endfor %}
+</dl>

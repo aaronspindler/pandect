@@ -1,22 +1,25 @@
 {% extends 'core/analysis/graph_groups.html' %}
 {% block title %}Shared originals · Investigation graph · {{ case.name }}{% endblock %}
 {% block graph_content %}
-<div class="graph-workspace">
-  <section class="graph-citations" aria-labelledby="shared-title">
+<div class="graph-workspace"{% if stale %} data-graph-unavailable{% endif %}>
+  <section class="graph-citations" aria-labelledby="shared-title" data-graph-page="{% firstof page.number groups.number %}">
     <h2 id="shared-title" tabindex="-1">Which originals do these findings share?</h2>
+    {% url 'core:analysis:graph_handoff' case.pk as handoffs %}
+    <p><a class="record-link" href="{{ handoffs }}">Saved handoffs</a>{% if revise and can_edit %} · Choosing findings for a new version{% endif %}</p>
     {% if oversized or stale %}
       <p role="alert">{% if oversized %}Choose up to {{ limit }} findings.{% else %}A selected finding or its source is unavailable. Compare current findings again.{% endif %}</p>
-      <a class="button button-secondary" href="?view=shared">Choose findings</a>
+      <a class="button button-secondary" href="?view=shared{% if request.GET.leads == '1' %}&amp;leads=1{% endif %}">Choose findings</a>
     {% elif groups %}
       <p><strong>{{ shared }} shared original{{ shared|pluralize }}</strong> · {{ total }} distinct original{{ total|pluralize }} cited by {{ chosen|length }} selected findings</p>
       <p class="muted">Shared means at least two findings cite the same original. Separate acquisitions can be copies. Counts do not establish independent accounts.</p>
       <div class="actions">
         <a class="button button-secondary" href="{% querystring query compare=None %}">Change findings</a>
-        <a class="record-link" href="?view=shared">Clear selection</a>
+        {% if can_edit %}<a class="button button-secondary" href="{{ handoffs }}?preview=1{% if request.GET.accepted == "1" %}&amp;accepted=1{% endif %}{% for pk in chosen %}&amp;chosen={{ pk }}{% endfor %}{% if revise %}&amp;revise={{ revise }}{% endif %}">Preview handoff</a>{% endif %}
+        <a class="record-link" href="?view=shared{% if request.GET.leads == '1' %}&amp;leads=1{% endif %}">Clear selection</a>
       </div>
       <ul class="graph-groups" role="list">
         {% for group in groups %}
-        <li class="graph-group">
+        <li class="graph-group" data-graph-key="{{ group.pk }}">
           <h3 class="graph-original" id="shared-{{ forloop.counter }}">
             <small>{{ group.kind }}{% if group.attachment %} · {{ group.attachment }}{% endif %} · {{ group.pk|stringformat:'s'|slice:':8' }}</small>
             <span>{{ group.title }}</span>
@@ -27,8 +30,7 @@
             {% for edge in group.edges %}
             <li>
               <a id="{{ edge.id }}" href="{{ edge.url }}" data-workspace-anchor-focus>
-                {% if edge.row.ai_suggestion %}<small class="analysis-assistance">AI suggestion</small>{% endif %}
-                <strong>{% firstof edge.row.summary_text edge.row.label %}</strong>
+                {% include 'core/analysis/graph_finding.html' with row=edge.row relationship=edge.finding.relationship only %}
                 <small>Finding {{ edge.row.number }} · {{ edge.finding.run_id|stringformat:'s'|slice:':8' }}{% if edge.row.summary_text %} · {{ edge.row.label }}{% endif %}</small>
                 {% if edge.total > 1 %}<small>Source {{ edge.number }} of {{ edge.total }}</small>{% endif %}
                 {% if edge.row.low_ocr_score %}<small class="analysis-finding-limit">Low OCR score</small>{% endif %}
@@ -44,20 +46,22 @@
       </ul>
       {% include 'ui/components/pagination.html' with page=groups label='Original pages' query=query anchor='shared-title' only %}
     {% else %}
-      <p class="muted" id="shared-guidance">Select two to {{ limit }} findings. Your choices carry across pages. Pandect checks every cited original in the selection.</p>
+      <p class="muted" id="shared-guidance">Select up to {{ limit }} findings across pages. Compare at least two{% if can_edit %} or preview a handoff with one or more{% endif %}.</p>
       {% if too_few %}<p role="alert">Select at least two different findings.</p>{% endif %}
       <form method="get" class="analysis-form" action="#shared-title">
         <input type="hidden" name="view" value="shared">
+        {% if request.GET.leads == '1' %}<input type="hidden" name="leads" value="1">{% endif %}
+        {% if request.GET.accepted == "1" %}<input type="hidden" name="accepted" value="1">{% endif %}
+        {% if revise %}<input type="hidden" name="revise" value="{{ revise }}">{% endif %}
         {% for pk in other_pages %}<input type="hidden" name="chosen" value="{{ pk }}">{% endfor %}
         <fieldset class="analysis-sources" aria-describedby="shared-guidance">
           <legend>Findings{% if other_pages %} · {{ other_pages|length }} selected on other pages{% endif %}</legend>
           {% for row in rows %}
-            <div class="analysis-source-option">
+            <div class="analysis-source-option" data-graph-key="{{ row.pk }}">
               <label class="analysis-source-choice">
                 <input type="checkbox" name="chosen" value="{{ row.pk }}"{% if row.pk in chosen %} checked{% endif %}>
                 <span>
-                  {% if row.ai_suggestion %}<span class="analysis-assistance">AI suggestion</span>{% endif %}
-                  <strong>{% firstof row.summary_text row.label %}</strong>
+                  {% include 'core/analysis/graph_finding.html' with row=row relationship=row.relationship only %}
                   <span class="sighting-meta">{{ row.title }} · Finding {{ row.number }} · {{ row.run_id|stringformat:'s'|slice:':8' }}{% if row.summary_text %} · {{ row.label }}{% endif %}</span>
                   {% if row.low_ocr_score %}<span class="analysis-finding-limit">Low OCR score</span>{% endif %}
                   {% if row.warning %}<span>{{ row.warning }}</span>{% endif %}
@@ -76,7 +80,8 @@
         {% endif %}
         <div class="actions">
           <button class="button button-primary" name="compare" value="1">Compare findings</button>
-          {% if chosen %}<a class="record-link" href="?view=shared">Clear selection</a>{% endif %}
+          {% if can_edit %}<button class="button button-secondary" formaction="{{ handoffs }}" name="preview" value="1">Preview handoff</button>{% endif %}
+          {% if chosen %}<a class="record-link" href="?view=shared{% if request.GET.leads == '1' %}&amp;leads=1{% endif %}">Clear selection</a>{% endif %}
         </div>
       </form>
     {% endif %}

@@ -18,6 +18,7 @@
   <script src="{% static 'ui/page.js' %}" defer></script>
   <script src="{% static 'ui/app.js' %}" defer></script>
   <script src="{% static 'ui/choice-filter.js' %}" defer></script>
+  {% if case %}<script src="{% static 'core/investigation-graph.js' %}" defer></script>{% endif %}
   <script src="{% static 'ui/live.js' %}" defer></script>
   {% if case %}
   <meta name="htmx-config" content='{"historyEnabled":false,"historyCacheSize":0,"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"timeout":15000}'>

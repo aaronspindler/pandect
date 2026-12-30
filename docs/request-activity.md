@@ -57,7 +57,9 @@ Case-search terms, submitted form fields and uploaded file bytes can be retained
 in the request target or body. A body belongs to the HTTP request UUID and has
 its own lifetime, independent of the case and any saved evidence item. Opaque
 payloads and uploaded file contents may contain sensitive data wherever the
-sender placed it. Audit access includes that data.
+sender placed it. Audit access includes that data. When collection is on,
+the [evidence intake](evidence.md#investigator-workflow) file notice warns
+about this separate copy. Preview restrictions do not redact the upload.
 
 The collector observes only bytes read through Pandect's request admission
 controls. It never drains a rejected or unread upload to complete the log.

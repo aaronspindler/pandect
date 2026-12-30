@@ -1,5 +1,6 @@
 {% load document_reader %}
 {% include "core/evidence/filename.html" with item=item only %}
 {% if instagram_document_source %}<p><a class="record-link" href="{% url 'phone:instagram_thread' case.pk instagram_document_source.thread_id %}">View Instagram conversation</a></p>{% endif %}
+{% if has_travel_manifest %}<p><a class="record-link" href="{% url 'core:evidence:travel_manifest' case.pk item.pk %}">View travel manifest</a></p>{% endif %}
 {% document_reader item %}
 {% include 'phone/message_attachment_sources.html' %}

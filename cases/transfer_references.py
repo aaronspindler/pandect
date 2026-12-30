@@ -12,6 +12,7 @@ from .transfer_archive import MAX_MANIFEST, TransferError
 from .transfer_large_records import DiskRecords
 from .transfer_records import (
     BATCH,
+    HASH,
     PAIR,
     WRITTEN_ATTRIBUTION,
     GraphError,
@@ -58,27 +59,8 @@ def _brief_references(revision):
         raise GraphError("Invalid case brief review.")
     seen = set()
     for row in exhibits:
-        if (
-            type(row) is not dict
-            or set(row)
-            != set(BriefExhibitForm.base_fields) | {"ref", "version", "context_hash"}
-            or type(row["include_checksum"]) is not bool
-            or any(
-                type(v) is not str for k, v in row.items() if k != "include_checksum"
-            )
-            or not re.fullmatch("[0-9a-f]{64}", row["version"])
-            or row["ref"] in seen
-        ):
+        if not BriefExhibitForm.valid_snapshot(row) or row["ref"] in seen:
             raise GraphError("Invalid case brief exhibit.")
-        form = BriefExhibitForm(row, source={"ref": row["ref"], "checksum": True})
-        digest = row["context_hash"]
-        if (
-            not form.is_valid()
-            or (bool(digest) != (row["wording"] != "paraphrase"))
-            or (digest and not re.fullmatch("[0-9a-f]{64}", digest))
-            or form.snapshot(row["ref"], row["version"], digest) != row
-        ):
-            raise GraphError("Invalid case brief disclosure.")
         seen.add(row["ref"])
         kind, _, identifier = row["ref"].partition(":")
         yield typed_kind(kind), identifier
@@ -124,7 +106,26 @@ def _snapshot_references(source):
                 yield "people.person", person
 
 
+def _follow_up_references(refs, *, opening):
+    from core.evidence.packet import MAX_EXHIBITS
+
+    if type(refs) is not dict or (opening and not refs) or len(refs) > MAX_EXHIBITS:
+        raise GraphError("Invalid follow-up scope.")
+    if opening and refs.keys() == {"result_id", "item_index"}:
+        yield from _working_set_references([refs])
+        return
+    for ref, version in refs.items():
+        if not isinstance(version, str) or not HASH.fullmatch(version):
+            raise GraphError("Invalid follow-up source version.")
+        kind, _, key = ref.partition(":")
+        yield typed_kind(kind), key
+
+
 def _typed_references(rows):
+    for task in rows.get("cases.followup", ()):
+        yield from _follow_up_references(task["sources"], opening=True)
+    for change in rows.get("cases.followupchange", ()):
+        yield from _follow_up_references(change["sources"], opening=False)
     for revision in rows.get("cases.briefrevision", ()):
         yield from _brief_references(revision)
     for label, kind_field, id_field in (

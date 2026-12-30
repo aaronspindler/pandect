@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>What does the address locate? · Example Quay</title>
+<style>
+:root { color-scheme: light dark; --ink: #151d30; --paper: white; --soft: #f2f5fb; --line: #bcc5d6; --muted: #46536a; --accent: #263fd1 }
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #edf1fa; --paper: #151a25; --soft: #20293b; --line: #53647e; --muted: #becae0; --accent: #b5c1ff }
+}
+* { box-sizing: border-box }
+body { margin: auto; max-width: 68rem; padding: clamp(.85rem, 3vw, 2rem); font: 1rem/1.5 system-ui, sans-serif; color: var(--ink); background: var(--paper); overflow-wrap: anywhere }
+h1, h2, h3, p { margin: 0 0 .6rem }
+h1 { font-size: clamp(1.8rem, 4vw, 2.4rem); line-height: 1.15; letter-spacing: -.025em }
+h2 { margin-top: 1.5rem; font-size: 1.35rem }
+h3 { font-size: 1.08rem }
+small, dt, .source { color: var(--muted); font-size: .925rem }
+.label { margin-bottom: .45rem; font-weight: 650; color: var(--accent) }
+.cards, .row, dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem }
+figure { margin: 0; border: 1px solid var(--line); padding: 1rem; border-radius: .6rem }
+svg { display: block; margin: .5rem 0; width: 100%; background: var(--soft); color: var(--ink) }
+polyline { fill: none; stroke: var(--muted); stroke-width: 1.6 }
+.route { stroke: var(--accent); stroke-width: 5 }
+circle { fill: var(--paper); stroke: var(--accent); stroke-width: 3 }
+text { fill: currentColor; font-size: 14px }
+summary { padding: .8rem 0; min-height: 44px; color: var(--accent); cursor: pointer; font-weight: 650 }
+summary:focus-visible { outline: .2rem solid currentColor; outline-offset: 2px }
+.row { grid-template-columns: minmax(0, 0.75fr) minmax(0, 1fr); padding-top: 1rem; border-top: 1px solid var(--line) }
+dl, dd { margin: 0 }
+dd { font-weight: 600 }
+.note { margin-top: .65rem }
+pre { white-space: pre-wrap; font-size: .94rem; padding: .7rem; background: var(--soft) }
+@media (max-width: 47rem) { .cards, .row { grid-template-columns: minmax(0, 1fr); gap: .5rem } }
+@media (max-width: 28rem) { dl { grid-template-columns: minmax(0, 1fr); gap: .35rem } }
+@media (forced-colors: active) { .route, circle { stroke: Highlight } polyline { stroke: CanvasText } circle { fill: Canvas } }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <p class="label">Synthetic review · {{ method }} · Ontario · {{ date }}</p>
+  <h1>What does the address locate?</h1>
+  <p>{{ rows|length }} reports, one local register and a separate street reference. Every position here is an estimate. None establishes a visit.</p>
+</header>
+<h2>Two reports with connected roads</h2>
+<div class="cards">
+{% for row in rows %}{% if row.path %}
+  <figure>
+    <p class="label">{{ row.precision }} · Line {{ forloop.counter }}</p>
+    <h3>{{ row.literal }}</h3>
+    <svg viewBox="0 0 280 160" aria-hidden="true">
+      {% for road in roads %}<polyline points="{% for x,y in road %}{{ x }},{{ y }} {% endfor %}"/>{% endfor %}
+      {% if row.path|length > 1 %}<polyline class="route" points="{% for x,y in row.path %}{{ x }},{{ y }} {% endfor %}"/>{% endif %}
+      {% for x,y in row.path %}{% if forloop.first or forloop.last %}<circle cx="{{ x }}" cy="{{ y }}" r="6"/>{% endif %}{% endfor %}
+      <text x="70" y="35">Elm</text><text x="214" y="35" text-anchor="end">Pine</text>
+      <text x="140" y="112" text-anchor="middle">Oak Street</text>
+    </svg>
+    <figcaption>{{ row.why }} Node{{ row.node_ids|pluralize }} {{ row.node_ids|join:" → " }}.</figcaption>
+  </figure>
+{% endif %}{% endfor %}
+</div>
+<h2>What changed</h2>
+<p>Reports needing more location research fell from <strong>{{ baseline_open }} to {{ remaining }}</strong>. False building matches · {{ false_buildings }} before, {{ false_after }} after. Both new estimates still need human review. No decision or case map changed.</p>
+<h2>Reported addresses and alternatives</h2>
+{% for row in rows %}
+<article id="L{{ forloop.counter }}">
+  <div class="row">
+    <div>
+      <p class="source">Line {{ forloop.counter }} · {{ row.shape }}</p>
+      <h3>{{ row.literal }}</h3>
+    </div>
+    <div>
+      <dl>
+        <div><dt>Address match</dt><dd>{{ row.match }}</dd></div>
+        <div><dt>Coordinate level</dt><dd>{{ row.precision }}</dd></div>
+      </dl>
+      <p class="note">{{ row.why }}</p>
+    </div>
+  </div>
+  <details>
+    <summary>Compare sources for line {{ forloop.counter }}</summary>
+    <p>{{ row.source }} · Current lookup {{ row.outcome }} ({{ row.reason }})</p>
+    {% for name,values in row.recognized.items %}<p><strong>{{ name }}</strong> · {{ values|join:", " }}</p>{% endfor %}
+    {% if row.unmatched %}<p>Unmatched · {{ row.unmatched|join:", " }}</p>{% endif %}
+    {% if row.path %}<p>Local metres east and south · {% for x,y in row.path %}({{ x }}, {{ y }}) {% endfor %}</p>{% endif %}
+    {% if row.point %}<p>Register location · {{ row.register.register_location_reference }} · {{ row.point|join:", " }}</p>{% endif %}
+    {% if row.register.register_reference %}<p>Address record · {{ row.register.register_reference }} · {{ row.register.register_postal_code }}</p>{% endif %}
+    {% for candidate in row.candidates %}
+      <p>Geocoder · {{ candidate.reference_id }} · {{ candidate.address }} ({{ candidate.granularity }}) · {{ candidate.latitude }}, {{ candidate.longitude }}</p>
+    {% empty %}<p>No geocoder candidates.</p>{% endfor %}
+  </details>
+</article>
+{% endfor %}
+<details>
+  <summary>Source text and reference versions</summary>
+  <p>All data is generated. Reports, civic records and street paths belong to the same {{ method }} fixture, dated {{ date }}. The diagram uses local metres. The separate register points and geocoder candidates use latitude and longitude.</p>
+  <p>reports.txt · SHA-256 · <code>{{ reports_sha256 }}</code></p>
+  <pre>{{ reports }}</pre>
+  <p>Roads and nodes · SHA-256 · <code>{{ road_sha256 }}</code></p>
+  {% for key,road in ways.items %}<p>{{ key }} · {{ road.0 }} · {{ road.1 }}</p>{% endfor %}
+  <p>{% for key,node in nodes.items %}{{ key }} ({{ node|join:", " }}) {% endfor %}</p>
+</details>
+</main>
+</body>
+</html>

@@ -1,42 +1,48 @@
 {% extends "ui/base.html" %}
-{% load static %}
+{% load static l10n %}
 {% block title %}Review evidence packet · {{ case.name }}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'core/packet.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'core/packet.css' %}"><script src="{% static 'core/disclosure.js' %}" defer></script>{% endblock %}
 {% block content %}
-<div class="page-content">
-  {% if unavailable %}<a class="back-link" href="{{ picker_url }}">Back to selected sources</a>{% endif %}
-  <header class="page-header"><div><p class="eyebrow">Step {% if preview %}3{% else %}2{% endif %} of 3</p><h1>{% if preview %}Review evidence packet{% else %}Prepare exhibits{% endif %}</h1></div></header>
+<div class="page-content" data-workspace-document>
+  <header class="page-header" data-step-heading><div><p class="eyebrow">Step {% if preview %}3{% else %}2{% endif %} of 3</p><h1 tabindex="-1">{% if preview %}Review evidence packet{% else %}Prepare exhibits{% endif %}</h1></div></header>
   {% if unavailable %}
-  <p role="alert">The selection could not be opened, or some evidence is no longer available. Go back to select sources again.</p>
-  {% elif preview %}
+  <div data-packet-unavailable>
+    <p role="alert" tabindex="-1">The selection could not be opened, or some evidence is no longer available. Go back to select sources again.</p>
+    <a class="back-link" href="{{ picker_url }}">Back to selected sources</a>
+  </div>
+  {% else %}
+    {% include 'core/evidence/disclosure_check.html' %}
+    <form method="post" class="form-layout" data-packet-form data-disclosure-form data-unsaved-form{% if form.is_bound or resumed %} data-dirty{% endif %}>
+      {% csrf_token %}
+      <input type="hidden" name="selection" value="{{ selection }}">
+    {% if preview %}
     {% if error %}<p class="error-summary" role="alert" tabindex="-1" data-error-summary>{{ error }}</p>{% endif %}
     {% include 'core/evidence/quotation_review.html' with quotations=quotations only %}
     <div class="packet-preview">
-      <p>Check the excerpts and citations before downloading. To save a PDF, open the downloaded file, choose Print, and turn off browser headers and footers.</p>
-      <h2>{{ preview.title }}</h2>
+      <h2 data-copy="title">{{ preview.title }}</h2>
+      {% include 'core/evidence/packet_download.html#notice' only %}
       {% include 'core/evidence/packet_download.html#content' with exhibits=preview.exhibits chronology=preview.chronology includes_checksums=preview.includes_checksums only %}
     </div>
-    <form method="post" class="actions form-actions" data-unsaved-form data-dirty>
-      {% csrf_token %}
-      <input type="hidden" name="selection" value="{{ selection }}">
+    <div class="actions form-actions">
       <input type="hidden" name="review" value="{{ review }}">
       {% for field in form %}{{ field.as_hidden }}{% endfor %}
-      {% for exhibit,source in forms_with_sources %}{% for field in exhibit %}{{ field.as_hidden }}{% endfor %}{% endfor %}
+      {% for exhibit,source in forms_with_sources %}
+        <div hidden data-editor-prefix="{{ exhibit.prefix }}" data-exhibit="{{ exhibit.cleaned_data.number|unlocalize }}">
+          {% for field in exhibit %}{{ field.as_hidden }}{% endfor %}
+        </div>
+      {% endfor %}
       {% if quotations %}{% include 'core/evidence/quotation_review.html#confirm' %}{% endif %}
       <button class="button button-primary" type="submit" name="action" value="download">Download evidence packet</button>
       <button class="button button-secondary" type="submit" name="action" value="brief">Use reviewed exhibits in a brief</button>
       <button class="button button-secondary" type="submit" name="action" value="edit" formnovalidate>Edit packet</button>
-    </form>
-  {% else %}
+    </div>
+    {% else %}
     {% if removed %}<p role="alert" class="error-summary" data-error-summary tabindex="-1">Removed {{ removed }} unavailable source{{ removed|pluralize }} after a change or removal. Check the remaining exhibits and their numbering, then preview the packet again.</p>{% endif %}
     <p>Review the text and optional source checksums for disclosure. Change sources to keep edits for unchanged exhibits. Leaving this workflow discards the draft.</p>
-    <form method="post" class="form-layout" data-unsaved-form{% if form.is_bound or resumed %} data-dirty{% endif %}>
-      {% csrf_token %}
-      <input type="hidden" name="selection" value="{{ selection }}">
       {% include 'ui/components/form_errors.html' with form=form %}
       {% for field in form %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}
       {% for exhibit,source in forms_with_sources %}
-        <fieldset class="packet-exhibit">
+        <fieldset class="packet-exhibit" data-checksum="{{ source.checksum }}">
           <legend>Selected source {{ forloop.counter }} · {{ source.label }} · {{ source.short_id }}</legend>
           <p><a class="record-link" href="{{ source.url }}" target="_blank" rel="noopener">{{ source.title }} (opens in a new tab)</a></p>
           {% include 'ui/components/form_errors.html' with form=exhibit %}
@@ -44,6 +50,7 @@
         </fieldset>
       {% endfor %}
       <div class="actions form-actions"><button class="button button-primary" type="submit" name="action" value="preview">Preview packet</button><button class="button button-secondary" type="submit" formnovalidate formaction="{{ picker_url }}" name="action" value="change">Change sources</button></div>
+    {% endif %}
     </form>
   {% endif %}
 </div>

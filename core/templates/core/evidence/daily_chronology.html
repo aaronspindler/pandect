@@ -4,7 +4,9 @@
 {% block extra_head %}<link rel="stylesheet" href="{% static 'core/daily-chronology.css' %}">{% endblock %}
 {% block content %}
 <div class="page-content chronology-view">
-  <header class="page-header"><h1>Daily timeline</h1></header>
+  <header class="page-header"><h1>Daily timeline</h1>
+    <a class="record-link" href="{% url 'core:evidence:time_comparisons' case.pk %}">Compare times</a>
+  </header>
   {% include 'ui/components/form_errors.html' %}
   <div data-timeline-controls>
     {% include 'core/evidence/_chronology_views.html' with active='day' %}

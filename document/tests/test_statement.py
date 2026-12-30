@@ -24,6 +24,7 @@ from document.analysis.deterministic import native_text
 from document.models import DocumentEvidence
 from document.tests.test_analysis import pdf_bytes
 
+PAGE_WIDTH = 680
 X = (25, 68, 148, 228, 305, 430, 575)
 ROWS = (
     ("1", "2026-09-01", "2026-08-29", "S-10", "Market House*", "Purchase", "-12.30"),
@@ -33,13 +34,15 @@ ROWS = (
 )
 
 
-def statement_page(rows, amount="Amount (CAD)", *, footnote=None):
+def statement_page(
+    rows, amount="Amount (CAD)", *, footnote=None, period="September 2026"
+):
     headers = ("Line", "Posted", "Authorized", "Reference", "Party", "Kind", amount)
     cells = [
         (25, 750, "Account:"),
         (148, 750, "AC-012"),
         (25, 730, "Period:"),
-        (148, 730, "September 2026"),
+        (148, 730, period),
         (290, 700, "Statement activity"),
     ]
     for i, row in enumerate((headers, *rows)):
@@ -54,7 +57,7 @@ def statement_page(rows, amount="Amount (CAD)", *, footnote=None):
 def statement_pdf(*pages):
     writer = PdfWriter(clone_from=io.BytesIO(pdf_bytes(*[""] * len(pages))))
     for page, cells in zip(writer.pages, pages, strict=True):
-        page.mediabox.upper_right = (680, 792)
+        page.mediabox.upper_right = (PAGE_WIDTH, 792)
         stream = DecodedStreamObject()
         # Deliberately paint whole columns first, starting with the rightmost.
         stream.set_data(
@@ -106,7 +109,7 @@ class StatementTests(SimpleTestCase):
                     if cell:
                         self.assertTrue(valid_region(cell["region"]))
                         left, top, _, bottom = cell["region"]
-                        self.assertAlmostEqual(680 * left, x, delta=3)
+                        self.assertAlmostEqual(PAGE_WIDTH * left, x, delta=3)
                         self.assertLess(792 * top, 122 + 20 * i)
                         self.assertAlmostEqual(792 * bottom, 122 + 20 * i, delta=3)
         self.assertEqual(tuple(visual_rows), ROWS)
@@ -189,7 +192,7 @@ class StatementReaderTests(EvidenceViewTestMixin, TestCase):
         gateway.assert_not_called()
         run.refresh_from_db()
         self.assertEqual(run.status, "partial", run.error_code)
-        self.assertEqual(run.result.provenance["method_version"], "5")
+        self.assertEqual(run.result.provenance["method_version"], "8")
         self.assertEqual(run.result.passages.count(), 2)
         rerun = self.start(run)
         process_run(rerun.pk)

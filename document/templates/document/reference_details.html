@@ -1,0 +1,8 @@
+{% for anchor in anchors %}
+  {% if anchor.raw_header %}<blockquote class="analysis-source-excerpt">{{ anchor.raw_header }}</blockquote>{% endif %}
+  {% if anchor.excerpt %}<blockquote class="analysis-source-excerpt">{{ anchor.excerpt }}</blockquote>{% endif %}
+  {% if anchor.comparison %}
+    <p>{% if anchor.supplied %}Supplied reference · {% endif %}{{ anchor.comparison }}{% if anchor.identical_bytes and anchor.comparison != 'Verified identical bytes' %} · Identical to supplied bytes{% endif %}{% if anchor.same_name %} · Same name{% endif %}{% if anchor.matching_digests %} · Agrees on {{ anchor.matching_digests|join:", " }}{% endif %}</p>
+  {% endif %}
+{% endfor %}
+{% if anchors.0.sha256 %}<details class="disclosure"><summary>SHA-256</summary><code>{{ anchors.0.sha256 }}</code></details>{% endif %}

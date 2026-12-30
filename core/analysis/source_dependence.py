@@ -2,6 +2,7 @@
 
 from collections import Counter
 from itertools import combinations
+from math import comb
 
 from django.core.exceptions import ValidationError
 
@@ -47,7 +48,7 @@ def validate_selection(sources):
         ):
             raise ValidationError("Choose an available text extraction or the file.")
         words = sum(1 for _ in passages.TOKEN.finditer(source.text))
-        if words > 5000:
+        if words > passages.MAX_TOKENS:
             raise ValidationError(
                 "Choose sources with up to 5,000 words or numbers each."
             )
@@ -65,7 +66,7 @@ def _file_digest(source):
 def compare_sources(sources, parameters):
     """Keep every pair reviewable, including reports without a detectable match."""
     eligible, partial = validate_selection(sources)
-    wording = copied_text(sources, {"minimum_words": MIN_WORDS})
+    wording = copied_text(sources, {"minimum_words": MIN_WORDS}, compare_edits=True)
     matches = {tuple(item["source_ids"]): item for item in wording["items"]}
     counts = Counter(_file_digest(source) for source in sources)
     groups = [digest for digest, count in counts.items() if digest and count > 1]
@@ -99,6 +100,14 @@ def compare_sources(sources, parameters):
             values["File bytes"] = "No file comparison for this pair"
         if match:
             values["Wording"] = match["values"]["basis"]
+            ratio = match["values"]["token_alignment_ratio"]
+            values["Ordered token alignment"] = (
+                f"<{passages.MIN_ALIGNMENT:.0%}"
+                if ratio < passages.MIN_ALIGNMENT <= round(ratio, 4)
+                else f"{ratio:.2%}"
+            )
+            values["Difference scope"] = match["difference_scope"]
+            values["Literal differences"] = len(match["differences"])
         elif eligible.issuperset(keys):
             values["Wording"] = "No matching passage found"
         else:
@@ -118,6 +127,7 @@ def compare_sources(sources, parameters):
                 else [left.anchor(), right.anchor()],
                 "values": values,
                 "report_only": True,
+                **({"differences": match["differences"]} if match else {}),
             }
         )
     warnings = [
@@ -125,6 +135,11 @@ def compare_sources(sources, parameters):
         "shared wording. A rejected link, missing match, chain or cycle never "
         "establishes independent support."
     ]
+    if len(eligible) < len(sources):
+        warnings.append(
+            "Wording checks skip pairs without eight words or numbers in both texts. "
+            "Choose a saved extraction to compare text in a file."
+        )
     if partial:
         warnings.append(
             "Some extractions are partial. Check missing passages in the originals."
@@ -136,6 +151,8 @@ def compare_sources(sources, parameters):
             "Originals": len(sources),
             "File pairs compared": byte_pairs,
             "Wording pairs compared": wording["metrics"]["pairs_compared"],
+            "Wording pairs skipped": comb(len(sources), 2)
+            - wording["metrics"]["pairs_compared"],
             "Wording method": wording["metrics"]["method"],
             "Minimum words": MIN_WORDS,
         },

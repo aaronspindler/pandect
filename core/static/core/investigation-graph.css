@@ -1,3 +1,5 @@
+.graph-visibility { margin-bottom:1rem; }
+.graph-visibility [aria-checked="true"] { background:var(--selected); border-color:var(--accent); }
 .graph-workspace {
   display:grid;
   gap:1.5rem;
@@ -124,3 +126,6 @@
   background:transparent;
 }
 .graph-branches :is(h2, h3, .graph-record) { scroll-margin-block:1rem; }
+
+.graph-manifest { margin-block:1rem; }
+.graph-manifest pre { white-space:pre-wrap; overflow-wrap:anywhere; }

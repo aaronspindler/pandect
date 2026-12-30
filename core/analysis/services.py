@@ -24,7 +24,9 @@ from core.analysis.execution import (
 from core.analysis.operations import PAIR_MESSAGE_OPERATIONS, get_operation
 from core.analysis.source_limits import check_operation_source_limits
 from core.analysis.source_resolution import (
+    REVIEW_CHECKS,
     SourceResolutionCache,
+    pin_extractions,
     resolve_processing_inputs,
     resolve_snapshots,
 )
@@ -178,8 +180,22 @@ def start_run(
         case, operation, parameters, approved_execution, external_grant_revision
     )
     external = bool(execution and execution["location"] == "external")
-    if operation == "image_similarity":
+    if operation in {
+        "image_similarity",
+        "native_text",
+        "email_attachments",
+        "travel_history",
+        "email_references",
+        "exhibit_inventory",
+    }:
         require_retained_inputs = True
+    if operation == "native_text" and any(
+        s.get("result_id")
+        or s.get("attachment_id")
+        or s.get("geocode_candidate") is not None
+        for s in selections
+    ):
+        raise ValidationError("Choose original documents to extract text.")
     if operation == "claim_comparison":
         from text.analysis.claim_comparison import MAX_SOURCES, validate_selection
 
@@ -208,17 +224,40 @@ def start_run(
             existing = submissions.first()
     else:
         check_operation_source_limits(case, operation, parameters, selections)
+        if operation == "bagit_receipt":
+            (delivery,) = selections
+            selections = [delivery | {"id": selection_uuid(delivery["id"])}]
         snapshots = snapshot_source_references(
             case,
             selections,
             allowed_kinds=specification.kinds,
             direct_messages=operation in PAIR_MESSAGE_OPERATIONS,
         )
-        if operation == "recording_comparison":
-            from audio.analysis.recordings import pin_transcripts
+        if operation == "event_notices":
+            from socialmedia.event_notices import notice_capture
 
-            pin_transcripts(case, snapshots)
+            for snapshot in snapshots:
+                times = notice_capture(case, snapshot["evidence_id"])
+                if times is None:
+                    raise ValidationError("Choose two public post excerpts.")
+                snapshot["notice_capture"] = times
             require_retained_inputs = True
+        if operation == "recording_comparison":
+            pin_extractions(case, snapshots, "transcript_sha256")
+            require_retained_inputs = True
+        if operation == "source_dependence":
+            pin_extractions(case, snapshots, "extraction_sha256")
+    expected = snapshots
+    if (
+        operation == "source_dependence"
+        and previous_run
+        and previous_run.method_version == "1"
+    ):
+        # Earlier runs pinned the extraction ID and original but had no item digest.
+        expected = [
+            {k: v for k, v in entry.items() if k != "extraction_sha256"}
+            for entry in snapshots
+        ]
     if (
         previous_run
         and (
@@ -227,14 +266,20 @@ def start_run(
             or operation
             in {
                 "claim_comparison",
+                "droid_report",
                 "journey_claims",
+                "bagit_receipt",
                 "sighting_group",
                 "source_dependence",
             }
         )
-        and (previous_run.operation != operation or previous_run.inputs != snapshots)
+        and (previous_run.operation != operation or previous_run.inputs != expected)
     ):
         raise AnalysisError("source_changed")
+    if operation in REVIEW_CHECKS and previous_run and prepared:
+        # A failed-checks page holds the case lock. Verify active snapshots
+        # here and let each worker read its files outside the transaction.
+        cache = SourceResolutionCache(case, active_only=True, check_files=False)
     run = AnalysisRun(
         case=case,
         requested_by=actor,

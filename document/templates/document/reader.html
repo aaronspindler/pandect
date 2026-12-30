@@ -1,13 +1,55 @@
 <section id="document-preview" aria-label="Document preview">
+  {% if reference_line and not error %}
+    <div id="reference-line" tabindex="-1" data-workspace-anchor-focus>
+      {% if reference_text %}
+        <p>{% if preview.format == 'Email' %}Header at line{% else %}Inventory row{% endif %} {{ reference_line }}</p>
+        <div class="original-text"><mark>{{ reference_text }}</mark></div>
+      {% else %}<p class="notice">This line is unavailable. Check the original.</p>{% endif %}
+    </div>
+  {% endif %}
   {% if error %}<p class="notice">{{ error }}{% if source_problem %} Ask your administrator to check the retained original and storage.{% endif %}</p>
     {% if page_error %}<a class="button button-secondary" href="{{ first_page_url }}">Open first page</a>{% endif %}
   {% elif preview.format == 'UTF-8' %}
+    {% if not item.is_archived and item.original_filename|lower|slice:"-5:" == ".json" and '"api_response"' in preview.text %}
+      <p><a class="record-link" href="{% url 'core:evidence:assemblyline' case.pk item.pk %}">Review Assemblyline report</a></p>
+    {% endif %}
     {% if preview.bom %}<p class="muted">Byte-order mark omitted from preview.</p>{% endif %}
-    <div class="original-text" tabindex="0" role="region" aria-label="Decoded document text">{{ preview.text }}</div>
+    {% if preview.calendar.events %}
+      {% include "document/calendar.html" with calendar=preview.calendar form=calendar_form page_fields=page_fields clear_url=first_page_url only %}
+    {% else %}
+      {% if preview.calendar.error %}<p class="notice">{{ preview.calendar.error }} Showing the source text.</p>{% endif %}
+      {% if preview.bank %}
+        {% if preview.text %}
+          <a class="record-link" href="{% querystring bank_text=None %}#document-preview">Return to masked preview</a>
+        {% else %}
+          {% include "document/bank_csv.html" with bank=preview.bank %}
+        {% endif %}
+      {% endif %}
+      {% if not preview.bank or preview.text %}<div class="original-text" tabindex="0" role="region" aria-label="Decoded document text">{{ preview.text }}</div>{% endif %}
+    {% endif %}
   {% elif preview.format == 'Email' %}
+    {% if travel_label %}
+      <section id="cited-passage" tabindex="-1">
+        <h3>{{ travel_label }}</h3>
+        {% if travel_cell %}
+          <p>{% if travel_cell.header %}Date header{% else %}Part {{ travel_cell.part }}{% if travel_cell.line %} · line {{ travel_cell.line }}{% endif %}{% endif %}</p>
+          {% if travel_quote %}<div class="original-text"><mark>{{ travel_quote }}</mark></div>{% endif %}
+          {% if travel_cell.path %}<p>JSON-LD · {{ travel_cell.path }}</p><div class="original-text"><bdi>{{ travel_cell.markup }}</bdi></div>{% endif %}
+        {% else %}
+          <p class="notice">This field is unavailable. Check the original email.</p>
+        {% endif %}
+      </section>
+    {% endif %}
     {% if preview.partial %}<p class="notice">{{ preview.coverage }}</p>{% endif %}
-    {% include 'document/email_manifest.html' with manifest=preview.email_manifest only %}
-    <div class="original-text" tabindex="0" role="region" aria-label="Decoded email text">{{ preview.text }}</div>
+    {% if preview.email_manifest %}{% include 'document/email_manifest.html' with manifest=preview.email_manifest email_part=email_part only %}{% endif %}
+    {% if email_part %}
+      {% if missing_part %}<p class="notice">The cited part is unavailable in this inventory. Check the original email.</p>{% endif %}
+      <a class="record-link" href="{{ first_page_url }}">Read email text</a>
+    {% elif preview.text %}
+      <div class="original-text" tabindex="0" role="region" aria-label="Decoded email text">{{ preview.text }}</div>
+    {% endif %}
+  {% elif preview.format == 'WARC' %}
+    {% include 'document/web_archive.html' with record=preview.record %}
   {% elif preview.format == 'PDF' %}
     <div class="document-page-controls">
     <nav class="actions" aria-label="Document pages">

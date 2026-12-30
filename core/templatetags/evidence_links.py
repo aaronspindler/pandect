@@ -10,8 +10,7 @@ register = template.Library()
 register.simple_tag(citation_link)
 
 
-@register.simple_tag
-def brief_source_url(case, citation):
+def _cited_original(case, citation):
     """Handoff only resolved case originals, never a reply, annotation or result."""
     url = urlsplit(citation.get("original_url") or citation.get("url") or "")
     prefix = get_script_prefix()
@@ -35,12 +34,26 @@ def brief_source_url(case, citation):
     # Derived chat material can link only to the call, even for a transcript.
     if match.kwargs["kind"] in CALL_KINDS and citation.get("original_url"):
         return ""
+    return match.kwargs
+
+
+@register.simple_tag
+def follow_up_source_url(case, citation):
+    if original := _cited_original(case, citation):
+        return reverse("cases:follow_up_original", kwargs=original)
+    return ""
+
+
+@register.simple_tag
+def brief_source_url(case, citation):
+    if not (original := _cited_original(case, citation)):
+        return ""
     return reverse(
         "cases:briefs",
         args=[case.pk],
         query={
-            "kind": match.kwargs["kind"],
-            "original": match.kwargs["evidence_id"],
+            "kind": original["kind"],
+            "original": original["evidence_id"],
         },
     )
 

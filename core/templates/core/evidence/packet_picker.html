@@ -1,13 +1,20 @@
 {% extends "ui/base.html" %}
 {% load static %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'core/packet.css' %}">{% endblock %}
-{% block title %}Prepare evidence packet · {{ case.name }}{% endblock %}
+{% block title %}{% if follow_up %}{{ follow_up.title }}{% else %}Prepare evidence packet{% endif %} · {{ case.name }}{% endblock %}
 {% block content %}
 <div class="page-content">
+  {% if follow_up %}
+  <a class="back-link" href="{{ follow_up.back }}">{{ follow_up.back_label }}</a>
+  <header class="page-header"><div><p class="eyebrow">Follow-ups</p><h1>{{ follow_up.title }}</h1>
+    {% if follow_up.question %}<p>{{ follow_up.question }}</p>{% endif %}
+  </div></header>
+  {% else %}
   <a class="back-link" href="{% url 'core:evidence:list' case.pk %}">Back to evidence</a>
   <header class="page-header"><div><p class="eyebrow">Step 1 of 3 · Select sources</p><h1>Prepare evidence packet</h1></div></header>
+  {% endif %}
   {% if error %}<p class="error-summary" role="alert" tabindex="-1" data-error-summary>{{ error }}</p>{% endif %}
-  <nav class="actions packet-picker-jumps" aria-label="Packet sections">
+  <nav class="actions packet-picker-jumps" aria-label="{% if follow_up %}Source selection{% else %}Packet sections{% endif %}">
     <a class="record-link" href="#pick-sources-heading">Case evidence</a>
     <a class="record-link" href="#selected-sources-heading">Selected sources ({{ selected_sources|length }})</a>
   </nav>
@@ -26,7 +33,7 @@
       <div class="field"><label for="packet-query">Search evidence</label><input id="packet-query" aria-describedby="source-search-scope" name="q" type="search" maxlength="200" value="{{ query }}"></div>
       <div class="field"><label for="packet-type">Evidence type</label><select id="packet-type" name="type"><option value="">All types</option>{% for value,label in kind_choices %}<option value="{{ value }}"{% if selected_kind == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
       <div class="field-checkbox"><label><input type="checkbox" name="important" value="1"{% if important_only %} checked{% endif %}> Important originals only</label></div>
-      {% include "core/case_search/source_scope.html" %}
+      {% if follow_up %}{% include "core/case_search/source_scope.html" with search_permitted=False %}{% else %}{% include "core/case_search/source_scope.html" %}{% endif %}
       <div class="actions">
         <button class="button button-secondary" type="submit" name="action" value="filter">Apply filters</button>
         {% if query or selected_kind or important_only %}
@@ -39,7 +46,7 @@
     {% if can_add_from_page %}
       <div class="actions packet-add">
         <button class="button button-primary" type="submit" name="action" value="add">{% include 'ui/components/icon.html' with name='plus' %}Add selected sources</button>
-        <span role="status" aria-atomic="true"><span data-packet-checked hidden></span>{{ selected_sources|length }} in packet</span>
+        <span role="status" aria-atomic="true"><span data-packet-checked hidden></span>{{ selected_sources|length }} {% if follow_up %}selected{% else %}in packet{% endif %}</span>
         <button class="button button-secondary" type="submit" name="action" value="discard">Clear checks</button>
       </div>
       {% if checked_elsewhere %}
@@ -57,7 +64,7 @@
         <ul class="record-list">
           {% for row in rows %}
           <li class="record-row"{% if row.selected %} data-in-packet{% endif %}>
-            {% if row.selected %}<span>{% include 'ui/components/icon.html' with name='circle-check' %} {{ row.title }} · {{ row.label }} · Already in packet</span>
+            {% if row.selected %}<span>{% include 'ui/components/icon.html' with name='circle-check' %} {{ row.title }} · {{ row.label }} · {% if follow_up %}Already selected{% else %}Already in packet{% endif %}</span>
             {% elif can_add_from_page %}<div class="field-checkbox"><label><input type="checkbox" name="source" value="{{ row.ref }}"{% if row.checked %} checked{% endif %}><span>{{ row.title }} · {{ row.label }}</span></label></div>
             {% else %}<span>{{ row.title }} · {{ row.label }}</span>{% endif %}
             {% include "core/case_search/source_match.html" with match=row.content_match only %}
@@ -88,13 +95,18 @@
     <h2 id="selected-sources-heading" tabindex="-1">Selected sources ({{ selected_sources|length }} of {{ limit }})</h2>
     {% if not can_add_sources %}<p>Remove a selected source to add a different one.</p>{% endif %}
     {% if selected_sources %}
+    {% if follow_up %}
+      {% if checked_token or error %}<p>Check your selection and add or clear pending sources before continuing.</p>
+      {% else %}<p><a class="button button-primary" href="{{ follow_up.next }}?selection={{ selection|urlencode }}">{{ follow_up.action }}</a></p>{% endif %}
+    {% else %}
     {% if draft %}<p>Removing a source discards its exhibit. Check numbering and preview again after changing sources.</p>
     <button class="button button-primary" type="submit" name="action" value="resume" formaction="{{ review_url }}">Return to exhibits</button>
     {% else %}<p><button class="button button-primary" name="action" value="prepare">Prepare exhibits</button></p>{% endif %}
       {% if not draft and not checked_token %}<p><a class="record-link" href="{% url 'cases:briefs' case.pk %}?selection={{ selection|urlencode }}">Use selected originals in a case brief</a></p>{% endif %}
+    {% endif %}
       <ol class="packet-selected-list">
         {% for source in selected_sources %}
-        <li><div><a class="record-link" href="{{ source.url }}" target="_blank" rel="noopener">{{ source.title }} (opens in a new tab)</a><small class="muted">{{ source.label }} · {{ source.short_id }}</small></div><button class="button button-secondary" type="submit" name="remove" value="{{ source.ref }}" aria-label="Remove {{ source.title }} from packet · {{ source.short_id }}">Remove</button></li>
+        <li><div><a class="record-link" href="{{ source.url }}" target="_blank" rel="noopener">{{ source.title }} (opens in a new tab)</a><small class="muted">{{ source.label }} · {{ source.short_id }}</small></div><button class="button button-secondary" type="submit" name="remove" value="{{ source.ref }}" aria-label="Remove {{ source.title }}{% if not follow_up %} from packet{% endif %} · {{ source.short_id }}">Remove</button></li>
         {% endfor %}
       </ol>
     {% else %}<p class="muted">Choose records from Case evidence and select Add selected sources.</p>{% endif %}

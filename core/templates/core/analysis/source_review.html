@@ -1,6 +1,43 @@
-{% load history_actors %}
+{% load evidence_links history_actors %}
+{% url 'core:analysis:detail' case.pk run.pk as reader_path %}
+{% if differences %}
+  <section class="analysis-section" aria-labelledby="differences-heading">
+    <h2 id="differences-heading" tabindex="-1" data-workspace-anchor-focus>Differences in wording</h2>
+    <p class="muted">Check both versions. Repeated phrases can line up in more than one way. Character offsets start at zero and exclude the end.</p>
+    {% if difference_page.paginator.num_pages > 1 %}
+      <form method="get" action="{{ reader_path }}#differences-heading" class="actions" aria-label="Go to difference page">
+        {% for name,value in review_query.items %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+        <input type="hidden" name="finding" value="{{ item.number }}">
+        <label for="difference-page">Page</label>
+        <input id="difference-page" name="difference_page" type="number" inputmode="numeric" min="1" max="{{ difference_page.paginator.num_pages }}" required value="{{ difference_page.number }}">
+        <span>of {{ difference_page.paginator.num_pages }}</span>
+        <button type="submit" class="button button-secondary">Go to page</button>
+      </form>
+    {% endif %}
+    <ol class="source-list">
+      {% for difference in differences %}
+        <li id="difference-{{ difference.number }}" tabindex="-1" data-workspace-anchor-focus>
+          <h3>Difference {{ difference.number }}</h3>
+          <div class="analysis-comparison">
+            {% for side in difference.sides %}
+              <div>
+                <strong>{{ side.title }}</strong>
+                <blockquote class="analysis-source-excerpt">{{ side.before }}{% if side.changed %}<mark>{{ side.changed }}</mark>{% endif %}{{ side.after }}</blockquote>
+                <p class="muted">{% if side.changed %}Offsets {{ side.start }}–{{ side.end }}{% if side.changed.isspace %} · Whitespace only{% endif %}{% else %}No text at offset {{ side.start }}{% endif %}</p>
+                {% for label,url in side.links %}<a class="record-link" href="{% citation_link url difference.origin case.pk 'Back to difference' %}">{{ label }}<span class="sr-only"> · {{ side.title }} · Difference {{ difference.number }}</span></a>{% if not forloop.last %} · {% endif %}{% endfor %}
+              </div>
+            {% endfor %}
+          </div>
+        </li>
+      {% endfor %}
+    </ol>
+    {% include 'ui/components/pagination.html' with page=difference_page page_path=reader_path label='Differences in wording' query=request.GET parameter='difference_page' anchor='differences-heading' item_label='differences' show_range=True only %}
+  </section>
+{% elif unavailable_differences %}
+  <p class="notice">The difference positions are unavailable. Check the cited originals.</p>
+{% endif %}
 <section class="analysis-section" aria-labelledby="source-review-heading">
-  <h2 id="source-review-heading">Shared source review</h2>
+  <h2 id="source-review-heading">{% if run.operation == 'image_similarity' %}Visual reuse review{% else %}Shared source review{% endif %}</h2>
   {% if item.source_review %}
     {% with decision=item.source_review %}{% partial review %}{% endwith %}
   {% else %}
@@ -12,14 +49,13 @@
       <ul class="source-list">
         {% for decision in earlier_reviews %}<li>{% partial review %}</li>{% endfor %}
       </ul>
-      {% url 'core:analysis:detail' case.pk run.pk as reader_path %}
       {% include 'ui/components/pagination.html' with page=earlier_reviews page_path=reader_path label='Earlier decision pages' query=request.GET parameter='review_page' anchor='source-review-history' only %}
     </details>
   {% endif %}
   {% if historical_comparison %}
-    <p>Review closed for this earlier comparison. Open the latest version in Processing.</p>
+    <p>{% if run.operation == 'image_similarity' %}This comparison is closed for review.{% else %}Review closed for this earlier comparison. Check Processing for a newer result or run the comparison again.{% endif %}</p>
   {% elif can_edit %}
-    <form class="form-layout" method="post" action="{% url 'core:analysis:source_review' case.pk run.pk %}{% querystring review_query finding=item.number %}" novalidate data-unsaved-form>
+    <form class="form-layout" method="post" action="{% url 'core:analysis:source_review' case.pk run.pk %}{% querystring review_query finding=item.number difference_page=difference_page.number|default:None %}" novalidate data-unsaved-form>
       {% csrf_token %}
       <input type="hidden" name="revision" value="{{ item.source_review.pk }}">
       {% include 'ui/components/form_fields.html' with form=review_form %}

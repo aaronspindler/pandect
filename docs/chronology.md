@@ -16,7 +16,8 @@ A conversation or trip spanning both intervals appears once on that date.
 
 On narrow screens, **Unplaced evidence** also includes time claims and
 **Date references** opens extracted dates.
-Use the Chronology views links to switch between the daily timeline, recorded
+Use the Chronology views links to switch between the daily timeline,
+[activity calendar](#activity-calendar), recorded
 chronology, unplaced evidence and time claims, and extracted date references.
 Opening **Recorded chronology** from a day sets both date filters to that day.
 While scrolling, use **Recorded events** beside a date to open that exact day.
@@ -51,6 +52,172 @@ Only timed originals and their saved [conversation
 sessions](evidence.md#sessions-and-summaries) or [possible
 trips](analysis-locations.md#automatic-vehicle-trips) place events on the timeline.
 Upload times and extracted date strings cannot establish when an event occurred.
+
+## Activity calendar
+
+Choose **Chronology → Activity calendar**, select a conversation, a vehicle
+or both, and choose **Show week**. The week runs Monday through Sunday.
+Select a date to keep it highlighted. **Previous week** and **Next week**
+keep the weekday and both sources. The calendar uses the local timezone
+shown above the counts. Day links keep that timezone, even if the browser
+timezone changes. **Show UTC times** adds UTC clock readings to the local
+hours without moving anything to another day.
+
+- Use the source labels to distinguish same-name groups. Conversations,
+  vehicles and citations follow the [Investigation graph](analysis.md#case-groups-and-group-list).
+  The calendar counts messages and observations, including records outside
+  sessions and trips. Open a count to inspect **all** originals for that
+  source and date, including copies, estimates and exact citations.
+  **Back to activity calendar** returns to the selection. These links
+  use the same UTC boundaries as the Daily timeline, including a clock
+  change across midnight or a zone name such as `CET` in summer.
+- A grouped message counts once on each day with a recorded member. The
+  earliest recorded instant on that day supplies its hour. A date without
+  a time stays on the reported date and adds no hourly activity.
+  Investigator estimates count separately, once per grouped message per
+  estimated day. Use the **unknown dates** links for originals that cannot
+  be placed.
+- **Cited** counts distinct originals cited by eligible current findings
+  across all pages. Several findings can cite the same original. A single
+  grouped message can include several cited originals.
+- The hourly tables use the actual clock. On 8 March 2026 in
+  `America/Toronto`, the 02 column shows a skipped hour. On 1 November,
+  two readings of 01 appear with their separate UTC offsets. Shortened
+  hours show their local start and duration. Move through the table with
+  the arrow keys after focusing its scroll region.
+
+The calendar works locally with external services disabled. It shares the
+graph's request and grouping limits and checks up to 50,000 active originals
+per selected source per week. If a limit stops the comparison, no partial
+totals appear. Use **Daily timeline** to inspect available records.
+
+### What coverage means
+
+Zero retained records can coexist with unknown collection coverage. A
+completed import, filters, a trip, and the earliest and latest records
+cannot establish continuous reporting. **Reported** means a source claims
+collection throughout the displayed interval. **Partial** means the claim
+covers only part of it. Outside the interval, coverage stays **Unknown**.
+Even a covered hour with zero records cannot prove inactivity.
+
+The calendar recognizes one explicit collector statement retained as a
+[Text original](evidence.md#investigator-workflow). It must describe the
+entire export and identify its exact bytes by the lowercase SHA-256 digest.
+The two lines below show the supported wording. The UTC start is inclusive
+and the end exclusive.
+
+```text
+Continuous collection for export SHA-256 <64 lowercase hexadecimal characters>
+From 2026-11-02T05:00:00Z until 2026-11-04T07:30:00Z
+```
+
+Retain the supplied statement unchanged with its source. Never construct
+one from the dates on the export. The calendar requires a single matching
+active statement and a single unambiguous active export for the selected
+source. Manual records, mixed exports, ambiguous copies and unsupported
+wording leave coverage unknown. Open both originals under **Collection
+coverage** to assess the claim. The checksum identifies the file. It
+cannot establish whether the collector's statement is true.
+
+## Compare times
+
+To check how far apart a call and a vehicle observation were, open **Daily
+timeline → Compare times**. The list keeps earlier comparisons. Owners and
+editors can choose **Browse document checks** and open **Extract document
+text** for a statement. Review the [reported
+transactions](analysis-extraction.md#reported-transactions) on a statement
+page and choose **Compare times** beside the line.
+
+1. Check up to six activity lines in that extraction. Set the display timezone
+   and an inclusive window from 0 to 1,440 minutes. Only bank activity lines
+   are eligible. Pandect still verifies every original in the extraction,
+   including any app order history.
+2. Choose one timed phone or FaceTime call, then one individual observation
+   from a current possible trip. Each picker lists 25 records per page.
+   **Filter by date** follows the comparison timezone. **All dates** lets
+   you compare across midnight. Each filter applies only to that picker.
+3. Review the original readings. **Previous source** and **Next source**
+   change the selected item. **Open selected source** shows the call, the
+   observation or the exact line on the original PDF. **Back to time
+   comparison** returns to that step. The [replay controls in
+   RedEye](https://github.com/cisagov/RedEye) inspired this navigation.
+4. **Save comparison** retains the selection, reviewer, method, window and
+   timezone. Viewers can reopen it and **Download comparison** as JSON.
+   A repeated save by the same reviewer reopens the existing comparison.
+   A changed selection needs another review.
+
+The interval runs from call start to observation, in either order. It uses
+elapsed time in UTC, including across clock changes. A call's calculated end,
+a vehicle's receipt time and a whole trip's endpoints cannot replace the selected
+readings. Equal times leave the order unresolved. An observation during a call
+cannot identify who was travelling or connect the two events.
+
+A statement's authorization and posting dates stay separate. Follow the
+statement lines in source order after the two timed records. Their position
+in the review says nothing about when they occurred within a day. Related
+purchases, replacements and refunds are never added together. The comparison
+uses no external service and starts no processing.
+
+**Coverage.** Only the selected pair is tested. Zero pairs within the window
+can coincide with missing telephone rows, a partial extraction or a large gap
+between samples. Review the import and the trip before drawing a conclusion.
+The picker uses the same verified groups of 2–64 observations as trip
+citations. Larger trips remain available in **Trips**. Untimed calls and
+unpublished import rows cannot supply a comparison clock.
+
+**History.** The original statement cells, call and exact trip generation
+remain linked. Pandect verifies the bytes of the extraction inputs and the two
+clocks' source files when present. They share a five-second verification budget.
+If verification is busy, retry. A changed or archived source, a missing page,
+a different highlighted cell, a newer successful equivalent extraction or a
+superseded trip leaves the reviewer and scope visible and withholds the readings
+and download. Refreshing trips preserves cited snapshots. A new generation or
+extraction needs a new selection. Permanent deletion includes dependent
+comparisons in its
+[review inventory](evidence.md#permanent-deletion). Case transfer checks the
+retained selection against its source versions before publication. This
+includes related statement pages and the ordered observations and endpoints
+of a current trip. Historical trip snapshots retain the readings saved at
+the time.
+
+### Timing checks
+
+In the [generated case](../core/evidence/tests/test_time_comparison.py), the
+09:02 UTC call lasts 11 minutes. The first sample at 09:07 is five minutes
+after its start. A four-minute window gives zero matches even when the
+telephone import held a row and the largest sampling gap was 22 minutes.
+The 13 December authorization, 14 December posting and 19 December refund
+cannot be placed relative to the evening call. A separate arithmetic control
+supplies noon at −05:00, 478 minutes after the morning call. The supported
+statement layout supplies no such time.
+
+### Van 7 clock test
+
+This [separate fictional trial](../core/evidence/tests/test_clock_readings.py)
+compares two clocks. It changes no case records. Two matching tests bracket
+the camera sighting. An investigator confirms that each pair refers to the
+same gate test. Both clocks report minutes at UTC+00:00 on 13 December 2026.
+
+| Purpose | Camera line and reading | Controller line and reading |
+| --- | --- | --- |
+| Before | 1 · 17:45 | 1 · 17:52 |
+| After | 4 · 18:08 | 3 · 18:15 |
+| Independent check | 3 · 18:01 | 2 · 18:08 |
+
+At the **recorded** 17:56 on camera line 2, the roster's 18:00 handover
+lies ahead. With a **proposed** seven-minute difference, 18:03 falls after it.
+The controller may also be wrong. Keep 17:56–18:03 unresolved between these
+two readings. It is neither a measured error bound nor evidence of a driver.
+
+The test withholds the alternative for a reset, drifting differences, a
+disagreeing or omitted check, a delayed receipt, ambiguous offset, date
+alone or too few independent pairs. The method borrows matched points from
+[Hootenanny](https://github.com/ngageoint/hootenanny/blob/master/docs/algorithms/RubberSheeting.asciidoc)
+and the distinction between offset and drift from
+[CISA’s clock check](https://github.com/cisagov/PNT-Integrity/blob/74d5770002e061c85fb88d9f0c14c82797f1714c/pnt_integrity/pnt_integrity/include/pnt_integrity/ClockBiasCheck.hpp).
+Run `uv run --locked python -m core.evidence.tests.test_clock_readings` for
+the exact line selections, source checksums and separate interpretation.
+There is no camera importer or automatic clock correction in this test.
 
 ## Recorded chronology and date references
 
@@ -176,3 +343,103 @@ concerns the same event.
 | “Next Sunday at 02:30” from 6 March 2026 in America/Toronto | 8 March at day precision because 02:30 is skipped, plus 15 March at 06:30 UTC. |
 | Undated attachment, email with only a quoted Date line, unknown email offset and date-only message | No relative date in all four cases. |
 | Invalid correction, unrelated date and 2,001 explicit corrections in one text | Only 1,998 eligible corrections within the first 2,000 extracted occurrences. The review shows partial coverage. |
+
+## Check assignments at an image event
+
+Open a retained [image](original-previews.md#images) and choose **More →
+Check assignments**. For example, a depot image shows Van 7 at 18:03. One
+roster says Morgan took over at 18:00. The log says Riley handed over at
+18:10. Keep both accounts. Neither identifies the driver.
+
+1. An owner or editor selects two active **Text** originals from the case,
+   one as the schedule and one as the report. Filter by title or source.
+   The first version supports images up to 16 MiB and each text up to
+   8,192 characters, 12 nonblank lines and 500 characters per line.
+2. Confirm one resource and the event time against the image. Choose vehicle,
+   phone number, account, badge or address. Use the source's own identifier.
+   An image's collection and upload times cannot establish the event time.
+3. Give each clock its signed UTC offset, such as `+00:00` or `-04:00`.
+   Use a fixed offset only when it applies throughout that account.
+   **Available by (UTC)** optionally limits the review to originals added by
+   the end of the selected second and still active, with no later restoration.
+   Choose a completed UTC second. Each source shows
+   when it entered the case. An earlier effective date cannot backdate intake.
+4. Read every line. Confirm its assignee, role, start and end, or mark it as
+   a heading or different resource. Mark a line **Unclear** if the reading is
+   uncertain. Use `?` for an unknown assignee and `open` only for an explicit
+   open end. Keep joint assignments on separate lines.
+5. **Compare assignments** previews the scheduled and reported answers.
+   Check each quoted line against its highlighted position in the original.
+   **Save review** records the readings, reviewer, time, source versions and
+   method. Viewers can inspect the history. **How times and coverage work**
+   links to the starting day in the reader's Chronology and a local
+   [repeated identifiers](analysis.md#repeated-identifiers) search.
+
+Ordinary wording requires a reading for each line. A line with five
+pipe-separated fields can prefill the form. If all lines name the same
+resource, Pandect suggests it for confirmation. For example, a schedule
+could contain the following two lines.
+
+```text
+Van 7 | Riley | Driver | 2026-06-12 12:00 | 2026-06-12 18:00
+Van 7 | Morgan | Driver | 2026-06-12 18:00 | open
+```
+
+### Effective intervals and history
+
+The event spans its stated second, minute or whole date. An explicit end
+replaces that default and is exclusive. A timed assignment starts at the
+first instant of the stated minute or second and excludes its end. A
+date-only assignment boundary can fall anywhere that day. Use `YYYY-MM-DD`
+and, when known, a space and `HH:MM` or `HH:MM:SS`.
+
+**Covers** means the assignment applies throughout the event. **Possible**
+allows a partial overlap or an uncertain boundary. Pandect keeps both rows
+when assignments overlap and withholds a single answer on gaps, uncertainty
+or unclear lines. **No covering assignment** describes just the selected
+lines. It cannot rule out missing records or other arrangements.
+
+The comparison uses the event date, following the idea of
+[dated reference lookups in Stroom](https://gchq.github.io/stroom-docs/docs/user-guide/pipelines/reference-data/#effective-streams).
+Each account remains independent. No priority rule picks a winner. The
+reading is an investigator assertion. It never changes an original, contact,
+vehicle or recorded event and never initiates an external lookup.
+
+A later save for the same image, resource type and exact label replaces the
+current review and retains its predecessor. A different spelling starts a
+separate history. A new decision must follow its sources and the last
+review. If a source or earlier decision is dated in the future, check the
+system clock before saving. Recheck the comparison after other edits. A renamed contact
+cannot change a recorded assignee. Archiving any source withholds the review.
+[Permanent deletion](evidence.md#permanent-deletion) removes dependent
+reviews without promoting an older decision.
+
+The preview, save and saved review each use one preview slot for an image
+checksum pass with a five-second deadline. If verification is busy, the form
+keeps your draft. Compare again before saving.
+The limits are 36 checks per account, 72 per case and 144 per installation
+per minute. These checks and the text comparisons work offline.
+
+### Manual comparison
+
+The [synthetic controls](../image/tests/test_assignments.py) compare the
+answers with hand-read intervals for 12 June 2026. The vehicle uses two
+successive driver rows in each account. Changeovers are 18:00 and 18:10 UTC.
+The remaining comparisons use the same image time of 18:03 and independent
+pairs of records. Each gave the expected assignee or overlap.
+
+| Resource and event | Schedule | Report |
+| --- | --- | --- |
+| Van 7 at 17:56 | Riley | Riley |
+| Van 7 at 18:00 and at 18:03 | Morgan | Riley |
+| Van 7 at 18:10 | Morgan | Morgan |
+| Reassigned number | Morgan from 18:00 | Morgan from 18:03 |
+| Shared login | Riley and Morgan | Riley until 18:10 |
+| Temporary badge | Morgan from 18:00 | Morgan from 18:02 |
+| Shared address | Riley and Morgan | Riley until 18:10 |
+
+A window from 17:56 through 18:10 with an exclusive end crosses the
+scheduled handover. Neither driver covers that whole window in the roster.
+A date-only change also leaves two possibilities. These controls test
+the interval rule and citation path. They do not measure accuracy on real
+rosters or establish who drove, called, signed in or occupied a property.

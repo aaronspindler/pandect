@@ -2,8 +2,9 @@
 
 from core.analysis.errors import AnalysisError
 from core.analysis.sources import Source
-from core.parsers import PREVIEW_BUSY_MESSAGE, preview_slot, read_source, run_parser
+from core.parsers import PREVIEW_BUSY_MESSAGE, original_preview, read_source, run_parser
 from document.email_parser import is_email_filename
+from document.web_archive import archive_format
 
 MESSAGES = {
     "preview_busy": PREVIEW_BUSY_MESSAGE,
@@ -12,7 +13,11 @@ MESSAGES = {
     "invalid_document_page": "That page is not in this document.",
     "input_limit": "Document previews support files up to 16 MiB.",
     "extracted_text_limit": "The decoded text exceeds the 2 MiB reading limit.",
-    "unsupported_document_format": "Preview supports PDF, UTF-8 text, and .eml files.",
+    "unsupported_document_format": "Preview supports PDF, UTF-8, .eml and WARC.",
+    "unsupported_wacz": "WACZ packages are unsupported. Choose a WARC file instead.",
+    "invalid_warc": "Cannot read this WARC. Check for an incomplete export.",
+    "warc_limit": "WARC previews support up to 100 records and 16 MiB after expansion.",
+    "unsupported_warc_response": "This record has no supported HTTP response.",
     "email_headers_missing": "This .eml file has no readable message headers.",
     "email_header_limit": "The email exceeds the header size limit.",
     "email_structure_limit": "The email contains too many or deeply nested parts.",
@@ -21,18 +26,36 @@ MESSAGES = {
 }
 
 
-def inspect_document(item, *, actor_id, page=1, render=False):
-    with preview_slot(actor_id, item.case_id):
+def inspect_document(
+    item,
+    *,
+    actor_id,
+    page=1,
+    render=False,
+    inventory_only=False,
+    calendar_window=None,
+    travel=False,
+    bank_text=False,
+    reference_line=None,
+    warc_record=None,
+):
+    with original_preview(item, actor_id, "document"):
         content, _ = read_source(Source(str(item.pk), "document", item))
-        parsed = run_parser(
-            "document_preview",
-            content,
-            options={
-                "page": page,
-                "render": render,
-                "email": is_email_filename(item.original_filename),
-            },
-        )
+        options = {
+            "page": page,
+            "archive": archive_format(item.original_filename),
+            "warc_record": warc_record,
+            "reference_line": reference_line,
+            "render": render,
+            "travel": travel,
+            "bank_csv": item.original_filename.casefold().endswith(".csv"),
+            "bank_text": bank_text,
+            "inventory_only": inventory_only,
+            "email": is_email_filename(item.original_filename),
+        }
+        if not render and item.original_filename.lower().endswith(".ics"):
+            options["calendar"] = calendar_window or []
+        parsed = run_parser("document_preview", content, options=options)
     if parsed.get("status") != "complete":
         raise AnalysisError(parsed.get("reason", "unsupported_document_format"))
     return parsed

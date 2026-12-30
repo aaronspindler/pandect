@@ -227,6 +227,35 @@ class CaseAdminTests(TestCase):
         )
         self.assertContains(response, 'name="memberships-0-role"')
 
+    def test_reassigning_an_inline_user_invalidates_the_old_digest_offer(self):
+        case = Case.objects.create(owner=self.owner)
+        self.client.force_login(self.owner)
+        member = CaseMembership.objects.create(case=case, user=self.viewer)
+        offer = reverse("cases:digest_offer", args=[case.pk, member.pk])
+        options = {
+            "recipient": str(self.viewer.pk),
+            "weekday": "2",
+            "topics": "evidence",
+        }
+        self.client.post(offer, options)
+        plan = case.digest_subscriptions.get()
+
+        def update(user):
+            payload = self.membership_data(
+                [{"id": member.pk, "user": user.pk, "role": "editor"}], initial=1
+            )
+            self.assertRedirects(
+                self.client.post(self.url("change", case), payload), self.url()
+            )
+
+        update(self.viewer)
+        self.assertEqual(case.digest_subscriptions.get(), plan)
+        update(self.editor)
+        self.assertFalse(case.digest_subscriptions.exists())
+        # The owner had the previous recipient's setup screen open in another tab.
+        self.client.post(offer, options)
+        self.assertFalse(case.digest_subscriptions.exists())
+
     def test_owner_can_add_change_and_remove_collaborators(self):
         case = Case.objects.create(owner=self.owner)
         self.client.force_login(self.owner)

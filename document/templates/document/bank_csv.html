@@ -1,0 +1,46 @@
+<section class="bank-rows" aria-labelledby="bank-title">
+  <h2 id="bank-title">Bank activity</h2>
+  {% if copies %}<p class="notice">Another active document has the same checksum. <a class="record-link" href="{{ copies }}">Matching exports</a></p>{% endif %}
+  {% if bank.gap %}
+    <p class="notice">{{ bank.gap }}</p>
+  {% elif bank.rows %}
+    <p>{{ bank.rows|length }} row{{ bank.rows|pluralize }}{% if bank.held %} · <a href="#bank-row-{{ bank.held.0 }}">{{ bank.held|length }} held for review</a>{% endif %}. Select a field to check its source.</p>
+    <details class="disclosure">
+      <summary>How to review the rows</summary>
+      <p>Bank CSV v1 compares references within this file. Check the account, description, dates and signed CAD amounts before treating linked rows as related. All rows stay separate. No total is calculated.</p>
+      <p>Row 1 contains the headings. The preview masks account numbers. The original, text extraction and search can still show them.</p>
+    </details>
+  {% else %}
+    <p>No activity rows follow the headings.</p>
+  {% endif %}
+  <a class="record-link" href="{% querystring bank_text='1' %}#document-preview">Show unmasked text</a>
+  {% for row in bank.rows %}
+    <article id="bank-row-{{ row.number }}" tabindex="-1" data-workspace-anchor-focus>
+      <h3>Row {{ row.number }}</h3>
+      {% if row.issues %}<p><strong>Held for review</strong> · {{ row.issues|join:" · " }}</p>{% endif %}
+      <dl class="metadata-grid">
+        {% for cell in row.cells %}
+          <div>
+            <dt>{{ cell.heading }}{% if cell.precision %} · {{ cell.precision }}{% endif %}</dt>
+            <dd><a class="record-link" href="#bank-{{ item.sha256 }}-{{ row.number }}-{{ forloop.counter }}"><span class="visually-hidden">Row {{ row.number }}, {{ cell.heading }} · </span>{{ cell.value|default:"Blank" }}</a></dd>
+          </div>
+        {% endfor %}
+      </dl>
+      {% if row.links %}
+        <div class="actions">
+          {% for reason,target in row.links %}<a class="record-link" href="#bank-row-{{ target }}">{{ reason }} · Row {{ target }}</a>{% endfor %}
+        </div>
+      {% endif %}
+    </article>
+  {% endfor %}
+  {% if bank.rows %}
+    <h3>Source rows</h3>
+    <p class="muted">Account numbers masked · SHA-256 <code>{{ item.sha256 }}</code></p>
+    <div class="original-text">{{ bank.header }}</div>
+    {% for row in bank.rows %}
+      <div class="bank-source"><strong>Row {{ row.number }}</strong>
+      <div class="original-text">{% for cell in row.cells %}<span role="group" tabindex="-1" data-workspace-anchor-focus aria-label="Row {{ row.number }}, column {{ forloop.counter }}, {{ cell.heading }}" id="bank-{{ item.sha256 }}-{{ row.number }}-{{ forloop.counter }}">{{ cell.source }}</span>{% if not forloop.last %},{% endif %}{% endfor %}</div>
+      <a class="record-link" href="#bank-row-{{ row.number }}">Back to row {{ row.number }}</a></div>
+    {% endfor %}
+  {% endif %}
+</section>

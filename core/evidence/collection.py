@@ -46,6 +46,8 @@ def original_page(case, kind, item):
 
 
 def person_attribution(kind, person):
+    if person and kind == "document":
+        return Value("Travel manifest", output_field=CharField())
     if person and kind in COMMUNICATION_KINDS:
         return Case(
             When(sender=person, recipient=person, then=Value("Both")),

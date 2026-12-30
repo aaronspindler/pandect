@@ -47,8 +47,16 @@ _preview_actors = set()
 _preview_cases = set()
 _preview_queued = Counter()
 PARSER_MODULES = {
+    "bagit_receipt": "document.bagit_parser",
+    "event_notices": "socialmedia.event_parser",
+    "travel_history": "document.travel_parser",
     "document": "document.parsers",
+    "droid_report": "document.droid_parser",
     "document_preview": "document.parsers",
+    "assemblyline": "document.assemblyline",
+    "email_attachments": "document.attachment_parser",
+    "email_references": "document.parsers",
+    "exhibit_inventory": "document.parsers",
     "image": "image.parsers",
     "ocr": "image.parsers",
     "plate_ocr": "image.analysis.plate_parser",
@@ -110,13 +118,43 @@ def preview_slot(actor_id, case_id):
             _preview_condition.notify_all()
 
 
+@contextmanager
+def original_preview(item, actor_id, kind):
+    """Recheck the same acquisition and actor across slow reads and decoding."""
+    from django.http import Http404
+
+    from cases.permissions import get_case_for_verified_user
+    from core.evidence.queries import scoped_evidence
+
+    def check_access():
+        case = get_case_for_verified_user(actor_id, item.case_id)
+        if (
+            not scoped_evidence(case, kind)
+            .filter(
+                pk=item.pk,
+                file=item.file.name,
+                byte_size=item.byte_size,
+                sha256=item.sha256,
+            )
+            .exists()
+        ):
+            raise Http404
+
+    try:
+        with preview_slot(actor_id, item.case_id):
+            check_access()
+            yield
+    finally:
+        check_access()
+
+
 def _input_byte_limit(operation):
     if operation == "audio_transcription":
         return MAX_TRANSCRIPTION_SOURCE_BYTES
     return MAX_BYTES
 
 
-def read_source(source, *, maximum=None, operation=None):
+def read_source(source, *, maximum=None, operation=None, deadline=None):
     """Read retained bytes through case-scoped storage and verify their digest."""
     from django.conf import settings
 
@@ -139,7 +177,9 @@ def read_source(source, *, maximum=None, operation=None):
         raise AnalysisError("input_limit")
     expected = record.audio_sha256 if source.attachment is not None else record.sha256
     try:
-        with open_private_file(record, source.item.case_id) as stream:
+        with open_private_file(
+            record, source.item.case_id, deadline=deadline
+        ) as stream:
             content = stream.read(maximum + 1)
     except OSError:
         raise AnalysisError("source_unavailable") from None
