@@ -49,7 +49,7 @@
     </section>
     {% endif %}
     {% partial limitations %}
-    {% if run.operation == 'source_dependence' %}{% include 'core/analysis/source_review.html' %}{% endif %}
+    {% if review_form %}{% include 'core/analysis/source_review.html' %}{% endif %}
     {% partial estimate_action %}
     {% partial details %}
   {% else %}

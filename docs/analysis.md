@@ -325,6 +325,14 @@ copy warnings, tolerances and position sources. Each connection applies to one
 pair and leaves identity and shared events unresolved. Decisions belong to the
 proposal. Overlapping proposals can keep separate decisions.
 
+A current proposal **Accepted for review** can appear under
+[Saved comparisons](analysis-extraction.md#review-a-saved-image-pair) on
+either image. This requires one direct connection between two images, two
+visible plate readings and both retained source previews. Inspect the
+rectangles in the saved pixel order before EXIF rotation. The individual
+readings still link to their exact crops and methods. A sighting decision
+does not establish that the images share pixels or depict the same vehicle.
+
 Saving and reviewing use local records. Superseded inputs leave a historical
 proposal with review closed. Archived, missing or changed originals withhold
 the result and download. Restoring an archived original can make the result

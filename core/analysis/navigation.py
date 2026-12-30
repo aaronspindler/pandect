@@ -145,7 +145,9 @@ def evidence_return_url(case_id, query):
             )
         evidence_id = UUID(selection["evidence"])
         kind = selection["kind"]
-        if "row" in selection:
+        if kind == "image" and "comparison" in selection:
+            anchor = f"image-comparison-{UUID(selection['comparison'])}"
+        elif "row" in selection:
             anchor = f"evidence-finding-{UUID(selection['row'])}"
         elif selection.get("layout") == "1":
             anchor = "evidence-layout"
@@ -159,7 +161,7 @@ def evidence_return_url(case_id, query):
         return ""
     params = collection_params(selection)
     params.update(audio_reader_params(selection))
-    for key in ("findings_page", "results_page"):
+    for key in ("findings_page", "results_page", "comparison_page"):
         if key in selection:
             params[key] = selection[key]
     return reverse(
@@ -168,6 +170,12 @@ def evidence_return_url(case_id, query):
         query=params,
         fragment=anchor,
     )
+
+
+def evidence_return_label(url):
+    if "#image-comparison-" in url:
+        return "Back to saved comparisons"
+    return "Back to evidence"
 
 
 def result_navigation(query, case_id):

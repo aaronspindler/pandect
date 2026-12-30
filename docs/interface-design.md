@@ -297,6 +297,14 @@ Choose [**Compare two images**](analysis-extraction.md#comparing-two-images)
 from the gallery or from **Analyze evidence** in the reader to review an exact
 byte match or possible visual reuse with both originals side by side.
 
+Open [**Saved comparisons**](analysis-extraction.md#review-a-saved-image-pair)
+beside the original to find a previous pair. Follow an image title to inspect
+the unmarked source. **Back to comparison** and **Back to saved comparisons**
+return to the selected region pair and list entry. **Back to images** then
+restores the filtered page and thumbnail. Typing a new filter beside an open
+list updates its return links. The links also work from the keyboard with
+scripts disabled.
+
 ## Case overview, Processing, and additional analysis
 
 ### Case overview and chat

@@ -44,6 +44,22 @@
   </details>
   {% endif %}
   {% endif %}
+  {% if comparison_page %}
+  <section id="image-comparisons" tabindex="-1" aria-labelledby="image-comparisons-heading">
+    <h3 id="image-comparisons-heading">Saved comparisons</h3>
+    <ul class="source-list">
+      {% for comparison in comparisons %}
+      <li>
+        <a id="{{ comparison.id }}" class="record-link" data-collection-context="return_evidence" href="{{ comparison.url }}">{{ comparison.peer }} · {{ comparison.label }}</a>
+        <time class="muted" datetime="{{ comparison.date|date:'c' }}">{{ comparison.date|date:"j M Y H:i T" }}</time>
+      </li>
+      {% empty %}<li>No available comparisons on this page.</li>{% endfor %}
+    </ul>
+    {% include 'ui/components/pagination.html' with page=comparison_page page_path=request.path label='Saved comparisons' query=request.GET parameter='comparison_page' anchor='image-comparisons' collection_context=True only %}
+  </section>
+  {% elif not item.is_archived %}
+  <a class="record-link" href="{{ request.path }}{% querystring comparison_page=1 %}#image-comparisons" data-collection-context>Saved comparisons</a>
+  {% endif %}
   <details class="disclosure">
     <summary>File details</summary>
     <dl class="image-metadata-values">

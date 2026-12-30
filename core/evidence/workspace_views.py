@@ -10,7 +10,7 @@ from django.views.decorators.http import (
 )
 from django.views.decorators.vary import vary_on_headers
 
-from cases.permissions import case_context, get_case
+from cases.permissions import case_context, get_case, get_case_for_verified_user
 from config.access import product_login_required
 from core.analysis.catalogue import cited_original_range
 from core.analysis.errors import AnalysisError
@@ -36,6 +36,7 @@ from core.important.navigation import return_params
 from core.important.reader import reader_context as important_reader_context
 from core.parsers import PREVIEW_BUSY_MESSAGE
 from geo.models import VehicleLocationImport
+from image.comparisons import saved_comparisons
 from image.previews import image_preview
 from image.reader import image_metadata_panel
 from people.choices import record_labels
@@ -251,6 +252,7 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         return render_record(request, "core/evidence/workspace.html", context)
     if kind == "image" and not context.get("marked_message_preview"):
         context["image_metadata"] = image_metadata_panel(item)
+        context.update(saved_comparisons(case, item, request.GET))
     context["edit_suffix"] = "?" + reader_params.urlencode() if reader_params else ""
     reader_fragment = "evidence-reader"
     if "passage" in reader_params or "cited_finding" in reader_params:
@@ -378,6 +380,9 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
             context["mitrail_gps_link"] = (
                 active_mitrail_gps_links(case).filter(observation=item).first()
             )
+    if "comparison_page" in context:
+        current = get_case_for_verified_user(request.user.pk, case.pk)
+        context.update(case_context(current, request.user))
     return render_live(request, "core/evidence/workspace.html", context, status=status)
 
 
@@ -404,6 +409,7 @@ def preview(request, case_id, kind, evidence_id):
             content_type="text/plain",
         )
     else:
+        get_case_for_verified_user(request.user.pk, case.pk)
         response = HttpResponse(content, content_type="image/jpeg")
         response["Content-Disposition"] = f'inline; filename="preview-{item.pk}.jpg"'
     response["X-Content-Type-Options"] = "nosniff"

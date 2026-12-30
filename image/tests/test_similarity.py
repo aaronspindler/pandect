@@ -2,18 +2,23 @@
 
 import io
 import json
+from copy import deepcopy
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+from allauth.account.models import EmailAddress
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.base import ContentFile
 from django.http import Http404
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from PIL import Image, ImageDraw
 
 from cases.models import CaseMembership
 from core.analysis.errors import AnalysisError
+from core.analysis.navigation import finding_url
 from core.analysis.retries import retry_analysis
 from core.analysis.services import start_run
 from core.analysis.sources import Source
@@ -66,6 +71,341 @@ class ImageSimilarityTests(EvidenceViewTestMixin, TestCase):
             self.choices if choices is None else choices,
         )[0]
 
+    def gallery(self, item=None, **query):
+        item = item or self.first
+        return self.client.get(
+            self.url("detail", item, "image"),
+            {
+                "type": "image",
+                "view": "gallery",
+                "q": "Winter",
+                "comparison_page": 1,
+                **query,
+            },
+        )
+
+    def review_url(self, run):
+        return reverse(
+            "core:analysis:source_review",
+            args=[self.case.pk, run.pk],
+            query={"finding": 1},
+        )
+
+    def test_gallery_reopens_both_sides_and_retains_competing_decisions(self):
+        run = self.start()
+        process_run(run.pk)
+        self.login("editor")
+        for item, peer in ((self.first, self.second), (self.second, self.first)):
+            listing = self.gallery(item)
+            (entry,) = listing.context["comparisons"]
+            self.assertEqual(entry["peer"], peer.title)
+            self.assertContains(listing, f'id="image-comparison-{run.pk}"')
+            page = self.client.get(entry["url"])
+            self.assertContains(page, "Visual reuse review")
+            self.assertContains(page, "oriented")
+            self.assertContains(page, "Overlap")
+            self.assertContains(page, "Matching points outlined", count=2)
+            origin = urlsplit(page.context["back_to_analysis"])
+            self.assertEqual(origin.path, self.url("detail", item, "image"))
+            self.assertEqual(origin.fragment, f"image-comparison-{run.pk}")
+            self.assertEqual(
+                parse_qs(origin.query),
+                {
+                    "type": ["image"],
+                    "view": ["gallery"],
+                    "q": ["Winter"],
+                    "comparison_page": ["1"],
+                },
+            )
+        post = self.review_url(run)
+        self.assertEqual(
+            self.client.post(post, {"decision": "unknown"}).status_code, 400
+        )
+        self.assertEqual(
+            self.client.post(
+                post, {"decision": "accepted", "comment": "do not persist"}
+            ).status_code,
+            302,
+        )
+        first = run.result.reviews.get()
+        self.assertEqual(first.comment, "")
+        self.assertEqual(first.item_index, 0)
+        self.login("owner")
+        stale = self.client.post(post, {"decision": "rejected"})
+        self.assertContains(stale, "Another review was saved", status_code=409)
+        self.assertEqual(run.result.reviews.count(), 1)
+        self.assertEqual(
+            self.client.post(
+                post, {"decision": "rejected", "revision": first.pk}
+            ).status_code,
+            302,
+        )
+        self.login("viewer")
+        (entry,) = self.gallery().context["comparisons"]
+        page = self.client.get(entry["url"])
+        for value in ("Rejected", "Accepted", "editor", "owner", "Earlier decisions"):
+            self.assertContains(page, value)
+        self.assertNotContains(page, "Save decision")
+        self.assertEqual(
+            self.client.post(post, {"decision": "unresolved"}).status_code, 403
+        )
+        self.assertEqual(run.result.reviews.count(), 2)
+
+    def test_decision_stays_with_the_reviewed_version_and_private_transfer(self):
+        from cases.transfer_graph import capture
+        from cases.transfer_publication import insert
+
+        self.login("owner")
+        first = self.start()
+        process_run(first.pk)
+        self.client.post(self.review_url(first), {"decision": "accepted"})
+        review = first.result.reviews.get()
+        second = self.start()
+        process_run(second.pk)
+        self.assertNotEqual(first.pk, second.pk)
+        previous = finding_url(self.case.pk, first.pk, 0)
+        self.assertNotContains(self.client.get(previous), "Save decision")
+        self.assertContains(self.client.get(previous), "Accepted")
+        self.assertContains(
+            self.client.get(finding_url(self.case.pk, second.pk, 0)),
+            "No investigator decision yet",
+        )
+        self.assertEqual(
+            self.client.post(
+                self.review_url(first), {"decision": "rejected", "revision": review.pk}
+            ).status_code,
+            409,
+        )
+        download = self.client.get(
+            reverse("core:analysis:download", args=[self.case.pk, first.pk])
+        )
+        self.assertNotContains(download, str(review.pk))
+        self.assertNotContains(download, "accepted")
+        self.assertFalse(
+            rows(self.case, "finding", "").filter(result=first.result).exists()
+        )
+        graph, files = capture(self.case)
+        self.assertEqual(
+            {row["sha256"] for row in files}, {self.first.sha256, self.second.sha256}
+        )
+        destination = {row["id"]: row["key"] for row in files}
+        self.case.delete()
+        imported = insert(graph, self.users["owner"], "Restored", destination)
+        restored = AnalysisResult.objects.get(pk=first.result.pk, case=imported)
+        saved = restored.reviews.get()
+        self.assertEqual(
+            (saved.pk, saved.item_index, saved.decision), (review.pk, 0, "accepted")
+        )
+        self.assertEqual(restored.data, first.result.data)
+        self.assertContains(self.client.get(previous), "Accepted")
+
+    def test_older_comparison_page_keeps_the_peer_and_return_position(self):
+        self.login("owner")
+        for index in range(6):
+            item = self.image(self.original, f"Peer {index}")
+            run = self.start(
+                choices=[self.choices[0], {"kind": "image", "id": str(item.pk)}]
+            )
+            process_run(run.pk)
+        entries = self.gallery().context["comparisons"]
+        self.assertEqual(
+            [entry["peer"] for entry in entries], [f"Peer {i}" for i in range(5, 0, -1)]
+        )
+        (last,) = self.gallery(comparison_page=2).context["comparisons"]
+        self.assertEqual(last["peer"], "Peer 0")
+        opened = self.client.get(last["url"])
+        self.assertIn("comparison_page=2", opened.context["back_to_analysis"])
+
+    def test_hidden_pair_keeps_history_without_inviting_a_new_review(self):
+        run = self.start()
+        process_run(run.pk)
+        self.login("editor")
+        post = self.review_url(run)
+        self.client.post(post, {"decision": "unresolved"})
+        review = run.result.reviews.get()
+        run.result.findings.update(hidden_from_catalogue=True)
+        self.assertFalse(list(self.gallery().context["comparisons"]))
+        page = self.client.get(finding_url(self.case.pk, run.pk, 0))
+        self.assertContains(page, "Unresolved")
+        self.assertNotContains(page, "Save decision")
+        self.assertEqual(
+            self.client.post(
+                post, {"decision": "accepted", "revision": review.pk}
+            ).status_code,
+            409,
+        )
+        self.assertEqual(run.result.reviews.count(), 1)
+
+    def test_access_lost_during_storage_checks_withholds_comparisons(self):
+        run = self.start()
+        process_run(run.pk)
+        self.login("editor")
+        (entry,) = self.gallery().context["comparisons"]
+        user = self.users["editor"]
+        url = self.url("detail", self.first, "image") + "?comparison_page=1"
+        download = reverse("core:analysis:download", args=[self.case.pk, run.pk])
+        for path, present in (
+            (url, True),
+            (url, False),
+            (entry["url"], True),
+            (download, True),
+        ):
+
+            def revoke(*args, available=present, **kwargs):
+                CaseMembership.objects.filter(case=self.case, user=user).delete()
+                return available
+
+            with (
+                self.subTest(path=path, present=present),
+                patch(
+                    "core.analysis.source_resolution.original_exists",
+                    side_effect=revoke,
+                ) as probe,
+            ):
+                self.assertEqual(self.client.get(path).status_code, 404)
+                self.assertTrue(probe.called)
+            CaseMembership.objects.get_or_create(
+                case=self.case, user=user, defaults={"role": "editor"}
+            )
+
+        def unverify(*args, **kwargs):
+            EmailAddress.objects.filter(user=user).update(verified=False)
+            return True
+
+        with patch(
+            "core.analysis.source_resolution.original_exists", side_effect=unverify
+        ):
+            self.assertEqual(
+                self.client.post(
+                    self.review_url(run), {"decision": "accepted"}
+                ).status_code,
+                403,
+            )
+        self.assertFalse(run.result.reviews.exists())
+
+    def test_archive_during_storage_probe_withholds_the_pair(self):
+        run = self.start()
+        process_run(run.pk)
+        self.login("viewer")
+        (entry,) = self.gallery().context["comparisons"]
+
+        def archive(*args, **kwargs):
+            ImageEvidence.objects.filter(pk=self.second.pk).update(
+                is_archived=True,
+                archive_changed_by=self.users["owner"],
+                archive_changed_at=timezone.now(),
+            )
+            return True
+
+        with patch(
+            "core.analysis.source_resolution.original_exists", side_effect=archive
+        ):
+            self.assertFalse(self.gallery().context["comparisons"])
+            ImageEvidence.objects.filter(pk=self.second.pk).update(is_archived=False)
+            self.assertContains(self.client.get(entry["url"]), "Result withheld")
+
+    def test_inconsistent_retained_regions_do_not_offer_or_accept_decisions(self):
+        run = self.start()
+        process_run(run.pk)
+        self.login("owner")
+        result = run.result
+        data = result.data
+        for problem in ("missing", "orientation", "duplicate", "extra"):
+            with self.subTest(problem=problem):
+                altered = deepcopy(data)
+                item = altered["items"][0]
+                anchors = item["anchors"]
+                if problem == "missing":
+                    anchors.pop()
+                elif problem == "orientation":
+                    anchors[0]["coordinate_space"] = "original_unoriented_pixels"
+                elif problem == "duplicate":
+                    anchors[1] = anchors[0]
+                else:
+                    altered["items"].append(dict(item, label="Other"))
+                AnalysisResult.objects.filter(pk=result.pk).update(data=altered)
+                self.assertFalse(self.gallery().context["comparisons"])
+                self.assertNotContains(
+                    self.client.get(finding_url(self.case.pk, run.pk, 0)),
+                    "Save decision",
+                )
+                post = self.review_url(run)
+                if problem == "extra":
+                    post = post.replace("finding=1", "finding=2")
+                self.assertEqual(
+                    self.client.post(post, {"decision": "accepted"}).status_code, 409
+                )
+        self.assertFalse(result.reviews.exists())
+
+    def test_pair_requires_distinct_originals_and_ordered_checksums(self):
+        run = self.start()
+        process_run(run.pk)
+        self.login("owner")
+        download = reverse("core:analysis:download", args=[self.case.pk, run.pk])
+        result = run.result
+        for problem in ("same original", "wrong checksum"):
+            with self.subTest(problem=problem):
+                inputs = deepcopy(run.inputs)
+                data = deepcopy(result.data)
+                values = data["items"][0]["values"]
+                if problem == "same original":
+                    inputs[1] = inputs[0] | {"id": inputs[1]["id"]}
+                    values["Image 2 SHA-256"] = inputs[1]["sha256"]
+                else:
+                    values["Image 1 SHA-256"] = inputs[1]["sha256"]
+                AnalysisRun.objects.filter(pk=run.pk).update(inputs=inputs)
+                AnalysisResult.objects.filter(pk=result.pk).update(data=data)
+                self.assertFalse(self.gallery().context["comparisons"])
+                self.assertContains(
+                    self.client.get(finding_url(self.case.pk, run.pk, 0)),
+                    "Result withheld",
+                )
+                self.assertEqual(self.client.get(download).status_code, 404)
+                response = self.client.post(
+                    self.review_url(run), {"decision": "accepted"}
+                )
+                self.assertEqual(response.status_code, 409)
+        self.assertFalse(result.reviews.exists())
+
+    def test_comparison_access_is_rechecked_after_selection(self):
+        run = self.start()
+        process_run(run.pk)
+        self.login("editor")
+        (entry,) = self.gallery().context["comparisons"]
+        post = self.review_url(run)
+        CaseMembership.objects.filter(
+            case=self.case, user=self.users["editor"]
+        ).delete()
+        for url in (entry["url"], self.url("detail", self.first, "image")):
+            self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(
+            self.client.post(post, {"decision": "accepted"}).status_code, 404
+        )
+        self.login("owner")
+        original = ImageEvidence.objects.filter(pk=self.second.pk)
+        original.update(sha256="0" * 64)
+        self.assertFalse(self.gallery().context["comparisons"])
+        self.assertNotContains(self.client.get(entry["url"]), "Possible visual reuse")
+        self.assertEqual(
+            self.client.post(post, {"decision": "accepted"}).status_code, 409
+        )
+        original.update(sha256=self.second.sha256)
+        self.second.file.storage.delete(self.second.file.name)
+        page = self.gallery()
+        self.assertNotContains(page, f"image-comparison-{run.pk}")
+        self.assertNotContains(page, "Possible visual reuse")
+        self.assertNotContains(self.client.get(entry["url"]), "Possible visual reuse")
+        self.assertEqual(
+            self.client.post(post, {"decision": "accepted"}).status_code, 409
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("core:analysis:download", args=[self.case.pk, run.pk])
+            ).status_code,
+            404,
+        )
+        self.assertFalse(run.result.reviews.exists())
+
     def test_exact_and_inconclusive_reviews_keep_sources_without_outlines(self):
         self.login("viewer")
         for content, label, findings in (
@@ -88,10 +428,73 @@ class ImageSimilarityTests(EvidenceViewTestMixin, TestCase):
                 reverse("core:analysis:detail", args=[self.case.pk, run.pk])
             )
             self.assertContains(page, label)
+            (entry,) = self.gallery(other).context["comparisons"]
+            self.assertContains(self.client.get(entry["url"]), label)
+            self.login("owner")
+            opened = self.client.get(entry["url"])
+            self.assertNotContains(opened, "Save decision")
+            if reason := run.result.data["items"][0]["values"].get("Reason"):
+                self.assertContains(opened, reason)
+            self.assertEqual(
+                self.client.post(
+                    self.review_url(run), {"decision": "accepted"}
+                ).status_code,
+                409,
+            )
+            self.login("viewer")
             self.assertNotContains(page, "Matching points outlined")
             for original in (self.first, other):
                 self.assertContains(page, self.url("detail", original, "image"))
                 self.assertContains(page, self.url("preview", original, "image"))
+
+    def test_version_one_history_remains_readable_without_current_measurements(self):
+        run = self.start()
+        process_run(run.pk)
+        data = run.result.data
+        del data["items"][0]["values"]["Image 1 SHA-256"]
+        AnalysisResult.objects.filter(run=run).update(data=data)
+        AnalysisRun.objects.filter(pk=run.pk).update(method_version="1")
+        self.login("owner")
+        (entry,) = self.gallery().context["comparisons"]
+        page = self.client.get(entry["url"])
+        self.assertContains(page, "Possible visual reuse")
+        self.assertNotContains(page, "Save decision")
+        self.assertEqual(
+            self.client.get(
+                reverse("core:analysis:download", args=[self.case.pk, run.pk])
+            ).status_code,
+            200,
+        )
+
+    def test_inconclusive_results_cannot_claim_identical_bytes_or_swap_sources(self):
+        other = self.image(self.variants["lookalike"])
+        run = self.start(
+            choices=[self.choices[0], {"kind": "image", "id": str(other.pk)}]
+        )
+        process_run(run.pk)
+        self.login("viewer")
+        result = run.result
+        self.assertEqual(
+            result.data["items"][0]["label"], "Image comparison inconclusive"
+        )
+        url = reverse("core:analysis:detail", args=[self.case.pk, run.pk])
+        download = reverse("core:analysis:download", args=[self.case.pk, run.pk])
+        for problem in ("exact", "sources", "regions", "digest"):
+            with self.subTest(problem=problem):
+                data = deepcopy(result.data)
+                item = data["items"][0]
+                if problem == "exact":
+                    item["label"] = "Exact byte match"
+                elif problem == "sources":
+                    item["source_ids"].reverse()
+                elif problem == "regions":
+                    item["anchors"].reverse()
+                else:
+                    item["values"]["Image 2 SHA-256"] = self.first.sha256
+                AnalysisResult.objects.filter(pk=result.pk).update(data=data)
+                self.assertFalse(self.gallery().context["comparisons"])
+                self.assertContains(self.client.get(url), "Result withheld")
+                self.assertEqual(self.client.get(download).status_code, 404)
 
     def test_crop_beats_shared_banner_despite_worse_hash_distance(self):
         results = {}
@@ -327,6 +730,7 @@ class ImageSimilarityTests(EvidenceViewTestMixin, TestCase):
             self.users["owner"], self.case.pk, "image", self.second.pk, archived=True
         )
         self.assertContains(self.client.get(detail), "Result withheld")
+        self.assertFalse(list(self.gallery().context["comparisons"]))
         self.assertEqual(self.client.get(download).status_code, 404)
 
     def test_revocation_before_work_and_during_analysis_blocks_publication(self):

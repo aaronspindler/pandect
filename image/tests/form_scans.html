@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+<title>Compare payment requests · Synthetic study</title>
+<style>
+  :root { color-scheme: light dark; --accent: light-dark(#214da6, #a5c5ff); --rule: color-mix(in srgb, CanvasText 23%, Canvas); }
+  body { max-width: 67rem; margin: 0 auto; padding: 1rem clamp(1rem, 4vw, 3rem) 4rem; font: 1rem/1.55 system-ui, sans-serif; color: CanvasText; background: Canvas; }
+  a, summary, small { color: var(--accent); }
+  a { text-underline-offset: .18em; }
+  a, label, summary { display: inline-flex; align-items: center; min-height: 2.75rem; gap: .35rem; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  h1, h2, p, figure, fieldset { margin: 0; }
+  h1 { font-size: clamp(1.5rem, 4vw, 2.2rem); letter-spacing: -.025em; line-height: 1.25; }
+  h2 { font-size: 1.22rem; margin-top: .75rem; }
+  p { max-width: 72ch; margin-block: .5rem; }
+  small, legend { font-weight: 650; letter-spacing: .025em; }
+  nav, .controls { display: flex; flex-wrap: wrap; gap: .25rem 2rem; }
+  .controls, footer, section, details { border-top: 1px solid var(--rule); padding-top: .75rem; margin-top: 1rem; }
+  fieldset { border: none; padding: 0; min-width: 0; }
+  label { margin-right: .7rem; }
+  input { accent-color: var(--accent); }
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem),1fr)); gap: 1rem; margin: .75rem 0; }
+  img { width: 100%; display: block; }
+  .mark, .crop { border: 1px solid var(--rule); margin: .5rem 0; }
+  .marked-image-preview { display: block; position: relative; color: #004ccc; }
+  .marked-image-preview svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .crop { max-width: 41rem; }
+  .crop img { aspect-ratio: 492 / 102; }
+  .original { max-width: 32rem; overflow: auto; }
+  .original img { max-width: 100%; }
+  section:has(input:checked) .original img { width: 760px; max-width: none; }
+  code { overflow-wrap: anywhere; font-size: .92em; }
+  summary { display: list-item; cursor: pointer; font-weight: 550; }
+  td, th { padding: .3rem .6rem .3rem 0; text-align: left; }
+  main:has(#show-a:checked) .side-b, main:has(#show-b:checked) .side-a,
+  main:has(#total:checked) article:not(.total), main:has(#date:checked) article:not(.date),
+  main:has(#approval:checked) article:not(.approval) { display: none; }
+</style>
+<main id="compare">
+  <small>FORM 2817 &nbsp; / &nbsp; SYNTHETIC STUDY</small>
+  <h1>Compare payment requests</h1>
+  <p>Check the position of the decimal, the date and the approval mark. A difference in appearance alone cannot establish alteration or intent.</p>
+  <nav aria-label="Source images">
+    {% for source in originals %}<a href="#original-{{ source.key }}">Open original {{ source.key|upper }}</a>{% endfor %}
+  </nav>
+  <div class="controls">
+    <fieldset>
+      <legend>Field</legend>
+      {% for field in fields %}
+      <label><input id="{{ field.name|lower }}" type="radio" name="field"{% if forloop.first %} checked{% endif %}>{{ field.name }}</label>
+      {% endfor %}
+    </fieldset>
+    <fieldset>
+      <legend>View</legend>
+      <label><input type="radio" name="view" id="show-both" checked>Side by side</label>
+      <label><input type="radio" name="view" id="show-a">Scan A</label>
+      <label><input type="radio" name="view" id="show-b">Scan B</label>
+    </fieldset>
+  </div>
+  {% for field in fields %}
+  <article class="{{ field.name|lower }}">
+    <h2>{{ field.name }}</h2>
+    <div class="pair">
+    {% for side in field.sides %}
+      <figure class="side-{{ side.key }}">
+        <figcaption>Scan {{ side.key|upper }} · {% if side.key == 'b' %}Aligned copy{% else %}Reference crop{% endif %}</figcaption>
+        <div class="crop"><img src="{{ side.crop }}" alt="{{ field.name }} on scan {{ side.key|upper }}"></div>
+      </figure>
+    {% endfor %}
+    </div>
+    <details>
+      <summary>Source regions · original pixels</summary>
+      <p>Bounds run from the upper left to the lower right. The box on B encloses the four mapped corners.</p>
+      <div class="pair">
+        {% for side in field.sides %}
+        <figure>
+          <figcaption>{{ side.key|upper }} · <code>{{ side.region }}</code></figcaption>
+          <div class="mark">{% include 'image/preview_region.html' with marked_preview=side.mark description=field.name|add:' outlined on source '|add:side.key only %}</div>
+        </figure>
+        {% endfor %}
+      </div>
+    </details>
+  </article>
+  {% endfor %}
+  <details>
+    <summary>Alignment · fourth corner error {{ error|floatformat:3 }} px · limit {{ limit }} px</summary>
+    <p>Trial 1 uses three printed square centres. The fourth checks the fit independently. All coordinates use pixels from the top left. The same transform samples scan B for every field using bilinear interpolation.</p>
+    <table>
+      <thead><tr><th>Role</th><th>Scan A</th><th>Scan B</th></tr></thead>
+      <tbody>{% for a,b in marks %}<tr><th>{% if forloop.last %}Check{% else %}Fit {{ forloop.counter }}{% endif %}</th><td>{{ a.0|floatformat:2 }}, {{ a.1|floatformat:2 }}</td><td>{{ b.0|floatformat:2 }}, {{ b.1|floatformat:2 }}</td></tr>{% endfor %}</tbody>
+    </table>
+    <p>Affine matrix from A to B, applied to (x, y, 1)</p>
+    {% for row in matrix %}<code>{{ row }}</code><br>{% endfor %}
+  </details>
+  <details>
+    <summary>Check the generated changes</summary>
+    <p>The decimal moved left by one digit. The approval box gained a check. The date stayed the same. Scan B was also rotated by 2.5°.</p>
+  </details>
+  {% for source in originals %}
+  <section id="original-{{ source.key }}" tabindex="-1">
+    <h2>Original {{ source.key|upper }} · {{ source.size.0 }} × {{ source.size.1 }} px</h2>
+    <nav><a href="#compare">Back to comparison</a><label><input type="checkbox">Actual size</label></nav>
+    <div class="original" tabindex="0" role="region" aria-label="Scan {{ source.key|upper }} at selected size"><img src="{{ source.url }}" alt="Unmarked payment request {{ source.key|upper }}"></div>
+    <p>PNG · SHA-256 <code>{{ source.sha }}</code></p>
+  </section>
+  {% endfor %}
+</main>
+</html>

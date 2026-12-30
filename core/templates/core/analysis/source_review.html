@@ -1,6 +1,6 @@
 {% load history_actors %}
 <section class="analysis-section" aria-labelledby="source-review-heading">
-  <h2 id="source-review-heading">Shared source review</h2>
+  <h2 id="source-review-heading">{% if run.operation == 'image_similarity' %}Visual reuse review{% else %}Shared source review{% endif %}</h2>
   {% if item.source_review %}
     {% with decision=item.source_review %}{% partial review %}{% endwith %}
   {% else %}
@@ -17,7 +17,7 @@
     </details>
   {% endif %}
   {% if historical_comparison %}
-    <p>Review closed for this earlier comparison. Open the latest version in Processing.</p>
+    <p>{% if run.operation == 'image_similarity' %}This comparison is closed for review.{% else %}Review closed for this earlier comparison. Open the latest version in Processing.{% endif %}</p>
   {% elif can_edit %}
     <form class="form-layout" method="post" action="{% url 'core:analysis:source_review' case.pk run.pk %}{% querystring review_query finding=item.number %}" novalidate data-unsaved-form>
       {% csrf_token %}

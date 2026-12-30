@@ -530,6 +530,46 @@ features, required 8% point coverage on both previews and checked detail across
 the overlap without a minimum overlap or separate quadrant checks. Start a new
 comparison to apply version 2.
 
+### Review a saved image pair
+
+Open an image and choose **Saved comparisons**. Each page checks up to five
+recent pairs involving this exact image and file digest. The other image can
+be outside your gallery filter. Follow its title and result to compare both
+sources. **Back to saved comparisons** restores the selected entry. **Back to
+images** returns to the filtered thumbnail. No extra queue or provider call
+is needed. The list includes inconclusive checks even when they produced no
+catalogue finding. Reviewed [sighting groups](analysis.md#sighting-groups)
+have their own readings and decisions.
+
+Read the reason and point coverage alongside overlap. Overlap estimates how
+much of the smaller aligned image falls inside the other. Point coverage
+measures how widely the supporting points are spread on each side. Neither
+is a probability. Open either title to check the unmarked original at full
+detail. **Back to comparison** restores the pair.
+
+Owners and editors can accept, reject or leave a current **Possible visual
+reuse** suggestion unresolved. The review records who, when and which
+result and item they saw. Check a competing decision before saving again.
+Viewers can inspect all decisions. The latest equivalent successful run
+starts with no decision. Earlier methods and superseded runs keep their
+history. Byte matches and inconclusive checks have no reuse decision.
+
+The list requires current case access, active source records, matching
+retained checksums and available original files. A missing or changed
+source can leave a gap on a page. Hidden catalogue entries stay out of the
+list and cannot receive new reuse decisions. Catalogue visibility does not
+erase authorized result history. Preview reads verify original bytes.
+Pandect checks access again after reading storage. Each version 2 pair
+needs two distinct originals and both stored digests in source order.
+An exact byte match requires the same digest on both sides. A reuse
+suggestion needs two oriented regions. Each plate outline must match its
+exact saved reading, source and region. Pandect checks the decision and
+regions after loading any other groups that share the observation.
+
+**Download results** retains the original analysis without review decisions.
+A [private case transfer](cases.md#transfer-a-case) includes the originals,
+analysis and attributed reviews. It is not a masked disclosure.
+
 ### Generated image comparisons
 
 In the [circles example](../image/tests/similarity_scenes.py) at seed 1003,
@@ -608,6 +648,76 @@ of different coffee photographs. Reversing all 163 pairs preserved decisions,
 measurements and regions. All 47 version 2 crop matches outlined points inside
 the known source crop. These related variants cannot establish accuracy on
 case material.
+
+### Reopening and aligning images in generated trials
+
+In [the saved-pair trial](https://github.com/aaronspindler/pandect/issues/236),
+the small crop from `trials("circles", 1003)` had 99 consistent point pairs,
+100% overlap and point coverage of 5.46% and 35.48%. The shared banner had
+519 pairs and 100% overlap, but only 6.67% coverage on each image. It stayed
+inconclusive. Keep the reason and both outlines next to the source links.
+
+Opening two known originals separately and returning to Images took four
+link activations. Opening the first, its saved list, the pair and both
+return links took five. This route adds a step but shows both exact regions
+and the original measurements together, even if the filter excludes the
+other file. Each source round trip adds two activations. The browser checks
+include a keyboard return to page two after saving a decision with scripts
+enabled and disabled.
+
+#### Generated payment forms
+
+The [offline study](../image/tests/form_scans.py) uses only generated
+fixtures. To open a local review sheet with the project environment set up,
+run the following from the repository root.
+
+```sh
+mkdir -p data/validation
+DJANGO_SETTINGS_MODULE=config.tests.settings uv run --locked --env-file .env \
+  python -m image.tests.form_scans > data/validation/form-scan-study.html
+```
+
+Try **Total**, **Date** and **Approval**. Use the arrow keys on **View** to
+alternate manually between scans or compare both side by side. Each field
+uses the same region viewer as photo comparisons. Inspect the source bounds,
+file checksums, landmark pairs, transform and independent error. Both
+unmarked originals are one link away. No timer or external service runs.
+
+The trial borrows the idea of matched control points from
+[Hootenanny](https://github.com/ngageoint/hootenanny/blob/master/docs/algorithms/RubberSheeting.asciidoc).
+For a known revision of this 760 × 860 layout, measure four printed squares
+in separate corner windows outside every field. Fit one affine map from A
+to B using the first three centres. Check the fourth in B pixels before
+sampling a display copy. Withhold it for a different declared revision,
+a missing or ambiguous corner, a clipped field or error above two pixels.
+This fixture limit is smaller than the decimal mark. Moving the fourth
+corner by (9, 12) produced 15 pixels of error despite an exact three-point
+fit. No field contributes to the fit.
+
+Across a 2.5° rotation, a shear and trimmed margins, compare a changed copy
+and an unchanged control for each. The changed copy shifts the decimal one
+digit left and checks the approval box. The date stays the same. A fixed
+window flagged a field at 32 pixels switching between dark (below 64)
+and light (above 191) in either direction.
+
+| Pixel check on 18 fields | Missed changes out of 6 | False alarms out of 12 |
+| --- | ---: | ---: |
+| Same windows at original size | 0 | 12 |
+| Same windows after alignment | 0 | 0 |
+
+These counts measure a pixel rule, not human performance with zoom.
+Starting with both totals visible, two field changes show all three pairs.
+Opening each original at actual size and returning takes six activations
+plus any panning. A further unchanged date shifted by four pixels within
+its box triggered a false alarm even with zero corner error. Good corner
+agreement cannot rule out local print variation.
+
+**Defer case alignment.** The study provides no case upload, index, overlay
+export or new retained result. It uses known revisions and generated marks.
+Before handling sensitive images, test representative layouts and human
+misses, false alarms and effort against ordinary zoom. Check masking on
+both crops, surrounding pixels, source links and every export. Appearance
+alone cannot establish alteration or intent.
 
 ## Resource and privacy bounds
 

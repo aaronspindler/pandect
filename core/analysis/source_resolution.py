@@ -224,6 +224,12 @@ def resolve_inputs(
         cache=cache,
         check_transcripts=run.operation == "recording_comparison",
     )
+    if (
+        cache.active_only
+        and cache.check_files
+        and run.operation in {"image_similarity", "sighting_group"}
+    ):
+        require_active_images(case, sources)
     if run.operation == "document_comparison" and cache.with_content:
         from document.analysis.comparison import validate_selection
 
@@ -266,6 +272,24 @@ def resolve_inputs(
 
         check_comparison_inputs(run, sources, case, cache, finding_depth)
     return sources
+
+
+def require_active_images(case, sources):
+    """Recheck current image rows after potentially slow storage reads."""
+    expected = {
+        s.item.pk: (s.item.sha256, s.item.file.name)
+        for s in sources
+        if s.kind == "image"
+    }
+    if not expected:
+        return
+    images = scoped_evidence(case, "image").filter(pk__in=expected, is_archived=False)
+    current = {
+        pk: (checksum, name)
+        for pk, checksum, name in images.values_list("pk", "sha256", "file")
+    }
+    if current != expected:
+        raise AnalysisError("source_changed")
 
 
 def resolve_active_inputs(

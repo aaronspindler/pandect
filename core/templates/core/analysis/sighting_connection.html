@@ -1,6 +1,9 @@
-<ul class="source-list">
+<ul class="{% if link.endpoints.0.preview %}analysis-media-pair{% else %}source-list{% endif %}">
   {% for endpoint in link.endpoints %}
-  <li>{% include 'core/analysis/sighting_endpoint.html' with endpoint=endpoint only %}</li>
+  <li>
+    {% include 'core/analysis/sighting_endpoint.html' with endpoint=endpoint only %}
+    {% if endpoint.preview %}{% include 'image/marked_region.html' with region=endpoint.preview operation='plate_ocr' only %}{% endif %}
+  </li>
   {% endfor %}
 </ul>
 {% if link.facts %}<dl class="analysis-measurements">

@@ -1,4 +1,4 @@
-"""Review one proposed dependency at a time, without inferring other links."""
+"""Review one cited source pair at a time, without inferring other links."""
 
 from django import forms
 from django.core.paginator import Paginator
@@ -32,17 +32,47 @@ class SourceReviewForm(forms.Form):
     )
 
 
-def current_comparisons(case):
-    return successful_results(case).filter(
-        run__operation="source_dependence",
-        run__method_version=OPERATIONS["source_dependence"].version,
-        run__status="complete",
+class ReuseReviewForm(forms.Form):
+    decision = forms.ChoiceField(
+        label="Do the outlined regions show visual reuse?",
+        choices=[
+            ("accepted", "Accept visual reuse"),
+            ("rejected", "Reject visual reuse"),
+            ("unresolved", "Leave unresolved"),
+        ],
+        widget=forms.RadioSelect,
+    )
+
+
+REVIEW_FORMS = {
+    "source_dependence": SourceReviewForm,
+    "image_similarity": ReuseReviewForm,
+}
+
+
+def current_comparisons(case, operation="source_dependence"):
+    results = successful_results(case).filter(
+        run__operation=operation,
+        run__method_version=OPERATIONS[operation].version,
         run_id=latest_successful_run_id(case, "run__equivalence_key"),
     )
+    if operation == "image_similarity":
+        return results.filter(
+            data__items__0__label="Possible visual reuse",
+            findings__case=case,
+            findings__item_index=0,
+            findings__hidden_from_catalogue=False,
+        )
+    return results.filter(run__status="complete")
 
 
 def add_reviews(request, context):
     case, result, items = context["case"], context["result"], context["items"]
+    operation = context["run"].operation
+    if operation == "image_similarity" and (
+        not context["focused_finding"] or items[0]["label"] != "Possible visual reuse"
+    ):
+        return
     reviews = result.reviews.filter(
         case=case, item_index__in=[item["index"] for item in items]
     )
@@ -55,6 +85,8 @@ def add_reviews(request, context):
     sources = {source.id: source for source in context["sources"]}
     for item in items:
         item["source_review"] = latest.get(item["index"])
+        if operation == "image_similarity":
+            continue
         for link in item["sources"]:
             source = sources[link["id"]]
             link["original"] = source.attachment or source.item
@@ -76,9 +108,9 @@ def add_reviews(request, context):
     if not context["focused_finding"]:
         return
     context["historical_comparison"] = (
-        not current_comparisons(case).filter(pk=result.pk).exists()
+        not current_comparisons(case, operation).filter(pk=result.pk).exists()
     )
-    context["review_form"] = SourceReviewForm()
+    context["review_form"] = REVIEW_FORMS[operation]()
     if current := items[0]["source_review"]:
         context["earlier_reviews"] = Paginator(
             reviews.exclude(pk=current.pk).select_related(

@@ -108,12 +108,15 @@ def reader_location(request, kind):
         ("message_source_page", 999999999),
         ("findings_page", 999999999),
         ("results_page", 999999999),
+        ("comparison_page", 999999999),
         ("thread_page", 999999999),
         ("reply_page", 999999999),
         ("conversation_list_page", 999999999),
         ("attachment_page", 999999999),
     ):
         value = request.GET.get(key, "")
+        if key == "comparison_page" and kind != "image":
+            continue
         if key == "document_page" and kind != "document":
             continue
         if (

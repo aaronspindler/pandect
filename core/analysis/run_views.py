@@ -16,7 +16,12 @@ from django.views.decorators.http import (
     require_safe,
 )
 
-from cases.permissions import case_context, case_role, get_case, require_verified_email
+from cases.permissions import (
+    case_context,
+    case_role,
+    get_case,
+    get_case_for_verified_user,
+)
 from config.access import product_login_required
 from core.analysis.address_estimates import (
     require_current_geocode_reviews,
@@ -29,6 +34,7 @@ from core.analysis.execution import (
     requires_inference,
 )
 from core.analysis.navigation import (
+    evidence_return_label,
     evidence_return_url,
     finding_url,
     findings_list_query,
@@ -53,7 +59,7 @@ from core.analysis.retries import (
 from core.analysis.services import cancel_run, case_run
 from core.analysis.source_resolution import resolve_active_inputs
 from core.analysis.source_reviews import (
-    SourceReviewForm,
+    REVIEW_FORMS,
     add_claim_warnings,
     add_reviews,
     current_comparisons,
@@ -67,6 +73,7 @@ from core.important.navigation import return_params
 from core.models import AnalysisResult, AnalysisReview, AnalysisRun
 from geo.analysis import presentation as geo_presentation
 from geo.map_tiles import map_tile_context
+from image.comparisons import valid_comparison
 from people.models import Person
 from text.analysis.attributed_sources import (
     restore_excluded_source_links,
@@ -206,7 +213,7 @@ def _navigation(query, case_id, run, reader_url, history, history_back):
     back_label = "Back to batch checks" if back_to_batch else "Back to Processing"
     section = "processing"
     if reader_url and not back_to_batch:
-        back_label = "Back to evidence"
+        back_label = evidence_return_label(reader_url)
         back_to_analysis = reader_url
         section = "evidence"
     elif findings_back is not None and not reader_url:
@@ -348,7 +355,7 @@ def _add_result(request, context, inputs, writing, history, finding_history):
             finding_history=finding_history,
         ).context()
     )
-    if run.operation == "source_dependence":
+    if run.operation in REVIEW_FORMS:
         add_reviews(request, context)
     elif run.operation == "claim_comparison":
         add_claim_warnings(case, result, context["items"])
@@ -501,6 +508,8 @@ def detail(request, case_id, run_id):
 def _detail(request, case, run, *, review_form=None, status=200):
     writing = writing_scope(run.operation, run.parameters)
     inputs = _run_inputs(case, run, writing, request.GET)
+    if run.operation == "image_similarity":
+        case = get_case_for_verified_user(request.user.pk, case.pk)
     history = history_query(request.GET)
     history_back = processing_back_query(history, batch_id=run.batch_id)
     if "batch" not in history_back:
@@ -511,6 +520,12 @@ def _detail(request, case, run, *, review_form=None, status=200):
             return response
         if writing is None:
             inputs.result = _saved_result(case, run)
+            if (
+                run.operation == "image_similarity"
+                and inputs.result
+                and not valid_comparison(run, inputs.result)
+            ):
+                inputs = _RunInputs([], error=AnalysisError("source_unavailable"))
     navigation, history, finding_history = _navigation(
         request.GET, case.pk, run, reader_url, history, history_back
     )
@@ -571,12 +586,17 @@ def _review_target(request, case_id, run_id, index):
 @transaction.atomic
 def source_review(request, case_id, run_id):
     case = get_case(request.user, case_id, edit=True, lock=True)
-    require_verified_email(request.user)
     run = case_run(case, run_id)
-    if run.operation != "source_dependence":
+    if run.operation not in REVIEW_FORMS:
         raise Http404("Comparison unavailable.")
-    result = current_comparisons(case).filter(run=run).first()
-    if not result:
+    try:
+        resolve_active_inputs(run, case)
+    except AnalysisError:
+        return _detail(request, case, run, status=409)
+    result = current_comparisons(case, run.operation).filter(run=run).first()
+    if not result or (
+        run.operation == "image_similarity" and not valid_comparison(run, result)
+    ):
         return _detail(request, case, run, status=409)
     try:
         index = int(request.GET.get("finding", "")) - 1
@@ -584,12 +604,8 @@ def source_review(request, case_id, run_id):
             raise ValueError
     except ValueError:
         raise Http404("Comparison unavailable.") from None
-    try:
-        resolve_active_inputs(run, case)
-    except AnalysisError:
-        return _detail(request, case, run, status=409)
     latest = result.reviews.filter(case=case, item_index=index).first()
-    form = SourceReviewForm(request.POST)
+    form = REVIEW_FORMS[run.operation](request.POST)
     if request.POST.get("revision", "") != (str(latest.pk) if latest else ""):
         form.add_error(
             None, "Another review was saved. Check it before saving your decision."
@@ -597,6 +613,7 @@ def source_review(request, case_id, run_id):
         return _detail(request, case, run, review_form=form, status=409)
     if not form.is_valid():
         return _detail(request, case, run, review_form=form, status=400)
+    get_case_for_verified_user(request.user.pk, case.pk, edit=True)
     AnalysisReview.objects.create(
         case=case,
         result=result,

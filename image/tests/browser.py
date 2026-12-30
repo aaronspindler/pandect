@@ -784,6 +784,158 @@ class ImageComparisonBrowserTests(CaseBrowserTestCase):
                     self.assertIn("state=all", page.url)
                     self.check_previews(thumbnails, 2)
 
+    def test_reopen_from_filtered_second_page_and_return_after_review(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        from core.evidence.collection import PAGE_SIZE
+        from image.tests.similarity_scenes import trials
+
+        original, variants = trials("circles", 1003)
+
+        def add(title, data):
+            return ImageEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title=title,
+                file=ContentFile(data, name="poster.jpg"),
+            )
+
+        first = add("Winter poster", original)
+        second = add("Window detail", variants["small crop"])
+        filler = jpeg_bytes()
+        for n in range(PAGE_SIZE):
+            add(f"Winter view {n}", filler)
+
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "image_similarity",
+            [{"kind": "image", "id": str(item.pk)} for item in (first, second)],
+        )
+        process_run(run.pk)
+        gallery = (
+            self.url("core:evidence:list", case_id=self.case.pk)
+            + "?type=image&view=gallery&state=all&q=Winter&page=2"
+        )
+        for engine in self.engines:
+            for scripted in (True, False):
+                with (
+                    self.subTest(engine=engine, javascript=scripted),
+                    self.browser_page(engine, java_script_enabled=scripted) as (
+                        _,
+                        page,
+                    ),
+                ):
+                    self.authenticate(page)
+                    page.goto(gallery)
+                    self.check_previews(page.locator(".image-gallery img"), 1)
+                    thumbnail = page.locator(f"#image-{first.pk}")
+                    thumbnail.press("Enter")
+                    self.check_previews(page.locator("[data-image-preview] img"), 1)
+                    page.get_by_role(
+                        "link", name="Saved comparisons", exact=True
+                    ).press("Enter")
+                    comparison = page.locator(f"#image-comparison-{run.pk}")
+                    expect(comparison).to_contain_text("Window detail")
+                    if scripted:
+                        self.check_previews(page.locator("[data-image-preview] img"), 1)
+                        comparison.scroll_into_view_if_needed()
+                        self.capture(page, engine, "saved-pairs")
+                    comparison.press("Enter")
+                    pair = page.locator(".analysis-media-pair")
+                    self.check_previews(pair.get_by_role("img"), 2)
+                    pair.get_by_role("link", name=re.compile("Window detail")).press(
+                        "Enter"
+                    )
+                    self.check_previews(page.locator("[data-image-preview] img"), 1)
+                    page.get_by_role("link", name="Back to comparison").press("Enter")
+                    self.check_previews(pair.get_by_role("img"), 2)
+                    radio = page.get_by_role("radio", name="Leave unresolved")
+                    radio.press("Space")
+                    expect(radio).to_be_checked()
+                    if scripted:
+                        self.capture(page, engine, "reuse-decision")
+                    page.get_by_role("button", name="Save decision").press("Enter")
+                    expect(
+                        page.get_by_text("Unresolved", exact=True).first
+                    ).to_be_visible()
+                    page.get_by_role("link", name="Back to saved comparisons").press(
+                        "Enter"
+                    )
+                    expect(comparison).to_be_visible()
+                    self.assertEqual(
+                        urlsplit(page.url).fragment, f"image-comparison-{run.pk}"
+                    )
+                    page.get_by_role("link", name="Back to images").press("Enter")
+                    expect(thumbnail).to_be_visible()
+                    self.assertEqual(urlsplit(page.url).fragment, f"image-{first.pk}")
+                    self.assertEqual(
+                        parse_qs(urlsplit(page.url).query),
+                        parse_qs(urlsplit(gallery).query),
+                    )
+                    thumbnail.press("Enter")
+                    page.get_by_role(
+                        "link", name="Saved comparisons", exact=True
+                    ).press("Enter")
+                    expect(comparison).to_be_visible()
+                    search = page.locator("#evidence-query")
+                    search.fill("poster")
+                    if not scripted:
+                        search.press("Enter")
+                    expect(page).to_have_url(re.compile(r"[?&]q=poster(?:&|#|$)"))
+                    comparison.press("Enter")
+                    page.get_by_role("link", name="Back to saved comparisons").press(
+                        "Enter"
+                    )
+                    expect(comparison).to_be_visible()
+                    self.assertEqual(
+                        parse_qs(urlsplit(page.url).query).get("q"), ["poster"]
+                    )
+                    self.assertNotIn("page", parse_qs(urlsplit(page.url).query))
+
+    def test_generated_scan_study_keeps_one_position_and_both_originals(self):
+        from image.tests.form_scans import render_trial
+
+        html = render_trial()
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                page.set_content(html)
+                page.set_viewport_size({"width": 1240, "height": 850})
+                crops = page.locator(".crop img:visible")
+                self.check_previews(crops, 2)
+                self.capture(page, engine, "form-scan")
+                for field in ("Total", "Date", "Approval"):
+                    page.get_by_role("radio", name=field, exact=True).press("Space")
+                    expect(page.get_by_role("heading", name=field)).to_be_visible()
+                    page.get_by_role("radio", name="Scan A").press("Space")
+                    expect(crops).to_have_count(1)
+                    first = crops.bounding_box()
+                    page.get_by_role("radio", name="Scan B").press("Space")
+                    expect(crops).to_have_count(1)
+                    self.assertEqual(crops.bounding_box(), first)
+                    page.get_by_role("radio", name="Side by side").press("Space")
+                    expect(crops).to_have_count(2)
+                page.locator("summary:visible").first.press("Enter")
+                expect(
+                    page.locator(".marked-image-preview:visible rect")
+                ).to_have_count(2)
+                for width in (1240, 390, 320):
+                    page.set_viewport_size({"width": width, "height": 844})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                for key in ("A", "B"):
+                    page.get_by_role("link", name=f"Open original {key}").press("Enter")
+                    original = page.locator(f"#original-{key.lower()}")
+                    original.get_by_role("checkbox").press("Space")
+                    expect(original.get_by_role("img")).to_have_js_property(
+                        "width", 760
+                    )
+                    original.get_by_role("link").press("Enter")
+
     def check_layout(self, page, engine, pair):
         for width, height in (
             (1440, 900),

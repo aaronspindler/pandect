@@ -11,7 +11,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_datetime
 
-from cases.permissions import get_case
+from cases.permissions import get_case, get_case_for_verified_user
 from core.analysis.errors import AnalysisError
 from core.analysis.projection import identifier_key
 from core.analysis.published import UNQUALIFIED_PLATES
@@ -104,6 +104,8 @@ def validate_current_sighting(run, case, sources=None):
 @transaction.atomic
 def review_sighting(actor, case_id, run_id, *, decision=None, revision=None):
     """Append a decision only against the reviewed revision and current sources."""
+    from core.analysis.source_resolution import SourceResolutionCache
+
     case = get_case(actor, case_id, edit=True, lock=True)
     run = get_object_or_404(sighting_runs(case), pk=run_id, result__case=case)
     result = run.result
@@ -113,10 +115,15 @@ def review_sighting(actor, case_id, run_id, *, decision=None, revision=None):
     if revision != (latest.pk if latest else None):
         return case, run, "review_changed"
     try:
-        _, _, sources = saved_group(case, run)
+        _, _, sources = saved_group(
+            case,
+            run,
+            cache=SourceResolutionCache(case, with_content=False, active_only=True),
+        )
         validate_current_sighting(run, case, sources)
     except AnalysisError:
         return case, run, "source_changed"
+    get_case_for_verified_user(actor.pk, case.pk, edit=True)
     AnalysisReview.objects.create(
         case=case, result=result, reviewed_by=actor, decision=decision
     )
