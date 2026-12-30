@@ -17,6 +17,17 @@
 .packet-private .packet-exhibit { background:var(--background); }
 .packet-context { white-space:pre-wrap; line-height:1.7; }
 .packet-context del { text-decoration:line-through; }
+.disclosure-check, .packet-schedule { max-width:42rem; margin-block:1rem; }
+.disclosure-check summary, .packet-schedule summary {
+  min-height:44px; padding-block:.625rem; cursor:pointer; color:var(--accent); font-weight:600;
+}
+.disclosure-check [role="status"]:empty, .disclosure-check ul:empty { display:none; }
+.disclosure-check .record-list li { padding-block:.35rem; }
+.disclosure-check .field-checkbox { margin-block:1rem; }
+.packet-schedule pre {
+  white-space:pre-wrap; overflow-wrap:anywhere; font:.875rem/1.5 var(--mono);
+  padding:1rem; background:var(--background);
+}
 .packet-private code { font-size:.875rem; }
 .packet-confirm { flex-basis:100%; }
 .packet-walkthrough { margin-inline:auto; }

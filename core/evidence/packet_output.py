@@ -1,6 +1,10 @@
+import csv
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
+from io import StringIO
+from unicodedata import category, normalize
 
 from django.http import HttpResponse
 from django.template.loader import render_to_string
@@ -39,6 +43,47 @@ def render_packet(title: str, exhibits: Sequence[PacketExhibit], *, brief=None) 
         "core/evidence/packet_download.html",
         packet_context(title, exhibits, brief=brief),
     )
+
+
+def _spreadsheet_cell(value):
+    """Keep a visible marker even when a reader strips quotes or leading spaces."""
+    if isinstance(value, str):
+        for char in normalize("NFKC", value):
+            if char in "=+-@\t\r\n":
+                return "Text · " + value
+            if not (char.isspace() or category(char) in {"Cf", "Cc"}):
+                break
+    return value
+
+
+def exhibit_schedule(title, exhibits, brief):
+    """Serialize only the approved exhibit fields. Preview and download share bytes."""
+    rows = [
+        {
+            "schema": "pandect.exhibits.v1",
+            "brief_title": title,
+            "revision": brief["number"],
+            "cutoff": brief["cutoff"].isoformat(),
+            "number": number,
+            "title": exhibit.title,
+            "role": exhibit.kind,
+            "date": exhibit.date.isoformat() if exhibit.date else "",
+            "wording": exhibit.wording,
+            "excerpt": exhibit.excerpt,
+            "citation": exhibit.citation,
+            "source_sha256": exhibit.source_sha256,
+        }
+        for number, exhibit in enumerate(exhibits, start=1)
+    ]
+    output = StringIO(newline="")
+    writer = csv.writer(output, quoting=csv.QUOTE_ALL)
+    writer.writerow(rows[0].keys())
+    for row in rows:
+        writer.writerow(_spreadsheet_cell(value) for value in row.values())
+    return {
+        "csv": output.getvalue(),
+        "json": json.dumps(rows, ensure_ascii=False, indent=2),
+    }
 
 
 def packet_response(

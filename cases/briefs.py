@@ -29,7 +29,12 @@ from core.evidence.packet import (
     packet_sources,
     signed_packet_refs,
 )
-from core.evidence.packet_output import PacketExhibit, packet_context, packet_response
+from core.evidence.packet_output import (
+    PacketExhibit,
+    exhibit_schedule,
+    packet_context,
+    packet_response,
+)
 from core.evidence.quotation import WORDING, quotation_context
 from core.evidence.types import KIND_LABELS
 from core.parser_contract import MAX_BYTES
@@ -37,7 +42,7 @@ from core.parsers import PREVIEW_BUSY_MESSAGE, preview_slot
 from core.storage import verify_file_contents
 
 from .models import BriefRevision
-from .permissions import case_context, get_case
+from .permissions import case_context, get_case, get_case_for_verified_user
 
 VERIFICATION_SECONDS = 5
 
@@ -358,12 +363,18 @@ def _editor(
     )
 
 
-def _review_sources(case, items, actor):
+def _review_sources(case, items, actor, *, edit=False):
     refs = {item["ref"]: item["version"] for item in items}
     sources, problem = _brief_sources(case, refs, actor)
+    # Storage can wait, even on a failed read. Reauthorize before displaying
+    # results, then check the pinned versions again without reopening the files.
+    case = get_case_for_verified_user(actor.pk, case.pk, edit=edit)
     quotations = []
     if problem:
         return sources, quotations, problem
+    if any("byte_size" in source for source in sources.values()):
+        active = {row["ref"] for row in packet_sources(case, refs, active_only=True)}
+        sources = {ref: row for ref, row in sources.items() if ref in active}
     for number, item in enumerate(items, 1):
         source = sources.get(item["ref"])
         if source is None or item["wording"] == "paraphrase":
@@ -418,7 +429,9 @@ def revision(request, case_id, revision_id):
         .defer("exhibits", "questions", "conclusion")
     )
     latest = history.first()
-    sources, quotations, problem = _review_sources(case, current.exhibits, request.user)
+    sources, quotations, problem = _review_sources(
+        case, current.exhibits, request.user, edit=posting
+    )
     # A link may outlive this preview. Recheck the cited version on every open.
     for number, quote in quotations:
         quote["url"] = reverse(
@@ -431,15 +444,17 @@ def revision(request, case_id, revision_id):
         str(request.user.pk),
         str(current.pk),
         str(current.reviewed_at),
+        current.number,
         current.title,
         str(current.cutoff),
         current.conclusion,
         current.questions,
         current.exhibits,
     )
-    preview = None
+    preview = schedule = None
     if available:
         exhibits, summary = _disclosure(current, sources)
+        schedule = exhibit_schedule(current.title, exhibits, summary)
         if posting and constant_time_compare(signature, request.POST.get("review", "")):
             action = request.POST.get("action")
             if (
@@ -452,6 +467,21 @@ def revision(request, case_id, revision_id):
                     reviewed_by=request.user, reviewed_at=timezone.now()
                 )
                 return redirect("cases:brief_revision", case.pk, current.pk)
+            if current.reviewed_at and action in schedule:
+                return HttpResponse(
+                    schedule[action],
+                    content_type="text/csv; charset=utf-8"
+                    if action == "csv"
+                    else "application/json",
+                    headers={
+                        "Content-Disposition": (
+                            f'attachment; filename="exhibit-schedule-'
+                            f'{current.number}.{action}"'
+                        ),
+                        "X-Content-Type-Options": "nosniff",
+                        "Content-Security-Policy": "default-src 'none'; sandbox",
+                    },
+                )
             if action == "download" and current.reviewed_at:
                 response = packet_response(current.title, exhibits, brief=summary)
                 response["Content-Disposition"] = (
@@ -468,6 +498,7 @@ def revision(request, case_id, revision_id):
             "latest": latest,
             "review": signature,
             "preview": preview,
+            "schedule": schedule,
             "quotations": quotations if available else [],
             "choices": _walkthrough_choices(current) if available else {},
             "problem": problem,

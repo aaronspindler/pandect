@@ -131,6 +131,37 @@ editor keeps submitted drafts for the remaining unchanged sources.
 Check the numbering and preview again before downloading. Once downloaded, the file is
 outside Pandect's access controls.
 
+#### Check for private terms
+
+In **Prepare exhibits**, open **Check for private terms**. Enter up to
+20 lines of 120 characters each. Check the exhibit title and citation even
+after redacting the excerpt. A title appears in the index, chronology and
+exhibit heading. One edit changes all three. Use a warning to jump to its
+field, including after renumbering. Preview to check generated text, dates,
+labels, selected checksums and repeated appearances. The document title
+also appears in the browser tab. The list excludes private quotation context.
+
+The check normalizes Unicode compatibility forms and case. It treats
+punctuation and spaces between words as separators. For example,
+`Rowan—Vale` can match `rowan vale`. `Vale` alone does not match `Valentine`.
+A phrase ending one field and starting another can flag both for inspection,
+even if they describe different people. Review joined spellings, fragments,
+aliases, alternate scripts and identifiers with different grouping manually.
+Repeated equivalent terms use the first list line.
+
+When a list is active, review the copy and confirm what should remain.
+Changing the list or preview calls for another check. Pandect never edits a
+match for you. A clear list cannot guarantee anonymity. If checks are
+unavailable, clear the list and inspect the whole copy manually. The ordinary
+review and download work without JavaScript.
+
+Terms and warnings live only in the current page. The packet editor and
+preview keep the list in memory between steps. A session or access change
+clears the private page when detected. Changing sources, reloading,
+or saving or issuing a brief clears it. Re-enter terms on each new page.
+Pandect still receives the draft fields and the [request audit](request-activity.md)
+can retain them. Never use a disclosure field for the private list.
+
 ### Case briefs
 
 Open **Case overview → Reports → Case briefs**. Owners and editors can choose
@@ -168,7 +199,7 @@ your entries with the latest revision before saving again. Open the private
 references to check source versions. Check the disclosure preview and **Issue
 reviewed revision** to record your review. An owner or editor can open any
 issued revision from history and explicitly download that revision as an
-offline HTML packet. Names of authors and reviewers, private links and review
+offline HTML packet or an [exhibit schedule](#exhibit-schedules). Names of authors and reviewers, private links and review
 times stay in the case. Redact names entered in disclosure fields yourself.
 
 On an issued revision, case members can select supporting and contrary
@@ -198,6 +229,44 @@ new revision. Earlier copies remain unchanged. As with other packets, downloaded
 copies are outside Pandect's access controls. Whole-case transfers include the
 private drafts, review history and unavailable references. Request auditing
 can retain submitted form bodies.
+
+#### Exhibit schedules
+
+Review the narrative and open **Preview CSV schedule** or **Preview JSON
+schedule** to inspect the exact text for that revision. Owners and editors
+can download either schedule after issue. Both use the same review check as HTML
+and recheck case access, current originals, file integrity and quoted context
+on each download. After checking stored files, Pandect checks current access
+and active evidence versions again before showing the preview, issuing a
+revision or returning a file. With a private list open, check the fields in all three
+formats. Shared schedule values count once per row across CSV and JSON.
+Use **Revise brief** to change the latest revision. A historical revision
+remains read-only.
+
+The narrative keeps the interpretation and open questions. For a short
+handoff, open its HTML offline and print with headers and footers off. For
+an exhibit list, use the schedules. Each row carries the approved excerpt and
+citation, including the preparer’s redactions. No draft wording, withheld
+gap text, case identifiers, author names or private links are added.
+
+| Column or JSON property | Meaning |
+| --- | --- |
+| `schema` | `pandect.exhibits.v1` |
+| `brief_title`, `revision` | Reviewed title and issued revision number. Identify revisions within that brief only. |
+| `cutoff`, `number` | Evidence cutoff as YYYY-MM-DD and exhibit position starting at 1 |
+| `title`, `role`, `date` | Exhibit title, full role label and optional YYYY-MM-DD date |
+| `wording`, `excerpt`, `citation` | Wording type, approved disclosure and source reference |
+| `source_sha256` | Original checksum only when explicitly included |
+
+JSON is a UTF-8 array in exhibit order. Numbers are integers. Missing optional
+values are empty strings in both formats. CSV uses the same column order,
+a header and double-quoted fields with doubled internal quotes. To limit
+[spreadsheet formula interpretation](https://owasp.org/www-community/attacks/CSV_Injection),
+CSV shows a visible `Text · ` prefix on fields beginning with a formula
+marker (`=`, `+`, `-`, `@`), tab, carriage return or newline. The check also
+recognizes compatibility variants and looks past leading whitespace and
+format controls. Import columns as text and review changes after resaving.
+Use JSON for exact wording without spreadsheet prefixes.
 
 ## Investigator workflow
 

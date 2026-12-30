@@ -1,9 +1,9 @@
 {% extends 'ui/base.html' %}
 {% load static %}
 {% block title %}Draft a case brief · {{ case.name }}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'core/packet.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'core/packet.css' %}"><script src="{% static 'core/disclosure.js' %}" defer></script>{% endblock %}
 {% block content %}
-<div class="page-content">
+<div class="page-content" data-workspace-document>
   <a class="back-link" href="{% url 'cases:briefs' case.pk %}">Back to case briefs</a>
   <header class="page-header"><div>
     <h1>{% if parent %}Revise case brief{% else %}Draft a case brief{% endif %}</h1>
@@ -13,12 +13,13 @@
   {% if conflict %}
     <p role="alert" class="error-summary">This draft or its review changed. Your entries are still here. {% if latest %}<a href="{% url 'cases:brief_revision' case.pk latest.pk %}" target="_blank" rel="noopener">Open the latest revision in a new tab</a> and compare your changes before saving again.{% else %}Reopen your selected originals before saving.{% endif %}</p>
   {% endif %}
-  <form class="form-layout" method="post"{% if packet_target %} action="{{ packet_target }}"{% endif %} data-unsaved-form{% if form.is_bound or packet_target %} data-dirty{% endif %}>
+  {% include 'core/evidence/disclosure_check.html' %}
+  <form class="form-layout" method="post" data-disclosure-form{% if packet_target %} action="{{ packet_target }}"{% endif %} data-unsaved-form{% if form.is_bound or packet_target %} data-dirty{% endif %}>
     {% csrf_token %}<input type="hidden" name="state" value="{{ state }}">
     {% include 'ui/components/form_errors.html' with form=form %}
     {% for field in form %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}
     {% for row in rows %}
-    <fieldset class="packet-exhibit">
+    <fieldset class="packet-exhibit" data-checksum="{{ row.source.checksum }}">
       <legend>Exhibit {{ forloop.counter }}{% if row.source %} · {{ row.source.label }} · {{ row.source.short_id }}{% endif %}</legend>
       {% if row.source %}
         <p><a class="record-link" href="{{ row.source.url }}" target="_blank" rel="noopener">{{ row.source.title }} (opens in a new tab)</a>{% if row.source.byte_size %} · {{ row.source.byte_size|filesizeformat }}{% endif %}</p>
