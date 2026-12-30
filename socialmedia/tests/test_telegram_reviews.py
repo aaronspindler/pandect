@@ -178,6 +178,16 @@ class ReviewTests(EvidenceViewTestMixin, TestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             first.save(force_insert=True)
 
+    def test_saved_decision_returns_to_the_canonical_post_and_keeps_its_comparison(
+        self,
+    ):
+        other = self.retain(export(notice()))
+        alternate = self.detail.removesuffix("1/") + "01/"
+        for query in ("", f"?compare={other.pk}"):
+            with self.subTest(query=query):
+                result = self.client.post(alternate + query, self.choice())
+                self.assertRedirects(result, self.detail + query)
+
     def test_compared_captures_repeated_id_and_absent_post_keep_independent_anchors(
         self,
     ):

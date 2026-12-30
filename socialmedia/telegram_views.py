@@ -236,15 +236,13 @@ def post(request, case_id, evidence_id, row):
                     reviewed_at=form.reviewed_at,
                 )
                 messages.success(request, "Decision saved.")
-                if other:
-                    return redirect(
-                        reverse(
-                            "core:evidence:telegram_post",
-                            args=[case_id, evidence_id, row],
-                            query={"compare": other.document_id},
-                        )
+                return redirect(
+                    reverse(
+                        "core:evidence:telegram_post",
+                        args=[case.pk, capture.document_id, entry.row],
+                        query={"compare": other.document_id} if other else None,
                     )
-                return redirect(request.path)
+                )
             status = 409 if not form or form.stale else 400
     context.update(
         exact=exact,
