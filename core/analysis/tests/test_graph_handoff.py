@@ -489,6 +489,34 @@ class GraphHandoffTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(edge["anchors"], [{"start_seconds": 0.05, "end_seconds": 1}])
         self.assertNotContains(response, "private.wav")
         self.assertNotContains(response, "Call again")
+        extracted = snapshot_source_references(
+            self.case,
+            [
+                {
+                    "kind": "phone-call",
+                    "id": call.pk,
+                    "attachment_id": recording.pk,
+                    "result_id": rows[0].result_id,
+                }
+            ],
+        )
+        (source,) = resolve_snapshots(extracted, self.case)
+        quoted = source_item(
+            source,
+            "Identifier candidate",
+            text="Call",
+            anchors=[source.anchor(start=0, end=4)],
+        )
+        cited = publish(self.case, extracted, [quoted], operation="entities")
+        derived = self.save(self.selection(cited))
+        [citation] = derived.context["manifest"]["links"]
+        [part] = citation["anchors"][0]["extraction_ranges"]
+        self.assertEqual(
+            part["original_anchors"], [{"start_seconds": 0.05, "end_seconds": 1}]
+        )
+        offline = self.download(derived, "html")
+        self.assertContains(offline, "Start 0.05 s")
+        self.assertNotContains(offline, "private.wav")
         (self.media_root / recording.file.name).write_bytes(wav_bytes(value=400))
         self.assertEqual(self.download(page).status_code, 409)
 
@@ -689,3 +717,63 @@ class GraphHandoffTests(EvidenceViewTestMixin, TestCase):
                 hidden = self.preview(self.selection(rows))
                 self.assertFalse(any(hidden.context["manifest"]["coverage"].values()))
                 self.assertNotContains(hidden, str(item.pk))
+
+    def test_extracted_quote_keeps_its_original_positions_but_no_private_fields(self):
+        self.items[0]["anchors"][0].update(
+            page=3,
+            filename="private-ocr-name",
+            url="https://private.example.test",
+            extraction_ranges=[{"private": "opaque data"}],
+        )
+        publish(self.case, self.inputs, self.items, operation="ocr")
+        prior = AnalysisResult.objects.get(case=self.case, run__operation="ocr")
+        inputs = snapshot_source_references(
+            self.case,
+            [{"kind": "image", "id": self.photo.pk, "result_id": prior.pk}],
+        )
+        (source,) = resolve_snapshots(inputs, self.case)
+        quote = source_item(
+            source,
+            "Identifier candidate",
+            text="LOCAL",
+            anchors=[source.anchor(start=0, end=5)],
+        )
+        rows = publish(self.case, inputs, [quote], operation="entities")
+        page = self.save(self.selection(rows))
+        exported = self.download(page)
+        [link] = json.loads(exported.content)["links"]
+        [part] = link["anchors"][0]["extraction_ranges"]
+        self.assertEqual(
+            part,
+            {
+                "finding_index": 0,
+                "start": 0,
+                "end": 5,
+                "original_anchors": [
+                    {
+                        "page": 3,
+                        "region": [0.26, 0.21, 0.43, 0.53],
+                        "coordinate_space": "original_unoriented_pixels",
+                    }
+                ],
+            },
+        )
+        table = self.download(page, "html")
+        for output in (table, page):
+            self.assertContains(output, "Image region 0.26")
+            self.assertContains(output, "Page 3")
+        for output in (exported, table, page):
+            for private in (
+                "private-ocr-name",
+                "private.example.test",
+                "opaque data",
+                "LOCAL",
+            ):
+                self.assertNotContains(output, private)
+
+        from unittest.mock import patch
+
+        with patch("core.analysis.graph_manifest.MAX_POSITIONS", 2):
+            limited = self.client.get(self.handoff, self.selection(rows))
+        self.assertEqual(limited.status_code, 422)
+        self.assertNotContains(limited, "private-ocr-name", status_code=422)

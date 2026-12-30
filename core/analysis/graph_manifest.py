@@ -21,6 +21,7 @@ from core.parsers import MAX_BYTES, preview_slot
 from core.storage import verify_file_contents
 
 MAX_LINKS = 100
+MAX_POSITIONS = 1000
 MAX_MANIFEST_BYTES = 256 * 1024
 FORMAT = "pandect-graph-v1"
 
@@ -29,7 +30,7 @@ def digest(value):
     return sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def _position(anchor):
+def _coordinates(anchor):
     # Never serialize a raw anchor. It can contain evidence text, filenames or URLs.
     fields = (
         "page",
@@ -53,14 +54,22 @@ def _position(anchor):
             "oriented_image",
         ):
             row["coordinate_space"] = anchor["coordinate_space"]
+    return row
+
+
+def _position(anchor):
+    row = _coordinates(anchor)
     if parts := anchor.get("extraction_ranges"):
-        if len(parts) > 1000:
-            raise AnalysisError("handoff_limit")
         row["extraction_ranges"] = [
             {
                 k: part[k]
                 for k in ("finding_index", "start", "end")
                 if type(part.get(k)) is int
+            }
+            | {
+                "original_anchors": [
+                    _coordinates(original) for original in part["original_anchors"]
+                ]
             }
             for part in parts
         ]
@@ -163,7 +172,13 @@ def checked_findings(case, actor, keys, *, history):
         ):
             if not by_id or run.operation not in OPERATIONS:
                 continue
-            if len(finding.raw_item.get("anchors", [])) > 1000:
+            anchors = finding.raw_item.get("anchors", [])
+            count = len(anchors) + sum(
+                1 + len(part["original_anchors"])
+                for anchor in anchors
+                for part in anchor.get("extraction_ranges", [])
+            )
+            if count > MAX_POSITIONS:
                 raise AnalysisError("handoff_limit")
             # A call attachment or message pins a serialized record as well
             # as any media. Recheck those fields even for whole-record links.

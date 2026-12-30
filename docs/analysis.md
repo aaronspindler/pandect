@@ -213,8 +213,12 @@ finding to an original. It identifies the run, result, finding, method, source
 and original, with the decision at save, AI or derived origin, SHA-256 and
 any attachment, audio digest, extraction or supported position. Positions
 can identify character ranges, pages, image regions, time intervals and
-import rows. Files omit evidence contents, filenames, comments, credentials
-and provider settings.
+import rows. Each `extraction_ranges` entry pairs offsets in the extraction
+with `original_anchors` for the corresponding original page, image region or
+recording interval. An empty list means the original position is unavailable.
+Each finding can have up to 1,000 positions, including extraction ranges
+and their original positions. Files omit evidence contents, filenames,
+comments, credentials and provider settings.
 
 Use **Choose findings for a new version** on the latest version to revise the
 same selection. **Compare versions** follows the idea of
