@@ -1,10 +1,15 @@
 """Read an explicitly opened document through the bounded parser."""
 
+from datetime import datetime
+
 from django import template
 from django.urls import reverse
+from django.utils.timezone import localtime
 
 from core.analysis.errors import AnalysisError
 from core.evidence.citation_navigation import citation_link
+from core.evidence.navigation import reader_location
+from core.important.navigation import return_params
 from document.analysis.presentation import statement_cell
 from document.previews import inspect_document, preview_message
 from image.previews import marked_preview_region
@@ -45,8 +50,15 @@ def document_reader(context, item):
         result["error"] = "Choose a document page from 1 to 100."
         result["page_error"] = True
         return result
+    coordinates = reader_location(request, "document").dict()
+    selected = None
+    if "warc_record" in request.GET:
+        # Invalid or ambiguous links must never substitute a different capture.
+        selected = int(coordinates.pop("warc_record", "0"))
     try:
-        parsed = inspect_document(item, actor_id=request.user.pk, page=number)
+        parsed = inspect_document(
+            item, actor_id=request.user.pk, page=number, warc_record=selected
+        )
     except AnalysisError as error:
         result["error"] = preview_message(error)
         result["page_error"] = error.code == "invalid_document_page"
@@ -56,7 +68,22 @@ def document_reader(context, item):
         }
         return result
     result |= {"preview": parsed, "number": number}
-    if parsed["format"] == "PDF":
+    if parsed["format"] == "WARC":
+        coordinates.pop("document_page", None)
+        coordinates.pop("statement_cell", None)
+        coordinates.update(return_params(request.GET))
+        if not context.get("citation_back_url"):
+            coordinates.pop("source_return", None)
+        result["page_fields"] = coordinates.items()
+        if record := parsed.get("record"):
+            try:
+                result["captured"] = localtime(
+                    datetime.fromisoformat(record["captured"])
+                )
+            except OverflowError:
+                # The display zone would put this date outside years 1–9999.
+                result["captured"] = None
+    elif parsed["format"] == "PDF":
         if address := request.GET.get("statement_cell"):
             cell = statement_cell(context["case"], item, number, address)
             if cell:

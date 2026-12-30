@@ -137,6 +137,82 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
                 self.capture(page, capture, "email-forced")
                 self.assertEqual(remote, [])
 
+    def test_captured_response_selection_is_local_and_keyboard_accessible(self):
+        from document.tests.test_warc import PRIVATE, response
+
+        item = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Ferry office notices",
+            file=ContentFile(
+                response(status=404) + response(b"other-item", number=2),
+                name="ferry.warc",
+            ),
+        )
+        viewer = self.make_user("web-capture-viewer")
+        CaseMembership.objects.create(case=self.case, user=viewer)
+        for engine, javascript in product(self.engines, (True, False)):
+            with (
+                self.subTest(engine=engine, javascript=javascript),
+                self.browser_page(engine, java_script_enabled=javascript) as (
+                    context,
+                    page,
+                ),
+            ):
+                self.authenticate(page, viewer)
+                external = []
+
+                def local_only(route, external=external):
+                    if (
+                        urlsplit(route.request.url).netloc
+                        != urlsplit(self.live_server_url).netloc
+                    ):
+                        external.append(route.request.resource_type)
+                        return route.abort()
+                    return route.continue_()
+
+                context.route("**/*", local_only)
+                page.goto(self.detail_url(item) + "?type=document")
+                selector = page.get_by_role("combobox", name="WARC record")
+                expect(selector).to_have_value("")
+                selector.select_option("2")
+                page.get_by_role("button", name="Open record", exact=True).press(
+                    "Enter"
+                )
+                heading = page.get_by_role(
+                    "heading", name="HTTP 200 · harbour.example.test"
+                )
+                expect(heading).to_be_visible()
+                params = parse_qs(urlsplit(page.url).query)
+                self.assertEqual(params["type"], ["document"])
+                self.assertEqual(params["warc_record"], ["2"])
+                page.reload()
+                expect(selector).to_have_value("2")
+                disclosure = page.get_by_text(
+                    "Record reference and checksums", exact=True
+                )
+                disclosure.press("Enter")
+                expect(disclosure).to_be_focused()
+                expect(
+                    page.locator("#document-preview").get_by_text(item.sha256)
+                ).to_be_visible()
+                for marker in PRIVATE:
+                    self.assertNotIn(marker, page.content())
+                self.assert_viewport_reflow(
+                    page, engine if javascript else f"{engine}-no-js", "warc"
+                )
+                selector.select_option("1")
+                page.get_by_role("button", name="Open record", exact=True).press(
+                    "Enter"
+                )
+                expect(
+                    page.get_by_text(
+                        "The server reported this resource missing", exact=False
+                    )
+                ).to_be_visible()
+                expect(heading).to_have_count(0)
+                self.assertEqual(external, [])
+
     def test_statement_cell_opens_exact_page_and_returns(self):
         source = DocumentEvidence.objects.create(
             case=self.case,

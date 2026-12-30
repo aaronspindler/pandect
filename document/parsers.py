@@ -140,6 +140,19 @@ def _render_page(document, number, *, max_side, max_scale):
 
 
 def parse(operation, content, options):
+    # A raw archive can be printable UTF-8. Never route its headers, bodies
+    # or other captures through general text extraction, even if renamed.
+    archive = options.get("archive")
+    if archive or content.lstrip().removeprefix(b"\xef\xbb\xbf").lstrip().startswith(
+        b"WARC/"
+    ):
+        if operation != "document_preview":
+            return {"status": "unsupported", "reason": "unsupported_document_format"}
+        if archive == "WACZ" or content.startswith(b"PK"):
+            raise ParserFailure("unsupported_wacz")
+        from document.web_archive import inspect_archive
+
+        return inspect_archive(content, options.get("warc_record"))
     if options.get("email") is True:
         from document.email_parser import parse_email
 

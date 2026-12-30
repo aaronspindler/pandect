@@ -8,6 +8,7 @@ from django.urls import reverse
 
 from audio.navigation import audio_reader_params
 from core.evidence.types import CALL_KINDS, KINDS
+from document.web_archive import MAX_RECORDS as MAX_WARC_RECORDS
 from ui.navigation import PASSAGE_PATTERN
 
 
@@ -104,6 +105,7 @@ def reader_location(request, kind):
     params = list_params(request)
     for key, limit in (
         ("document_page", 100),
+        ("warc_record", MAX_WARC_RECORDS),
         ("source_page", 999999999),
         ("message_source_page", 999999999),
         ("findings_page", 999999999),
@@ -114,7 +116,9 @@ def reader_location(request, kind):
         ("attachment_page", 999999999),
     ):
         value = request.GET.get(key, "")
-        if key == "document_page" and kind != "document":
+        if key in {"document_page", "warc_record"} and kind != "document":
+            continue
+        if key == "warc_record" and len(request.GET.getlist(key)) != 1:
             continue
         if (
             len(value) <= 9

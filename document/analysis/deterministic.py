@@ -9,6 +9,7 @@ from core.parsers import read_source, run_parser
 from document.analysis.transactions import add_transactions
 from document.email_parser import is_email_filename
 from document.statement import MAX_LAYOUT_BYTES
+from document.web_archive import archive_format
 
 MAX_EMAIL_MANIFEST_BYTES = 512 * 1024
 
@@ -71,12 +72,17 @@ def native_text(sources, parameters):
         if source.kind != "document" or source.attachment is not None:
             raise AnalysisError("unsupported_input")
         content, checksum = read_source(source)
-        email = is_email_filename(getattr(source.item, "original_filename", ""))
+        name = getattr(source.item, "original_filename", "")
+        email = is_email_filename(name)
         try:
             parsed = run_parser(
                 "document",
                 content,
-                options={"layout_budget": layout_budget, "email": email},
+                options={
+                    "layout_budget": layout_budget,
+                    "email": email,
+                    "archive": archive_format(name),
+                },
             )
         except AnalysisError as error:
             if not email or error.code not in {

@@ -73,6 +73,56 @@ Encrypted or malformed PDFs, invalid pages and exhausted limits offer
 **Download original**. Missing files or integrity failures ask for an
 administrator's storage check.
 
+### Inspect a WARC response
+
+Add an authorized public capture as a **Document** (`.warc` or `.warc.gz`).
+A single response or revisit opens directly. With several, choose a **WARC
+record** and **Open record**. Positions count every record from one, including
+requests. A response can report a missing resource (404 or 410). A capture
+with only requests cannot answer what the server returned. Choose another
+record if the selected HTTP headers are unreadable. If the archive framing
+fails, ask for a complete export and retain both originals.
+
+- Check **Captured** against **Imported**. Capture time uses your display
+  timezone, falling back to the recorded UTC time if conversion falls outside
+  years 1–9999. **HTTP Date** and **HTTP Last-Modified** are server claims.
+  None establishes when someone first published or saw the page. The preview
+  shows the selected status, safe HTTP(S) hostname, recognized dates and media
+  type, length and integrity details.
+  The reader never visits the site, follows redirects or renders the body.
+- Open **Record reference and checksums**. Cite the case document, verified
+  original SHA-256, record number and byte range, capture timestamp and UUID
+  if available. For gzip include the compressed member number and file range.
+  The record range is relative to that expanded member. Byte ranges start at
+  zero and exclude the end. Positions distinguish even repeated IDs.
+- Check the WARC block (HTTP headers and body) separately from the recorded
+  payload. Pandect compares supplied SHA-256 or SHA-1 in Base32 or hex.
+  A match checks those bytes against the supplied value. It cannot authenticate
+  the capture. Investigate mismatches before relying on it. A revisit can omit
+  the earlier body. The reader never retrieves it or verifies a missing,
+  partial, segmented or transfer-encoded payload.
+
+This is an offline subset of [WARC 1.1](https://iipc.github.io/warc-specifications/specifications/warc-format/warc-1.1/)
+and 1.0. Supply complete CRLF-framed records and headers, UTC timestamps and
+`application/http` responses. The limits are 16 MiB each for input and total
+expanded bytes, 32 KiB per header section, 100 records and 100 gzip members.
+Members must contain whole records. Paths in member names are rejected.
+[WACZ packages](https://specs.webrecorder.net/wacz/1.1.1/) stay closed.
+The reader cannot validate their manifests, indexes and referenced bytes.
+
+**Coverage decision.** In a synthetic Ontario ferry notice on 2 January 2025,
+a screenshot lacked the status and resource date. Two records shared a capture
+time. The first reported 404 and the second 200 with a Last-Modified claim of
+31 December 2024 at 21:00 GMT. A requests-only export had no answer and a
+truncated capture could not verify the complete payload. Use this reader for
+that narrow question. Coverage ends with the supplied records. There is no
+collector, lookup fee, API key or provider quota. Allow for private storage,
+local parsing and support for rejected exports. No preview copy is saved.
+Before intake check collection, case access, storage, attribution and reuse
+rights for the **whole file**, including cookies, credentials and unrelated
+records. The original download includes all of them. See [upload
+privacy](evidence.md#investigator-workflow) and [text extraction](analysis-extraction.md#web-archives).
+
 ## Recordings
 
 Audio evidence and call recordings offer native playback without prior analysis.
@@ -167,8 +217,10 @@ continuous timestamps from zero.
 ## Privacy and validation
 
 Every route requires a verified, currently authorized case member. Viewers may
-inspect archived originals. Call playback checks the attachment's exact case and
-parent. Preview and playback requests verify file size and SHA-256 before parsing.
+inspect archived originals. Document previews recheck current access and the
+same original after the read, even on failure. Call playback checks the
+attachment's exact case and parent. Preview and playback requests verify
+file size and SHA-256 before parsing.
 Responses use private/no-store and `nosniff` and omit storage paths.
 The Linux release image requires Landlock ABI 3 or later (Linux 6.2 or newer
 with Landlock enabled) and libseccomp for file decoding. The child can read
@@ -185,7 +237,7 @@ busy, try again shortly or download the authorized original.
 Run focused PostgreSQL integration/parser checks:
 
 ```sh
-uv run --locked --env-file .env python manage.py test --settings=config.tests.settings document.tests.test_previews audio.tests.test_previews document.tests.test_analysis audio.tests.test_analysis audio.tests.test_m4a core.analysis.tests.test_parser_dispatch --noinput
+uv run --locked --env-file .env python manage.py test --settings=config.tests.settings document.tests.test_previews document.tests.test_warc audio.tests.test_previews document.tests.test_analysis audio.tests.test_analysis audio.tests.test_m4a core.analysis.tests.test_parser_dispatch --noinput
 ```
 
 Synthetic fixtures cover revocation, cross-case/foreign attachments, unchanged

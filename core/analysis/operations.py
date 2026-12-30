@@ -211,7 +211,7 @@ OPERATIONS = {
         max_text_characters=LEAD_CHARACTERS,
     ),
     "native_text": Operation(
-        "Extract document text", documents.native_text, ("document",), version="5"
+        "Extract document text", documents.native_text, ("document",), version="6"
     ),
     "document_comparison": Operation(
         "Compare PDF text",

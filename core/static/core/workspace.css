@@ -675,6 +675,7 @@ mark#cited-passage {
 .document-page-controls .actions { gap:.5rem; font-variant-numeric:tabular-nums; }
 .document-page-form { flex:none; max-width:100%; }
 .document-page-form input { flex:none; width:4.25rem; }
+.document-page-form select { width:auto; max-width:100%; }
 .document-page-controls .button { padding-inline:.625rem; gap:.25rem; }
 @container document-reader (width < 40rem) {
   .document-page-controls .button span { display:none; }

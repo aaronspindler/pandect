@@ -8,6 +8,8 @@
     {% if preview.partial %}<p class="notice">{{ preview.coverage }}</p>{% endif %}
     {% include 'document/email_manifest.html' with manifest=preview.email_manifest only %}
     <div class="original-text" tabindex="0" role="region" aria-label="Decoded email text">{{ preview.text }}</div>
+  {% elif preview.format == 'WARC' %}
+    {% include 'document/web_archive.html' with record=preview.record %}
   {% elif preview.format == 'PDF' %}
     <div class="document-page-controls">
     <nav class="actions" aria-label="Document pages">

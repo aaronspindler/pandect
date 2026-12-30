@@ -165,6 +165,16 @@ transcripts of real English handwriting from multiple writers. Measure
 omissions, substitutions, invented text and unflagged gaps by layout,
 including rotated, unreadable, blank and unsupported-script controls.
 
+## Web archives
+
+Use the [offline WARC reader](original-previews.md#inspect-a-warc-response)
+to inspect a selected response. **Extract document text** version 6 excludes
+`.warc`, `.warc.gz` and `.wacz` files and recognizes raw WARC signatures
+before decoding printable text or email. These inputs yield no new text
+passages for analysis, search or export. Document titles and source metadata
+remain available. Review any earlier saved results and indexes separately
+before sharing them. This change preserves processing history.
+
 ## Email extraction
 
 Upload one `.eml` file as a Document. **Extract document text** reads selected

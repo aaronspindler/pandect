@@ -233,6 +233,14 @@ extracts selected headers and body text for search. Add relevant attachments as
 separate evidence when you need to analyze them, with attribution to the email.
 The extracted headers do not create case people or establish a sent time in the
 chronology. See [email extraction](analysis-extraction.md#email-extraction).
+
+For a [captured web response](original-previews.md#inspect-a-warc-response),
+add the complete WARC as a Document. Only supply files every case member may
+download. The preview hides private headers and bodies. The stored original
+includes them. Check the storage destination and upload notice before sending
+any file. If [request activity](request-activity.md) is enabled, installation
+superusers may also have a separate copy after case deletion.
+
 If a person location or vehicle location has no matching case records to choose
 from, the form explains the prerequisite and links to **Add person** or
 **Add vehicle**. People and vehicles from another case never fill those choices.

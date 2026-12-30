@@ -43,7 +43,8 @@ start with [investigation workflows](#investigation-workflows).
 ### Add and inspect evidence
 
 - [Upload files or add a record](evidence.md#investigator-workflow),
-  [review duplicates](evidence.md#duplicate-checks) or
+  [review duplicates](evidence.md#duplicate-checks),
+  [inspect a captured web response](original-previews.md#inspect-a-warc-response) or
   [inspect originals and recordings](original-previews.md).
 - Import messages from [CSV](analysis-communications.md#message-csv-imports),
   [HTML](analysis-communications.md#message-html-imports),

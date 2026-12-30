@@ -260,7 +260,7 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
             reader_fragment = f"attachment-{attachment_id}"
         elif "attachment_page" in reader_params:
             reader_fragment = "call-content-heading"
-    if "document_page" in reader_params:
+    if "document_page" in reader_params or "warc_record" in reader_params:
         reader_fragment = "document-preview"
     if context["info_open"]:
         reader_params["info"] = "1"
@@ -268,7 +268,13 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
     source_url = context.get("citation_reader_url")
     if (
         reader_params.keys()
-        & {"document_page", "source_context", "source_page", "message_source_page"}
+        & {
+            "document_page",
+            "warc_record",
+            "source_context",
+            "source_page",
+            "message_source_page",
+        }
         or (
             kind in CALL_KINDS
             and reader_params.keys() & {"audio_attachment", "attachment_page"}
