@@ -1,4 +1,7 @@
 {% load evidence_links %}
+{% if run.method_version == '2' and item.label != 'Exact byte match' and run.status != 'unsupported' %}
+<p>Method version {{ run.method_version }} uses oriented grayscale previews up to 1,024 pixels. Transparent areas appear on white. The previews use JPEG quality 90. Open either title for the unmarked original.</p>
+{% endif %}
 <div class="analysis-media-pair">
   {% for source in sources %}
   <figure>

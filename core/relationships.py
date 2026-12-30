@@ -12,7 +12,7 @@ from core.analysis.errors import AnalysisError
 from core.models import AnalysisReview, NarrativeRelationship
 
 
-def _passage(case, surface, kind, lookup, start, quote, through):
+def _passage(case, surface, kind, lookup, start, quote, through, *, check_files=True):
     from core.evidence_chat.corpus import body_field, clipped, material, rows
 
     selection = rows(case, surface, kind, False, through=through).filter(**lookup)
@@ -20,41 +20,57 @@ def _passage(case, surface, kind, lookup, start, quote, through):
     if item is None:
         return None
     found = material(
-        case, surface, kind, item, False, start, len(quote), through=through
+        case,
+        surface,
+        kind,
+        item,
+        False,
+        start,
+        len(quote),
+        through=through,
+        check_files=check_files,
     )
     if found and found.text == quote:
         return found
     return None
 
 
+def relationship_passage(case, source, item, *, check_files=True):
+    """Resolve the exact retained extraction or original used by a suggestion."""
+    quote, anchor = item["text"], item["anchors"][0]
+    start = anchor["start"]
+    if source.derived_result_id:
+        ranges = anchor["extraction_ranges"]
+        if len(ranges) != 1:
+            raise AnalysisError("invalid_anchor")
+        loc = ranges[0]
+        surface, kind = "passage", ""
+        lookup = {
+            "result_id": source.derived_result_id,
+            "item_index": loc["finding_index"],
+            "evidence_id": source.item.pk,
+            "attachment_id": getattr(source.attachment, "pk", None),
+        }
+        start = loc["start"]
+    elif source.attachment:
+        surface, kind, lookup = (
+            "attachment",
+            source.kind,
+            {"pk": source.attachment.pk},
+        )
+    else:
+        surface, kind, lookup = "original", source.kind, {"pk": source.item.pk}
+    return _passage(
+        case, surface, kind, lookup, start, quote, None, check_files=check_files
+    ), start
+
+
 def publish_relationships(result, sources):
     sources = {str(source.id): source for source in sources}
     for index, item in enumerate(result.data["items"]):
         source = sources[item["source_ids"][0]]
-        quote, anchor, values = item["text"], item["anchors"][0], item["values"]
-        start = anchor["start"]
-        if source.derived_result_id:
-            ranges = anchor["extraction_ranges"]
-            if len(ranges) != 1:
-                raise AnalysisError("invalid_anchor")
-            loc = ranges[0]
-            surface, kind = "passage", ""
-            lookup = {
-                "result_id": source.derived_result_id,
-                "item_index": loc["finding_index"],
-                "evidence_id": source.item.pk,
-                "attachment_id": getattr(source.attachment, "pk", None),
-            }
-            start = loc["start"]
-        elif source.attachment:
-            surface, kind, lookup = (
-                "attachment",
-                source.kind,
-                {"pk": source.attachment.pk},
-            )
-        else:
-            surface, kind, lookup = "original", source.kind, {"pk": source.item.pk}
-        found = _passage(result.case, surface, kind, lookup, start, quote, None)
+        quote, values = item["text"], item["values"]
+        found, start = relationship_passage(result.case, source, item)
         if not found:
             raise AnalysisError("invalid_anchor")
         key = [

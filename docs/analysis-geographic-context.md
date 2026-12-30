@@ -6,6 +6,9 @@ New eligible observations queue the configured lookup. To select inputs and
 parameters, open **Case overview → Analyze evidence → Look up geographic context**.
 **Group nearby observations** uses local coordinates without a reference service.
 
+The [daylight and station study](event-conditions.md) checks two fictional
+captions offline. Geographic context lookup does not collect weather.
+
 ## From miTrail records to context
 
 The [nine-column Asset Location CSV](vehicle-location-imports.md#supported-columns-and-interpretation)
@@ -69,6 +72,10 @@ endpoint identity, source/version, attribution, retrieval time, requested date a
 supplied dataset timestamp. Results link snapshot and feature IDs to
 observations. Reruns preserve responses and the exact estimates used. Viewer
 downloads verify current case and source access and the checksum.
+
+For a worked comparison of dated shop labels and aerial coverage, see the
+[offline venue study](venue-history.md). It uses synthetic sources and
+leaves the original case workflow unchanged.
 
 ## Operator configuration
 

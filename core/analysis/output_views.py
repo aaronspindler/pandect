@@ -7,15 +7,22 @@ from django.http import Http404, HttpResponse
 from django.views.decorators.http import require_safe
 
 from audio.playback import playback_response
-from cases.permissions import get_case
+from cases.permissions import get_case, get_case_for_verified_user
 from config.access import product_login_required
 from core.analysis.artifacts import MAX_ARTIFACT_BYTES
-from core.analysis.errors import AnalysisError
+from core.analysis.errors import VERIFICATION_STATUS, AnalysisError, error_message
 from core.analysis.passages import unavailable_passage
 from core.analysis.services import case_run
-from core.analysis.source_resolution import resolve_active_inputs
+from core.analysis.source_resolution import (
+    require_active_images,
+    resolve_active_inputs,
+    resolve_review_inputs,
+    verified_reference_sources,
+    verified_result_sources,
+)
 from core.models import AnalysisArtifact, AnalysisResult
 from core.storage import private_file
+from image.comparisons import valid_comparison
 from text.analysis.attributed_sources import verify_saved_membership, writing_scope
 
 
@@ -30,9 +37,27 @@ def download(request, case_id, run_id):
             verify_saved_membership(case, scope, run.inputs, result.pk)
             sources = ()
         else:
-            sources = resolve_active_inputs(run, case, require_current_review=False)
-    except AnalysisError, AnalysisResult.DoesNotExist:
+            sources = resolve_review_inputs(run, case)
+            sources = verified_result_sources(
+                request.user.pk, run, sources, result.data
+            )
+            sources = verified_reference_sources(request.user.pk, run, sources)
+    except (AnalysisError, AnalysisResult.DoesNotExist) as error:
+        code = getattr(error, "code", "")
+        if code in VERIFICATION_STATUS:
+            response = HttpResponse(
+                error_message(code),
+                content_type="text/plain",
+                status=VERIFICATION_STATUS[code],
+            )
+            if response.status_code == 429:
+                response["Retry-After"] = "60"
+            return response
         raise Http404("Result not found.") from None
+    if run.operation in {"image_similarity", "sighting_group"}:
+        get_case_for_verified_user(request.user.pk, case.pk)
+    if run.operation == "image_similarity" and not valid_comparison(run, result):
+        raise Http404("Comparison unavailable.")
     source_map = {source.id: source for source in sources}
     if any(
         unavailable_passage(run.operation, item, source_map)
@@ -86,7 +111,7 @@ def artifact(request, case_id, run_id, artifact_id):
     case = get_case(request.user, case_id)
     run = case_run(case, run_id)
     try:
-        resolve_active_inputs(run, case, require_current_review=False)
+        sources = resolve_active_inputs(run, case, require_current_review=False)
         retained = AnalysisArtifact.objects.get(
             pk=artifact_id, case=case, result__case=case, result__run=run
         )
@@ -99,6 +124,9 @@ def artifact(request, case_id, run_id, artifact_id):
             or retained.kind not in AnalysisArtifact.Kind.values
         ):
             raise Http404("Artifact unavailable.")
+        if run.operation == "plate_ocr":
+            require_active_images(case, sources)
+            get_case_for_verified_user(request.user.pk, case.pk)
     except AnalysisArtifact.DoesNotExist, AnalysisError, OSError:
         raise Http404("Artifact unavailable.") from None
     reference = retained.kind == AnalysisArtifact.Kind.GEOGRAPHIC_REFERENCE

@@ -12,6 +12,7 @@
   {% if focused_finding %}
     <div class="actions analysis-finding-actions">
       {% if has_cited_evidence %}<a class="button button-primary" href="#finding-evidence-{{ item.number }}">View cited evidence</a>{% endif %}
+      {% if differences %}<a class="button button-secondary" href="#differences-heading">View differences ({{ difference_page.paginator.count }})</a>{% endif %}
       {% if important_action_url %}{% include 'core/important/reader_actions.html' %}{% endif %}
     </div>
   {% endif %}
@@ -26,6 +27,7 @@
     <div class="{% if focused_finding %}analysis-finding-lead{% else %}original-text{% endif %} analysis-finding-text{% if item.value_first and item.summary_text == item.text %} analysis-finding-short-value{% endif %}">{% firstof item.text item.weak_ocr_text %}</div>
     {% endif %}
   {% endif %}
+  {% if run.operation == 'travel_history' and item.flight_fields %}{% include 'document/travel.html' %}{% endif %}
   {% if item.words and run.operation == 'transcription' %}
     {% include 'audio/analysis/word_timings.html' with words=item.words only %}
   {% endif %}
@@ -49,7 +51,7 @@
     </section>
     {% endif %}
     {% partial limitations %}
-    {% if run.operation == 'source_dependence' %}{% include 'core/analysis/source_review.html' %}{% endif %}
+    {% if review_form %}{% include 'core/analysis/source_review.html' %}{% endif %}
     {% partial estimate_action %}
     {% partial details %}
   {% else %}

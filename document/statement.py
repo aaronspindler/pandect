@@ -1,4 +1,4 @@
-"""One native statement profile. Only the isolated PDF parser reads page objects."""
+"""Read supported statement and app order layouts only in the isolated parser."""
 
 import json
 from contextlib import closing
@@ -8,10 +8,28 @@ from core.parser_contract import valid_region
 
 TITLE = "Statement activity"
 COLUMNS = ["Line", "Posted", "Authorized", "Reference", "Party", "Kind"]
-UNITS = {"Amount (CAD)": "CAD", "Amount (USD)": "USD"}
+ORDER_TITLE = "App order history"
+ORDER_COLUMNS = ["Line", "Date", "Service period", "Order", "Product", "Event"]
+HEADINGS = {TITLE: COLUMNS, ORDER_TITLE: ORDER_COLUMNS}
+BOOKED = ["Line", "Booked", "Authorized", "Reference", "Vendor", "Kind"]
+UNITS = {"Amount (CAD)": "CAD", "Amount (USD)": "USD", "Net (CAD)": "CAD"}
 MAX_LAYOUT_BYTES = 512 * 1024
 LAYOUT_LIMIT = "Statement layout limit reached. Check the original page."
 UNCLEAR = "Could not verify statement headings or reading order. Check the page."
+
+
+def statement_unit(title, columns, *, booked=True):
+    """Keep each heading set intact, including when checking saved reviews."""
+    labels = [cell["text"] for cell in columns[:-1]]
+    amount = columns[-1]["text"]
+    alternate = booked and title == TITLE and labels == BOOKED
+    if not alternate and labels != HEADINGS.get(title):
+        raise ValueError
+    if amount.split()[:1] != ["Amount"] and not (
+        alternate and amount.split()[:1] == ["Net"]
+    ):
+        raise ValueError
+    return UNITS.get(amount)
 
 
 def _lines(page, text):
@@ -38,8 +56,9 @@ def _lines(page, text):
             matrix = obj.get_matrix()
             literal = obj.extract().strip()
             left, bottom, right, top = obj.get_bounds()
+            # PostgreSQL JSONB drops the sign of zero. Keep replayed regions identical.
             region = [
-                round(n, 6)
+                round(n, 6) or 0.0
                 for n in (
                     left / width,
                     1 - top / height,
@@ -77,11 +96,11 @@ def _lines(page, text):
         yield cells
 
 
-def _statement(lines, next_line):
+def _statement(lines, next_line, booked):
     fields, issues = [], []
     for line in lines:
         label = line[0][1]
-        if len(line) == 1 and label["text"] == TITLE:
+        if len(line) == 1 and label["text"] in HEADINGS:
             break
         if label["text"] not in ("Account:", "Period:") or any(
             field["label"]["text"] == label["text"] for field in fields
@@ -96,12 +115,12 @@ def _statement(lines, next_line):
     else:
         raise ValueError
     positions, columns = zip(*next(lines), strict=True)
-    if [col["text"] for col in columns[:-1]] != COLUMNS:
-        raise ValueError
-    amount = columns[-1]["text"]
-    if amount.split()[0] != "Amount":
-        raise ValueError
-    unit = UNITS.get(amount)
+    title = label["text"]
+    if title == ORDER_TITLE and not any(
+        f["label"]["text"] == "Account:" for f in fields
+    ):
+        issues.append("No store account label on this page.")
+    unit = statement_unit(title, columns, booked=booked)
     if not unit:
         issues.append("Currency unclear on this page. Check the amount heading.")
     rows, footnote = [], None
@@ -129,7 +148,14 @@ def _statement(lines, next_line):
         if next_line is not None and number != next_line:
             issues.append(f"Expected line {next_line} but found line {number}.")
         next_line = number + 1
-        if any(cell is None for i, cell in enumerate(cells) if i != 2):
+        optional = {2}
+        if title == ORDER_TITLE and cells[5]:
+            event = cells[5]["text"]
+            if event == "Installation":
+                optional.add(6)
+            elif event.startswith("Bundle of "):
+                optional.add(4)
+        if any(cell is None for i, cell in enumerate(cells) if i not in optional):
             issues.append(f"Missing fields on line {number}.")
         rows.append(cells)
     if not rows:
@@ -149,8 +175,12 @@ def _statement(lines, next_line):
     }, next_line
 
 
-def add_statement_layout(content, pages, budget):
-    if not any(TITLE in page["text"] and "Amount" in page["text"] for page in pages):
+def add_statement_layout(content, pages, budget, *, booked=True):
+    if not any(
+        ("Amount" in page["text"] and any(title in page["text"] for title in HEADINGS))
+        or (booked and TITLE in page["text"] and "Net" in page["text"])
+        for page in pages
+    ):
         return
     import pypdfium2 as pdfium
 
@@ -165,7 +195,7 @@ def add_statement_layout(content, pages, budget):
                         raise OverflowError
                     with closing(document[page["page"] - 1]) as original:
                         layout, next_line = _statement(
-                            _lines(original, page["text"]), next_line
+                            _lines(original, page["text"]), next_line, booked
                         )
                     layout["parser"] = f"PDFium {pdfium.PDFIUM_INFO}"
                     budget -= len(json.dumps(layout))

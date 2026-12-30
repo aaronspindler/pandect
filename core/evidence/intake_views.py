@@ -163,6 +163,8 @@ def create(request, case_id):
             request, "invalid_type", "Choose a supported evidence type."
         )
     selector = request.GET.get("public_source")
+    if selector == "telegram" and kind != "document":
+        raise Http404
     if selector is not None and kind not in captures.KINDS:
         raise Http404
     hit = captures.lead(case, selector) if selector is not None else None
@@ -184,7 +186,9 @@ def create(request, case_id):
             return error_response(
                 request,
                 "file_too_large",
-                "The file exceeds the configured upload limit.",
+                "Choose a smaller public channel export, up to 512 KiB."
+                if selector == "telegram"
+                else "The file exceeds the configured upload limit.",
                 413,
             )
         if sum(len(request.FILES.getlist(key)) for key in request.FILES) > 1:
@@ -249,6 +253,16 @@ def create(request, case_id):
                 if wants_json(request):
                     return JsonResponse(saved_submission, status=status)
             elif submission.item is not None:
+                if selector == "telegram" and not wants_json(request):
+                    messages.success(
+                        request,
+                        "Export retained. Choose a post to review."
+                        if submission.created
+                        else "This export was already retained.",
+                    )
+                    return redirect(
+                        "core:evidence:telegram", case.pk, submission.item.pk
+                    )
                 if hit and not wants_json(request):
                     messages.success(
                         request,
@@ -310,7 +324,7 @@ def create(request, case_id):
             kind=kind,
             instance=KINDS[kind](case=case, uploaded_by=request.user),
             initial=initial,
-            public_material=selector is not None,
+            public_source=selector,
         )
     context = case_context(case, request.user) | {
         **_intake_navigation(request, case),
@@ -342,6 +356,8 @@ def create(request, case_id):
         )
         context.update(
             public_material=True,
+            telegram_intake=selector == "telegram",
+            audit_enabled=settings.PANDECT_REQUEST_ACTIVITY_ENABLED,
             hit=hit,
             intake_params={**params, "public_source": selector},
             kind_choices=captures.KINDS.items(),

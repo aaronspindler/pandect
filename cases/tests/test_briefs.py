@@ -1,9 +1,13 @@
 """Synthetic case disclosures, concurrency and retained references."""
 
+import csv
+import json
+from io import StringIO
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+from allauth.account.models import EmailAddress
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.template.defaultfilters import filesizeformat
@@ -15,7 +19,9 @@ from cases.models import BriefRevision, CaseMembership
 from cases.transfer_graph import capture
 from cases.transfer_records import GraphError
 from cases.transfer_validation import validated_instances
+from core.analysis.errors import AnalysisError
 from core.case_search.tests.fixtures import CONFIG
+from core.evidence.retention import set_evidence_archive
 from core.parsers import PREVIEW_BUSY_MESSAGE
 from core.templatetags.evidence_links import brief_source_url
 from core.tests.testing import EvidenceViewTestMixin
@@ -131,6 +137,99 @@ class CaseBriefTests(EvidenceViewTestMixin, TestCase):
         first.title = "Overwrite"
         with self.assertRaises(ValidationError):
             first.save()
+
+    def test_exhibit_schedule_matches_the_issued_copy(self):
+        url = self.save(
+            **{
+                "title": "Gate, south",
+                "exhibit-1-include_checksum": "on",
+                "exhibit-2-date": "",
+                "exhibit-2-excerpt": '=1+1, "quoted"\n[withheld]',
+            }
+        )
+        for action in ("csv", "json"):
+            self.assertEqual(self.act(url, action).status_code, 409)
+        self.assertEqual(self.act(url, "issue").status_code, 302)
+        revision = BriefRevision.objects.get()
+        self.save(self.link("brief_edit", revision.pk), title="Private new draft")
+        page = self.client.get(url)
+        for action in ("csv", "json"):
+            response = self.act(
+                url, action, title="Forged", **{"exhibit-2-excerpt": "Replaced"}
+            )
+            self.assertEqual(
+                response["Content-Disposition"],
+                f'attachment; filename="exhibit-schedule-1.{action}"',
+            )
+            self.assertIn("no-store", response["Cache-Control"])
+            self.assertEqual(
+                response.content.decode(), page.context["schedule"][action]
+            )
+            for private in (
+                "Forged",
+                "Replaced",
+                "Private new draft",
+                "Who opened the gate?",
+                "The accounts conflict.",
+                str(revision.pk),
+                str(self.first.pk),
+                "Original café",
+                "editor@example.test",
+            ):
+                self.assertNotContains(response, private)
+        rows = json.loads(page.context["schedule"]["json"])
+        self.assertEqual([row["number"] for row in rows], [1, 2])
+        self.assertEqual(
+            rows[0],
+            {
+                "schema": "pandect.exhibits.v1",
+                "brief_title": "Gate, south",
+                "revision": 1,
+                "cutoff": "2026-10-07",
+                "number": 1,
+                "title": "Exhibit 1",
+                "role": "Supporting material",
+                "date": "2026-10-06",
+                "wording": "Investigator paraphrase",
+                "excerpt": "Entry [name withheld] <gate>",
+                "citation": "Line 1",
+                "source_sha256": self.first.sha256,
+            },
+        )
+        self.assertEqual(rows[1]["date"], "")
+        self.assertEqual(rows[1]["role"], "Contrary material")
+        self.assertEqual(rows[1]["source_sha256"], "")
+        self.assertEqual(rows[1]["excerpt"], '=1+1, "quoted"\n[withheld]')
+        table = list(
+            csv.DictReader(StringIO(page.context["schedule"]["csv"], newline=""))
+        )
+        self.assertEqual(len(table), 2)
+        for source, row in zip(rows, table, strict=True):
+            for key, value in source.items():
+                expected = str(value)
+                if expected.startswith("="):
+                    expected = "Text · " + expected
+                self.assertEqual(row[key], expected)
+
+    def test_schedule_download_requires_current_review_and_access(self):
+        url = self.save()
+        draft = self.client.get(url).context["review"]
+        self.act(url, "issue")
+        ticket = self.client.get(url).context["review"]
+        for action in ("csv", "json"):
+            self.assertEqual(self.act(url, action, review=draft).status_code, 409)
+        self.login("viewer")
+        for action in ("csv", "json"):
+            self.assertEqual(self.act(url, action).status_code, 403)
+        self.login("editor")
+        CaseMembership.objects.filter(
+            case=self.case, user=self.users["editor"]
+        ).delete()
+        for action in ("csv", "json"):
+            self.assertEqual(
+                self.client.post(url, {"action": action, "review": ticket}).status_code,
+                404,
+            )
 
     def test_new_draft_retry_preserves_the_first_version_and_selection_order(self):
         state = self.client.get(self.start).context["state"]
@@ -334,8 +433,7 @@ class CaseBriefTests(EvidenceViewTestMixin, TestCase):
             self.assertIsNone(BriefRevision.objects.get().reviewed_at)
         self.assertEqual(self.act(url, "issue").status_code, 302)
 
-    def test_file_integrity_is_checked_at_preview_issue_and_download(self):
-        original = b"Recorded statement"
+    def file_brief(self, original=b"Recorded statement"):
         document = DocumentEvidence.objects.create(
             case=self.case,
             uploaded_by=self.users["editor"],
@@ -346,7 +444,73 @@ class CaseBriefTests(EvidenceViewTestMixin, TestCase):
             self.index + f"?kind=document&original={document.pk}"
         )
         start = self.link("brief_new") + "?selection=" + selected.context["selection"]
-        url = self.save(start)
+        return self.save(start), document
+
+    def test_preview_rechecks_membership_even_when_storage_times_out(self):
+        url, _ = self.file_brief()
+
+        def revoke(*args, **kwargs):
+            CaseMembership.objects.filter(
+                case=self.case, user=self.users["editor"]
+            ).delete()
+            raise AnalysisError("preview_busy")
+
+        with patch("cases.briefs.verify_file_contents", side_effect=revoke):
+            self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_preview_rechecks_active_sources_after_verifying_storage(self):
+        url, document = self.file_brief()
+
+        def archive(*args, **kwargs):
+            set_evidence_archive(
+                self.users["editor"],
+                self.case.pk,
+                "document",
+                document.pk,
+                archived=True,
+            )
+
+        with patch("cases.briefs.verify_file_contents", side_effect=archive) as verify:
+            page = self.client.get(url)
+        verify.assert_called_once()
+        self.assertNotContains(page, "Disclosure preview")
+        self.assertNotContains(page, "Preview CSV schedule")
+        self.assertContains(page, "Preview and download are blocked")
+
+    def test_issue_and_download_recheck_the_actor_after_file_verification(self):
+        url, _ = self.file_brief()
+        editor = self.users["editor"]
+
+        def deactivate(*args, **kwargs):
+            type(editor).objects.filter(pk=editor.pk).update(is_active=False)
+
+        def unverify(*args, **kwargs):
+            EmailAddress.objects.filter(user=editor).update(verified=False)
+
+        ticket = self.client.get(url).context["review"]
+        with patch("cases.briefs.verify_file_contents", side_effect=deactivate):
+            blocked = self.client.post(url, {"action": "issue", "review": ticket})
+        self.assertEqual(blocked.status_code, 403)
+        self.assertIsNone(BriefRevision.objects.get().reviewed_at)
+        type(editor).objects.filter(pk=editor.pk).update(is_active=True)
+        self.assertEqual(self.act(url, "issue").status_code, 302)
+        ticket = self.client.get(url).context["review"]
+        for action in ("csv", "json", "download"):
+            with (
+                self.subTest(action=action),
+                patch(
+                    "cases.briefs.verify_file_contents", side_effect=unverify
+                ) as verify,
+            ):
+                blocked = self.client.post(url, {"action": action, "review": ticket})
+                verify.assert_called_once()
+                self.assertEqual(blocked.status_code, 403)
+                self.assertNotIn("Content-Disposition", blocked)
+            EmailAddress.objects.filter(user=editor).update(verified=True)
+
+    def test_file_integrity_is_checked_at_preview_issue_and_download(self):
+        original = b"Recorded statement"
+        url, document = self.file_brief(original)
         path = self.media_root / document.file.name
         draft = self.client.get(url)
         self.assertContains(draft, "Disclosure preview")
@@ -368,11 +532,12 @@ class CaseBriefTests(EvidenceViewTestMixin, TestCase):
                     path.unlink()
                 else:
                     path.write_bytes(content)
-                blocked = self.client.post(
-                    url, {"action": "download", "review": ticket}
-                )
-                self.assertContains(blocked, str(document.pk), status_code=409)
-                self.assertNotIn("Content-Disposition", blocked)
+                for action in ("download", "csv", "json"):
+                    blocked = self.client.post(
+                        url, {"action": action, "review": ticket}
+                    )
+                    self.assertContains(blocked, str(document.pk), status_code=409)
+                    self.assertNotIn("Content-Disposition", blocked)
         path.write_bytes(original)
         self.assertIn("Content-Disposition", self.act(url, "download"))
 
@@ -386,10 +551,10 @@ class CaseBriefTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(page, str(self.other.pk))
         self.assertNotContains(page, "Disclosure preview")
         self.assertNotContains(page, "Download reviewed revision")
-        self.assertEqual(
-            self.client.post(url, {"review": review, "action": "download"}).status_code,
-            409,
-        )
+        for action in ("download", "csv", "json"):
+            blocked = self.client.post(url, {"review": review, "action": action})
+            self.assertEqual(blocked.status_code, 409)
+            self.assertNotIn("Content-Disposition", blocked)
         old = self.link("brief_original", current.pk, 2)
         self.assertRedirects(self.client.get(old), url)
         edit = self.link("brief_edit", current.pk)

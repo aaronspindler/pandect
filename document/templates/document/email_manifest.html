@@ -1,11 +1,13 @@
+{% load document_reader %}
 {% if manifest.skipped %}
-  <details class="disclosure">
+  <details class="disclosure"{% if email_part %} open{% endif %}>
     <summary>Skipped email parts ({{ manifest.skipped|length }})</summary>
     <p class="muted">Check the original email for these parts. Their contents were not extracted.</p>
     <ul class="source-list">
       {% for part in manifest.skipped %}
-        <li><strong><bdi>{{ part.filename|default:"No clear file name" }}</bdi></strong><br>
-          Part {{ part.path }} · <bdi>{{ part.type|default:"Type unclear" }}</bdi>{% if part.disposition %} · <bdi>{{ part.disposition }}</bdi>{% endif %}
+        <li{% if email_part == part.path %} id="email-part-{{ part.path }}" tabindex="-1" data-workspace-anchor-focus{% endif %}>
+          <strong><bdi>{{ part.filename|default:"No clear file name"|visible_email_text }}</bdi></strong><br>
+          {% if email_part == part.path %}<strong>Cited part {{ part.path }}</strong>{% else %}Part {{ part.path }}{% endif %} · <bdi>{{ part.type|default:"Type unclear" }}</bdi>{% if part.disposition %} · <bdi>{{ part.disposition }}</bdi>{% endif %}
         </li>
       {% endfor %}
     </ul>
@@ -14,8 +16,8 @@
 <details class="disclosure">
   <summary>Raw email headers</summary>
   <p class="muted">Selected fields as reported in the file. Sender, software and time are unverified.</p>
-  <div class="original-text">{{ manifest.headers }}</div>
+  <div class="original-text">{{ manifest.headers|visible_email_text }}</div>
   {% for part in manifest.skipped %}
-    {% if part.headers %}<strong>Part {{ part.path }}</strong><div class="original-text">{{ part.headers }}</div>{% endif %}
+    {% if part.headers %}<strong>Part {{ part.path }}</strong><div class="original-text">{{ part.headers|visible_email_text }}</div>{% endif %}
   {% endfor %}
 </details>

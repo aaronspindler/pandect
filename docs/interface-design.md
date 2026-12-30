@@ -132,7 +132,9 @@ Vehicle headers place **Add a location** and **Import vehicle locations** beside
   has focus, Up and Down move focus within the page. Enter opens it. The selected
   original takes the page heading, with the collection as a lower-level
   heading. When opening a source from a finding, bring the selected row into
-  view once the split layout is ready. Offer **Show in list** if the record
+  view once the split layout is ready. A direct link can load the reader styles
+  after the list styles. Check the row against the finished pane on a full
+  page load as well as a workspace visit. Offer **Show in list** if the record
   falls outside the current page. When the reader hides the collection, offer
   the same action in the reader and open the list at that row.
   Keep search and structured filters in the URL.
@@ -158,10 +160,17 @@ Vehicle headers place **Add a location** and **Import vehicle locations** beside
   catalogue. **More** holds secondary actions, including archive or restore.
 - Suggest message imports for matching documents. Keep **Other imports**
   available for exports with unexpected names. Selecting a record still
-  requires reviewing its contents before publication.
+  requires reviewing its contents before publication. On active CSVs, **More**
+  also offers [travel manifest review](evidence.md#travel-manifest-csv).
+  Show the published review link beside the original for every case member.
+  Use native disclosures for source cells and in-page links to step between
+  adjacent rows without discarding choices.
 - Keep canonical readers and source downloads usable without JavaScript.
   Preview failure leaves metadata and download recovery available. See
   [original previews](original-previews.md) for format and page navigation.
+  For a [bank CSV](original-previews.md#supplied-bank-csv), open the masked
+  rows first. Keep the source field, return link and held rows reachable by
+  keyboard. Offer an explicit way to read the unmasked text.
 
 Archiving keeps the selected reader open with the **Archived** label and
 **Restore**, while removing the record from ordinary case work. Evidence
@@ -178,6 +187,13 @@ Changing the source list preserves exhibit edits for unchanged records.
 Review the current preview before download. Findings, notes and generated
 answers stay outside this selection.
 
+From an issued brief, **Reconstruct review** opens a focused private
+reader. Keep the issue instant, coverage date and reported event dates
+distinct. Leave live suggestions and activity counts out of this reader.
+The separate [comparison](evidence.md#reconstruct-a-review) aligns citations
+by original, labels each revision when stacked on a phone and links back to
+the selected exhibit after checking the source.
+
 ## Conversation reading
 
 The **All channels** pair view includes direct Instagram messages in the count,
@@ -191,6 +207,12 @@ screenshots. Show a wrapping sender and time line above each
 selectable message preview. Preserve whitespace and link longer messages to
 their full originals. Use the display timezone for date separators and retain
 the reported calendar date when an original supplies a date alone.
+
+The [SMS estimator](evidence.md#estimate-sms-cost) is a separate local
+tool for owners and editors. Keep the written message beside the final
+wording and the segment count. On narrow screens show the current total
+above the inputs. Keep all draft fields out of requests. Without scripts
+show the limits and manual steps.
 
 In a conversation between two people, give owners and editors **Add voice note**.
 Let them confirm the sender and recipient, supply the original audio file, and
@@ -297,6 +319,14 @@ Choose [**Compare two images**](analysis-extraction.md#comparing-two-images)
 from the gallery or from **Analyze evidence** in the reader to review an exact
 byte match or possible visual reuse with both originals side by side.
 
+Open [**Saved comparisons**](analysis-extraction.md#review-a-saved-image-pair)
+beside the original to find a previous pair. Follow an image title to inspect
+the unmarked source. **Back to comparison** and **Back to saved comparisons**
+return to the selected region pair and list entry. **Back to images** then
+restores the filtered page and thumbnail. Typing a new filter beside an open
+list updates its return links. The links also work from the keyboard with
+scripts disabled.
+
 ## Case overview, Processing, and additional analysis
 
 ### Case overview and chat
@@ -327,6 +357,16 @@ a finding is selected. Show the source reader beside the graph on wide screens
 and below it on narrow screens. **Back to graph** restores focus to the exact
 citation. Closing the preview returns to the finding in the compact graph.
 Keep graph controls and selection usable without scripts or color.
+Refresh counts and links together. Offer **Show updated results** before
+reordering populated branches or interrupting a review. Keep the open group,
+scroll position and focused original when it survives. If it disappears,
+announce the change and return focus from the removed content to the
+current graph tab.
+
+For [graph handoffs](analysis.md#graph-handoffs), keep the review filter,
+shared count and held count beside the table. Expose the exact manifest
+before saving or downloading. Separate coverage changes from links,
+citations and decisions.
 
 Start an available chat with an editable question box and three example questions
 for finding passages, ordering events and comparing accounts. Selecting an
@@ -423,6 +463,11 @@ visible and put tuning under **Options**. Explain unavailable sources beside
 their selection and link
 preparation where applicable. All actions have ordinary form fallbacks.
 
+[Reference checks](analysis-extraction.md#check-email-references) link the
+literal header, report page or inventory row and return to the gap. Keep
+IPED assignments beside their originals, require inventory confirmation
+and offer a fresh email selection from a focused gap or a complete result.
+
 Use explicit quotation selection for **Compare a claim**. **Compare plans with
 locations** initially checks an eligible focused source and respects later
 changes. It uses separate statement and observation pickers, quotes in context,
@@ -488,10 +533,23 @@ both. See
 
 ## Collaboration and request behavior
 
+[Follow-ups](cases.md#follow-ups) under Case records show the assignee, due
+date and current state. Keep the initial citations separate from proposed
+completion evidence. Return focus to the cited row and preserve earlier
+resolutions on reopening. Show unsaved changes separately from the current
+assignment if a colleague updates it during review. Earlier resolutions
+are read-only. Viewers can inspect sources and history.
+Only show resolution controls for an active assignment.
+
 Invitation and membership screens name the person, role, state, and recovery
 action. Keep acceptance after verification and show account-switching recovery
 when the email differs. Save role changes explicitly and confirm removals by name.
 See [cases](cases.md#invitations).
+
+[Case digests](cases.md#weekly-case-digests) keep the owner's offer separate
+from the recipient's choice. Show the period, cutoff and delivery time above
+source links. Distinguish skipped entries, current source availability, pending
+case work and delivery recovery. Place reviewed brief links after the changes.
 
 Private requests require current server-side access. Inaccessible objects use
 generic not-found responses. Prohibited writes use permission-denied responses.

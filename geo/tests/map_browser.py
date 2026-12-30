@@ -1905,6 +1905,12 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
                     ):
                         page.set_viewport_size({"width": width, "height": height})
                         expect(comparison.get_by_text("43.64, -79.39")).to_be_visible()
+                        expect(
+                            comparison.get_by_text("Civic address", exact=True)
+                        ).to_be_visible()
+                        expect(
+                            comparison.get_by_text("Building or access estimate")
+                        ).to_be_visible()
                         expect(comparison.get_by_text("84.5 m")).to_be_visible()
                         expect(
                             comparison.get_by_text("Register location record")
@@ -1913,6 +1919,16 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
                             page.evaluate("document.documentElement.scrollWidth"), width
                         )
                         self.capture(page, engine, f"address-check-{width}x{height}")
+                        page.emulate_media(color_scheme="dark")
+                        self.capture(
+                            page, engine, f"address-check-dark-{width}x{height}"
+                        )
+                        page.emulate_media(color_scheme="light")
+                    page.evaluate("document.documentElement.style.fontSize = '200%'")
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), 320
+                    )
+                    page.evaluate("document.documentElement.style.fontSize = ''")
                     page.emulate_media(color_scheme="dark")
                     self.capture(page, engine, "address-check-dark")
                     if engine == "chromium":

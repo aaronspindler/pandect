@@ -6,8 +6,10 @@ from itertools import batched
 
 from django.core.exceptions import ValidationError
 from django.db.models import Q
+from django.db.models.fields.json import KeyTextTransform
 from django.http import Http404
 
+from cases.permissions import get_case_for_verified_user
 from core.analysis.batch_progress import preparation_error_code
 from core.analysis.dependencies import validate_references
 from core.analysis.errors import AnalysisError
@@ -20,7 +22,39 @@ from core.evidence.source_clocks import message_event_clock
 from core.evidence.types import CALL_KINDS, KINDS
 from core.models import AnalysisResult
 from core.storage import original_exists, private_file
+from document.analysis import attachments, bagit, droid, references, travel
 from phone.models import CallEvidenceAttachment
+
+
+def _with_extraction_digest(results):
+    # Preserve item order, source anchors and exact text, even on metadata reads.
+    return results.alias(extraction_items=KeyTextTransform("items", "data")).annotate(
+        extraction_sha256=text_sha256("extraction_items")
+    )
+
+
+def pin_extractions(case, inputs, key):
+    versions = [entry["result_id"] for entry in inputs if entry.get("result_id")]
+    if not versions:
+        return
+    results = AnalysisResult.objects.filter(case=case, run__case=case, pk__in=versions)
+    digests = {
+        str(pk): digest
+        for pk, digest in _with_extraction_digest(results).values_list(
+            "pk", "extraction_sha256"
+        )
+    }
+    for entry in inputs:
+        if entry.get("result_id"):
+            entry[key] = digests.get(entry["result_id"])
+
+
+REVIEW_CHECKS = dict.fromkeys(references.OPERATIONS, references.verify_originals) | {
+    "email_attachments": attachments.verify_originals,
+    "bagit_receipt": bagit.verify_originals,
+    "droid_report": droid.verify_originals,
+    "travel_history": travel.verify_originals,
+}
 
 
 class SourceResolutionCache:
@@ -143,6 +177,11 @@ class SourceResolutionCache:
             raise Http404("Source not found.")
         return item, attachment
 
+    def remember_verified_file(self, record):
+        """Remember only the exact storage key, never the earlier database row."""
+        original = private_file(record, self.case.pk)
+        self.file_availability[id(original.storage), original.name] = True
+
     def require_file(self, record, *, check_storage=True):
         if not getattr(record, "file", None):
             return
@@ -216,14 +255,54 @@ def resolve_inputs(
             if run._state.adding:
                 raise
             raise AnalysisError(preparation_error_code(error)) from error
+    digest_key = None
+    if run.operation == "recording_comparison":
+        digest_key = "transcript_sha256"
+    elif run.operation == "source_dependence" and run.method_version != "1":
+        digest_key = "extraction_sha256"
     sources = resolve_snapshots(
         run.inputs,
         case,
         run_id=run.pk,
         require_current_review=require_current_review,
         cache=cache,
-        check_transcripts=run.operation == "recording_comparison",
+        digest_key=digest_key,
     )
+    if (
+        cache.active_only
+        and cache.check_files
+        and run.operation in {"image_similarity", "sighting_group"}
+    ):
+        require_active_images(case, sources)
+    if run.operation in references.OPERATIONS and cache.with_content:
+        try:
+            references.validate_selection(run.operation, sources, run.parameters)
+        except ValidationError as error:
+            if run._state.adding:
+                raise
+            raise AnalysisError(preparation_error_code(error)) from error
+    if run.operation == "travel_history" and cache.with_content:
+        try:
+            travel.validate_selection(sources)
+        except ValidationError as error:
+            if run._state.adding:
+                raise
+            raise AnalysisError(preparation_error_code(error)) from error
+    if run.operation == "email_attachments" and cache.with_content:
+        try:
+            attachments.selected_files(sources)
+        except ValidationError as error:
+            if run._state.adding:
+                raise
+            raise AnalysisError(preparation_error_code(error)) from error
+    if run.operation == "event_notices":
+        from socialmedia.event_notices import notice_capture
+
+        for entry in run.inputs:
+            if not entry.get("notice_capture") or entry[
+                "notice_capture"
+            ] != notice_capture(case, entry["evidence_id"]):
+                raise AnalysisError("source_changed")
     if run.operation == "document_comparison" and cache.with_content:
         from document.analysis.comparison import validate_selection
 
@@ -233,8 +312,20 @@ def resolve_inputs(
             if run._state.adding:
                 raise
             raise AnalysisError(preparation_error_code(error)) from error
+    if run.operation == "bagit_receipt" and cache.with_content:
+        if problem := bagit.delivery_problem(sources[0].item):
+            if run._state.adding:
+                raise ValidationError(problem)
+            raise AnalysisError("unsupported_bagit_delivery")
     if run.operation == "content_events" and cache.with_content:
         _check_claim_extractions(case, sources, cache.prior_results)
+    if run.operation == "droid_report" and cache.with_content:
+        try:
+            droid.selected_files(sources)
+        except ValidationError as error:
+            if run._state.adding:
+                raise
+            raise AnalysisError(preparation_error_code(error)) from error
     if run.operation in PAIR_MESSAGE_OPERATIONS and any(
         source.kind == "text-message" and source.item.recipient_id is None
         for source in sources
@@ -251,7 +342,7 @@ def resolve_inputs(
         from phone.saved_summary_ranges import checked_session_range
 
         checked_session_range(case, run, sources)
-    if run.operation == "claim_comparison" and any(
+    if run.operation in {"claim_comparison", *REVIEW_CHECKS} and any(
         source.item.is_archived for source in sources
     ):
         raise AnalysisError("source_archived")
@@ -268,6 +359,24 @@ def resolve_inputs(
     return sources
 
 
+def require_active_images(case, sources):
+    """Recheck current image rows after potentially slow storage reads."""
+    expected = {
+        s.item.pk: (s.item.sha256, s.item.file.name)
+        for s in sources
+        if s.kind == "image"
+    }
+    if not expected:
+        return
+    images = scoped_evidence(case, "image").filter(pk__in=expected, is_archived=False)
+    current = {
+        pk: (checksum, name)
+        for pk, checksum, name in images.values_list("pk", "sha256", "file")
+    }
+    if current != expected:
+        raise AnalysisError("source_changed")
+
+
 def resolve_active_inputs(
     run, case, *, require_current_review=True, material_checked=False
 ):
@@ -278,6 +387,51 @@ def resolve_active_inputs(
         cache=SourceResolutionCache(case, active_only=True),
         material_checked=material_checked,
     )
+
+
+def verified_result_sources(actor_id, run, sources, data):
+    """A preview wait and checksum pass can outlive access to a saved report."""
+    if run.operation != "native_text":
+        return sources
+    from document.analysis.transactions import has_order_history, verify_order_originals
+
+    if not has_order_history(data.get("items", ())):
+        return sources
+    try:
+        verify_order_originals(sources, data, actor_id=actor_id)
+    finally:
+        # Even a failed check may lead to a case page with recovery guidance.
+        case = get_case_for_verified_user(actor_id, run.case_id)
+    # Recheck active IDs and checksums without a second round-trip to storage.
+    return resolve_inputs(
+        run,
+        case,
+        require_current_review=False,
+        cache=SourceResolutionCache(case, active_only=True, check_files=False),
+    )
+
+
+def resolve_review_inputs(run, case):
+    """Reference checks open the files under a shared budget, without a probe."""
+    if run.operation not in REVIEW_CHECKS:
+        return resolve_active_inputs(run, case, require_current_review=False)
+    return resolve_inputs(
+        run,
+        case,
+        cache=SourceResolutionCache(case, active_only=True, check_files=False),
+    )
+
+
+def verified_reference_sources(actor_id, run, sources):
+    """Check the originals once per interactive report, outside the case lock."""
+    if run.operation not in REVIEW_CHECKS:
+        return sources
+    try:
+        REVIEW_CHECKS[run.operation](sources, actor_id=actor_id)
+    finally:
+        # A failed read can still return a page with recovery guidance.
+        case = get_case_for_verified_user(actor_id, run.case_id)
+    return resolve_review_inputs(run, case)
 
 
 def resolve_processing_inputs(run, case, *, material_checked=False, cache=None):
@@ -303,7 +457,7 @@ def resolve_snapshots(
     run_id=None,
     require_current_review=True,
     cache=None,
-    check_transcripts=False,
+    digest_key=None,
 ):
     """Resolve exact retained references without constructing a fictitious run."""
     sources = []
@@ -391,17 +545,15 @@ def resolve_snapshots(
         if selected.get("result_id"):
             result_id = selected["result_id"]
             if result_id not in prior_results or (
-                check_transcripts
-                and not hasattr(prior_results[result_id], "transcript_sha256")
+                digest_key
+                and not hasattr(prior_results[result_id], "extraction_sha256")
             ):
                 try:
                     results = AnalysisResult.objects.select_related("run").defer(
                         "provenance", *(["data"] if not cache.with_content else [])
                     )
-                    if check_transcripts:
-                        from audio.analysis.recordings import with_transcript_digest
-
-                        results = with_transcript_digest(results)
+                    if digest_key:
+                        results = _with_extraction_digest(results)
                     prior = results.get(
                         pk=result_id,
                         case=case,
@@ -429,9 +581,9 @@ def resolve_snapshots(
                     raise AnalysisError("source_unavailable") from None
                 prior_results[result_id] = prior
             prior = prior_results[result_id]
-            if check_transcripts and (
-                not prior.transcript_sha256
-                or prior.transcript_sha256 != selected.get("transcript_sha256")
+            if digest_key and (
+                not prior.extraction_sha256
+                or prior.extraction_sha256 != selected.get(digest_key)
             ):
                 raise AnalysisError("source_changed")
             if prior.run.pk == run_id:

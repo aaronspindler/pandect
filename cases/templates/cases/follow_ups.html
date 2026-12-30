@@ -1,0 +1,33 @@
+{% extends 'ui/base.html' %}
+{% block title %}Follow-ups · {{ case.name }}{% endblock %}
+{% block content %}
+<div class="page-content">
+  <a class="back-link" href="{% url 'core:analysis:index' case.pk %}">Back to Case overview</a>
+  <header class="page-header"><h1>Follow-ups</h1>
+    {% if can_edit %}<a class="button button-primary" href="{% url 'cases:follow_up_sources' case.pk %}">New follow-up</a>{% endif %}
+  </header>
+  <div class="section-header">
+    <nav class="actions" aria-label="Follow-up status">
+      <a class="button {% if status == 'open' %}button-primary{% else %}button-secondary{% endif %}" href="{% url 'cases:follow_ups' case.pk %}"{% if status == 'open' %} aria-current="page"{% endif %}>Open</a>
+      <a class="button {% if status == 'overdue' %}button-primary{% else %}button-secondary{% endif %}" href="?status=overdue"{% if status == 'overdue' %} aria-current="page"{% endif %}>Overdue</a>
+      <a class="button {% if status == 'resolved' %}button-primary{% else %}button-secondary{% endif %}" href="?status=resolved"{% if status == 'resolved' %} aria-current="page"{% endif %}>Resolved</a>
+    </nav>
+  </div>
+  <h2>{{ status|capfirst }} follow-ups ({{ page.paginator.count }})</h2>
+  {% if status != 'resolved' %}<p class="muted">Today is {{ today|date:"j M Y" }} in {{ case.reporting_timezone|default:"UTC" }}.</p>{% endif %}
+  <ul class="record-list">
+    {% for row in page %}
+    <li class="record-row">
+      <div>
+        <a class="record-link" href="{% url 'cases:follow_up' case.pk row.task_id %}"><strong>{{ row.task.question }}</strong></a>
+        <small class="muted">{{ row.task.get_gap_display }} · {{ row.task_id|stringformat:"s"|slice:":8" }}</small>
+      </div>
+      {% include 'cases/follow_up_status.html' %}
+    </li>
+    {% empty %}
+    <li>No {{ status }} follow-ups.{% if can_edit and status == 'open' %} Choose the evidence for a gap or start from a saved finding.{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% include 'ui/components/pagination.html' with page=page label='Follow-ups' query=request.GET only %}
+</div>
+{% endblock %}

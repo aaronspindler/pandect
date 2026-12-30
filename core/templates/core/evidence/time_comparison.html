@@ -1,0 +1,90 @@
+{% extends 'ui/base.html' %}
+{% load static chronology_times history_actors %}
+{% block title %}Time comparison · {{ case }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'core/daily-chronology.css' %}">{% endblock %}
+{% block content %}
+<div class="page-content chronology-view time-review">
+  <a class="back-link" href="{% url 'core:evidence:time_comparisons' case.pk %}">Saved comparisons</a>
+  <header class="page-header">
+    <h1>{% if revision %}Review times{% else %}Time comparison{% endif %}</h1>
+    {% if not revision and not unavailable and not busy %}<a class="button button-secondary" href="?download=1" download>Download comparison</a>{% endif %}
+  </header>
+  {% if not revision and not busy %}
+    <p>{{ comparison.reviewed_by|history_name:case }} · Saved {{ comparison.created_at|date:'j M Y, H:i:s T' }} · Version {{ comparison.version }}</p>
+  {% endif %}
+  {% if busy %}
+    <p class="notice" role="alert">{{ busy }}</p>
+  {% elif unavailable %}
+    <p class="notice">A source or trip generation changed or is unavailable. The comparison and download are withheld.</p>
+    <p>Comparison {{ comparison.pk }}</p>
+    <p>One call, one trip observation and {{ comparison.rows|length }} statement line{{ comparison.rows|length|pluralize }} · {{ comparison.window_minutes }} minute{{ comparison.window_minutes|pluralize }} · {{ comparison.timezone }}</p>
+  {% else %}
+    {% if conflict %}<p class="notice" role="alert">The selection changed. Check these readings before saving.</p>{% endif %}
+    <p><strong>{{ elapsed }} apart</strong> · {% if within %}1 pair within{% else %}0 pairs within{% endif %} {{ comparison.window_minutes }} minute{{ comparison.window_minutes|pluralize }} · {{ display_timezone }}</p>
+    {% if tie %}<p class="notice">Equal recorded times leave the order unknown.</p>{% endif %}
+    {% if coverage.unpublished_call_rows %}<p class="notice">Partial telephone import · {{ coverage.unpublished_call_rows }} row{{ coverage.unpublished_call_rows|pluralize }} held or skipped.</p>{% endif %}
+    {% if coverage.invalid_vehicle_rows %}<p class="notice">Partial vehicle import · {{ coverage.invalid_vehicle_rows }} invalid row{{ coverage.invalid_vehicle_rows|pluralize }}.</p>{% endif %}
+    {% if comparison.result.run.status == 'partial' %}<p class="notice">Partial statement extraction. Other lines may be missing.</p>{% endif %}
+    <nav class="actions" aria-label="Review steps">
+      {% if step > 1 %}<a class="button button-secondary" href="{% querystring step=step|add:'-1' %}#review-position">Previous source</a>{% endif %}
+      <strong id="review-position" tabindex="-1" data-workspace-anchor-focus>{{ step }} of {{ total }} · {{ current.step_label }}</strong>
+      {% if step < total %}<a class="button button-secondary" href="{% querystring step=step|add:'1' %}#review-position">Next source</a>{% endif %}
+      <a class="button button-primary" href="{{ current.url }}">Open selected source</a>
+    </nav>
+    <section aria-label="Recorded times">
+      <ol class="day-timeline">
+      {% for row in timed %}
+        <li class="day-row"{% if row.number == step %} aria-current="step"{% endif %}>
+          <div class="day-time">{% timeline_time row.event_at display_timezone %}</div>
+          <div class="day-entry">
+            <div class="day-entry-heading"><a id="comparison-source-{{ row.number }}" data-workspace-anchor-focus href="{{ row.url }}">{{ row.clock_label }} · {{ row.title }}</a></div>
+            {% if row.kind == 'vehicle-location' %}
+              <p>{{ comparison.member.trip.vehicle }} · Trip {{ comparison.member.trip.ordinal }} · {{ comparison.member.trip.source_count }} observations · Largest sampling gap {{ gap }}</p>
+              <p>Movement between samples is unknown.</p>
+            {% elif row.duration == None %}<p>Call end unknown.</p>{% endif %}
+            {% include 'core/evidence/_recorded_clock.html' %}
+          </div>
+        </li>
+      {% endfor %}
+      </ol>
+    </section>
+    <section aria-labelledby="statement-lines" class="chronology-results">
+      <h2 id="statement-lines">Statement dates</h2>
+      <p>Shown in statement order. No time of day or elapsed time is available. Related lines can describe the same purchase.</p>
+      <ul class="record-list">
+        {% for row in dated %}
+          {% with entry=row.entry %}
+          <li class="record-row"{% if row.number == step %} aria-current="step"{% endif %}><div>
+            <a class="record-link" id="comparison-source-{{ row.number }}" data-workspace-anchor-focus href="{{ row.url }}">{{ row.title }} · Page {{ entry.page }}, line {{ entry.line }}</a>
+            <p><strong>{{ entry.kind }}</strong> · {{ entry.reference|default:"Unknown reference" }} · {{ entry.party|default:"Unknown party" }} · {{ entry.amount|default:"Amount unclear" }} {{ entry.currency|default:"Currency unknown" }}</p>
+            <p>Authorization {{ entry.authorized|default:"unknown" }} · Posting {{ entry.posted|default:"unknown" }}</p>
+            {% if entry.kind == "Recurring charge" %}<p>Charge dates cannot establish app use.</p>{% endif %}
+            {% if entry.duplicate_document %}<p class="notice">Possible copy of a statement in this extraction.</p>{% endif %}
+            {% for issue in entry.layout_issues %}<p class="notice">{{ issue }}</p>{% endfor %}
+            {% for issue in entry.issues %}<p class="notice">{{ issue }}</p>{% endfor %}
+            {% for reason in entry.comparisons %}<p>{{ reason }}</p>{% endfor %}
+          </div></li>
+          {% endwith %}
+        {% endfor %}
+      </ul>
+    </section>
+    <details class="disclosure">
+      <summary>Sources and method</summary>
+      <p>The window compares the reported call start with the observation, including both endpoints. Proximity alone establishes neither cause nor who was present.</p>
+      <p>Trip generation {{ comparison.member.trip.generation_id }} · Method {{ comparison.member.trip.generation.method_version }} · Sample {{ comparison.member.ordinal }}</p>
+      <p>Extraction {{ comparison.result.run_id }} · Method {{ comparison.result.run.method_version }} · Transaction review {{ dated.0.entry.version }}</p>
+    </details>
+    {% if revision %}
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="revision" value="{{ revision }}">
+        <div class="form-actions">
+          <button class="button button-primary" type="submit">Save comparison</button>
+          <a class="button button-secondary" href="{% querystring member=None step=None %}">Change observation</a>
+          <a class="button button-secondary" href="{% url 'core:evidence:time_comparisons' case.pk %}">Cancel</a>
+        </div>
+      </form>
+    {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

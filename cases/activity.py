@@ -30,10 +30,8 @@ def stream_unavailable(request, case_id):
     return HttpResponse(status=204)
 
 
-@product_login_required
-@require_safe
-def status(request, case_id):
-    case, role = get_case_with_role(request.user, case_id)
+def work_status(case, *, editor_id=None):
+    """Shared work, plus an editor's private imports only on their own screen."""
     counts = status_counts(
         AnalysisRun.objects.filter(case=case, status__in=ACTIVE_RUNS)
     )
@@ -48,12 +46,12 @@ def status(request, case_id):
             | Exists(case_scans(case).filter(effective_status__in=ACTIVE_SCAN_STATUSES))
             | Exists(active_daily(case))
         )
-        if role in ("owner", "editor"):
+        if editor_id is not None:
             pending |= Exists(
                 InstagramReview.objects.filter(
                     ~interrupted_publications(),
                     case=case,
-                    requested_by=request.user,
+                    requested_by_id=editor_id,
                     state=InstagramReview.State.QUEUED,
                 )
             )
@@ -67,12 +65,27 @@ def status(request, case_id):
                 )
             )
         active = Case.objects.filter(pending, pk=case.pk).exists()
-    snapshot = {
-        "role": role,
+    return {
         "queued": counts.get("queued", 0),
         "running": counts.get("running", 0),
         "active": active,
-        "versions": case.activity.versions(),
+    }
+
+
+@product_login_required
+@require_safe
+def status(request, case_id):
+    case, role = get_case_with_role(request.user, case_id)
+    if request.GET.get("access") == "1":
+        # A historical reader needs revocation checks without today's case activity.
+        return JsonResponse(
+            {"role": role, "versions": {}},
+            headers={"Cache-Control": "private, no-store"},
+        )
+    editor_id = request.user.pk if role in ("owner", "editor") else None
+    snapshot = work_status(case, editor_id=editor_id) | {
+        "role": role,
+        "versions": case.activity.live_versions(),
     }
     if chat := request.GET.get("chat"):
         try:

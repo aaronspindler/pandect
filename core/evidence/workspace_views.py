@@ -10,7 +10,7 @@ from django.views.decorators.http import (
 )
 from django.views.decorators.vary import vary_on_headers
 
-from cases.permissions import case_context, get_case
+from cases.permissions import case_context, get_case, get_case_for_verified_user
 from config.access import product_login_required
 from core.analysis.catalogue import cited_original_range
 from core.analysis.errors import AnalysisError
@@ -19,6 +19,7 @@ from core.evidence.citation_navigation import citation_navigation_context
 from core.evidence.collection import collection_context, original_page
 from core.evidence.form_registry import TYPE_FIELDS
 from core.evidence.navigation import list_params, query_suffix, reader_location
+from core.evidence.packet import available_originals, packet_sources
 from core.evidence.queries import evidence_counts_by_type, get_evidence
 from core.evidence.responses import (
     file_download,
@@ -36,6 +37,7 @@ from core.important.navigation import return_params
 from core.important.reader import reader_context as important_reader_context
 from core.parsers import PREVIEW_BUSY_MESSAGE
 from geo.models import VehicleLocationImport
+from image.comparisons import saved_comparisons
 from image.previews import image_preview
 from image.reader import image_metadata_panel
 from people.choices import record_labels
@@ -105,6 +107,21 @@ def evidence_list(request, case_id):
 @vary_on_headers("X-Pandect-Form")
 def detail(request, case_id, kind, evidence_id):
     case = get_case(request.user, case_id)
+    if "cited_version" in request.GET:
+        if kind not in KIND_LABELS:
+            raise Http404
+        version = request.GET["cited_version"]
+        refs = {f"{kind}:{evidence_id}": version}
+        available = len(version) == 64 and available_originals(case, refs)
+        case = get_case_for_verified_user(request.user.pk, case.pk)
+        if not available or not packet_sources(case, refs, active_only=True):
+            if origin := citation_navigation_context(request).get("citation_back_url"):
+                return redirect(origin)
+            return HttpResponse(
+                "This cited version is unavailable. Review the selected sources.",
+                status=409,
+                content_type="text/plain",
+            )
     item = get_evidence(
         case,
         kind,
@@ -162,7 +179,7 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         context["filter_query"] = coordinates
         fragment = (
             "cited-passage"
-            if {"passage", "cited_finding"} & coordinates.keys()
+            if {"passage", "cited_finding", "travel_field"} & coordinates.keys()
             else None
         )
         context["filter_url"] = reverse(
@@ -251,24 +268,35 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         return render_record(request, "core/evidence/workspace.html", context)
     if kind == "image" and not context.get("marked_message_preview"):
         context["image_metadata"] = image_metadata_panel(item)
+        context.update(saved_comparisons(case, item, request.GET))
     context["edit_suffix"] = "?" + reader_params.urlencode() if reader_params else ""
     reader_fragment = "evidence-reader"
-    if "passage" in reader_params or "cited_finding" in reader_params:
+    if {"passage", "cited_finding", "travel_field"} & reader_params.keys():
         reader_fragment = "cited-passage"
     elif kind in CALL_KINDS:
         if attachment_id := reader_params.get("audio_attachment"):
             reader_fragment = f"attachment-{attachment_id}"
         elif "attachment_page" in reader_params:
             reader_fragment = "call-content-heading"
-    if "document_page" in reader_params:
+    if reader_params.keys() & {"document_page", "calendar_from", "warc_record"}:
         reader_fragment = "document-preview"
+    if "reference_line" in reader_params:
+        reader_fragment = "reference-line"
     if context["info_open"]:
         reader_params["info"] = "1"
     context.update(citation_navigation_context(request))
     source_url = context.get("citation_reader_url")
     if (
         reader_params.keys()
-        & {"document_page", "source_context", "source_page", "message_source_page"}
+        & {
+            "document_page",
+            "calendar_from",
+            "reference_line",
+            "warc_record",
+            "source_context",
+            "source_page",
+            "message_source_page",
+        }
         or (
             kind in CALL_KINDS
             and reader_params.keys() & {"audio_attachment", "attachment_page"}
@@ -359,6 +387,11 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         context["call_history_csv"] = filename.endswith(".csv")
         context["message_html"] = filename.endswith((".html", ".htm"))
         if context["call_history_csv"]:
+            from document.models import TravelManifest
+
+            context["has_travel_manifest"] = TravelManifest.objects.filter(
+                case=case, document=item, source_sha256=item.sha256
+            ).exists()
             context["call_history_import"] = (
                 CallHistoryImport.objects.filter(
                     case=case,
@@ -378,6 +411,9 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
             context["mitrail_gps_link"] = (
                 active_mitrail_gps_links(case).filter(observation=item).first()
             )
+    if "comparison_page" in context:
+        current = get_case_for_verified_user(request.user.pk, case.pk)
+        context.update(case_context(current, request.user))
     return render_live(request, "core/evidence/workspace.html", context, status=status)
 
 
@@ -404,6 +440,7 @@ def preview(request, case_id, kind, evidence_id):
             content_type="text/plain",
         )
     else:
+        get_case_for_verified_user(request.user.pk, case.pk)
         response = HttpResponse(content, content_type="image/jpeg")
         response["Content-Disposition"] = f'inline; filename="preview-{item.pk}.jpg"'
     response["X-Content-Type-Options"] = "nosniff"

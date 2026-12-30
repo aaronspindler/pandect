@@ -5,6 +5,10 @@ FIELDS = {
     "cases.case": (
         "id owner_id created_at name description updated_at reporting_timezone"
     ),
+    "cases.followup": "id case_id question gap sources",
+    "cases.followupchange": (
+        "id task_id number created_at actor_id assignee_id due_on status sources"
+    ),
     "cases.briefrevision": (
         "id case_id brief_id number author_id created_at reviewed_by_id reviewed_at "
         "title cutoff conclusion questions exhibits"
@@ -39,6 +43,10 @@ FIELDS = {
         "id case_id hit_id text_id image_id document_id source_url collected_at "
         "claimed_author published_at"
     ),
+    "socialmedia.telegramreview": (
+        "id case_id capture_id source_row channel_id post_id revision person_id "
+        "reason reviewed_by_id reviewed_at"
+    ),
     "audio.audioevidence": (
         "id case_id uploaded_by_id created_at edited_at title description source "
         "source_url source_description collected_at sha256 submission_id "
@@ -52,6 +60,10 @@ FIELDS = {
         "is_archived archive_changed_at archive_changed_by_id file "
         "original_filename byte_size declared_content_type page_count"
     ),
+    "document.travelmanifest": (
+        "id case_id document_id source_sha256 profile rows reviewed_by_id created_at"
+    ),
+    "document.travelerlink": "id manifest_id source_row person_id",
     "image.imageevidence": (
         "id case_id uploaded_by_id created_at edited_at title description source "
         "source_url source_description collected_at sha256 submission_id "
@@ -163,6 +175,10 @@ FIELDS = {
         "id case_id result_id kind evidence_id evidence_sha256 attachment_id text "
         "item_index anchors"
     ),
+    "image.assignmentreview": (
+        "id case_id event_id schedule_id report_id kind resource snapshot "
+        "reviewed_by_id created_at current"
+    ),
     "text.eventdatereview": (
         "id case_id result_id item_index reference_result_id reference_index "
         "snapshot selected reviewed_by_id created_at current"
@@ -250,6 +266,10 @@ FIELDS = {
         "id case_id generation_id observation_id ordinal sha256 snapshot"
     ),
     "geo.vehicletripsource": "id case_id trip_id input_id ordinal gap_seconds",
+    "core.timecomparison": (
+        "id case_id reviewed_by_id created_at phone_call_id facetime_id member_id "
+        "result_id rows timezone window_minutes version fingerprint"
+    ),
     "geo.tripaddressassessment": (
         "id case_id lookup_id finding_index method_version register_revision "
         "outcome reason position attribution details retry_attempted_at "
@@ -310,6 +330,8 @@ RESET_FIELDS = {
 OMIT = {
     "accounts.historicalactor",
     "cases.caseactivity",
+    "cases.casedigest",
+    "cases.digestsubscription",
     "cases.caseinvitation",
     "cases.casemembership",
     "cases.casetransfer",
@@ -319,6 +341,7 @@ OMIT = {
     "core.chatroutingapproval",
     "core.deletionreview",
     "core.gatewayrequest",
+    "core.graphrevision",
     "core.hostedsearchindex",
     "core.hostedsearchitem",
     "core.hostedsearchrecheck",

@@ -1,7 +1,9 @@
 """The graph is a read-only view of currently verifiable finding references."""
 
+import re
 from base64 import b64decode
 from hashlib import sha256
+from html import unescape
 from io import BytesIO
 from unittest.mock import patch
 from uuid import uuid4
@@ -469,6 +471,22 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(back, "Characters 13–13")
         self.assertContains(back, "Back to shared originals")
 
+        # A live refresh can move the finding. Its next passage must use
+        # the new findings page even on the subsequent ordinary GET.
+        selected = self.groups()[0]["edges"][0]["url"]
+        self.publish(items=[self.items[0]] * FINDINGS_PER_PAGE)
+        moved = self.client.get(selected, headers={"X-Pandect-Live": "graph"})
+        self.assertEqual(moved.context["page"].number, 2)
+        pager = re.search(
+            r'href="(\?[^"]*passage_page=2[^"]*#cited-passages)"',
+            moved.content.decode(),
+        )
+        self.assertIsNotNone(pager)
+        passage = self.client.get(self.graph + unescape(pager[1]))
+        self.assertContains(passage, "Characters 13–13")
+        self.assertEqual(passage.context["page"].number, 2)
+        self.assertEqual(self.client.get(selected).status_code, 404)
+
     def test_attachment_checks_the_record_and_its_recording(self):
         owner = self.users["owner"]
         call = PhoneCallEvidence.objects.create(
@@ -506,9 +524,11 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
                 }
             ],
         )
-        (group,) = self.groups()
+        self.assertEqual(self.groups(), [])
+        (group,) = self.groups(leads=1)
         edge = group["edges"][0]
         reader = self.client.get(edge["url"])
+        self.assertContains(reader, "AI suggestion")
         self.assertContains(reader, recording.audio_sha256)
         self.assertContains(reader, recording.sha256)
         self.assertIn(str(recording.pk), reader.context["reader"]["source_url"])
@@ -679,7 +699,9 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
         result = self.publish(
             operation="message_leads", inputs=inputs, items=[item, single]
         )
+        self.assertEqual(self.groups(), [])
         query = {
+            "leads": "1",
             "view": "shared",
             "compare": "1",
             "chosen": list(result.findings.values_list("pk", flat=True)),

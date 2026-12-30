@@ -1,0 +1,100 @@
+{% extends 'ui/base.html' %}
+{% load static %}
+{% block title %}Estimate SMS cost · {{ case.name }}{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'phone/sms-estimate.css' %}">
+<script src="{% static 'phone/sms-estimate.js' %}" defer></script>
+{% endblock %}
+{% block content %}
+<div class="page-content sms-page" data-workspace-document>
+  <a class="back-link" href="{{ back_url }}" data-workspace-document>Back to conversations</a>
+  <header class="page-header">
+    <div><h1>Estimate SMS cost</h1>
+      <p class="muted">Your draft stays in this tab and clears when you leave. This tool can’t send SMS.</p>
+    </div>
+    <button type="button" id="sms-clear" class="button button-secondary" hidden>Clear estimate</button>
+  </header>
+
+  {% comment %}Keep these controls unnamed and outside any form, including without scripts.{% endcomment %}
+  <div id="sms-estimator" hidden>
+    <div class="sms-layout">
+      <div class="sms-summary">
+        <h2 id="sms-heading">Estimated cost</h2>
+        <p id="sms-total" role="status" aria-atomic="true"></p>
+        <p id="sms-pricing" class="muted"></p>
+      </div>
+      <div class="form-layout" id="sms-inputs" spellcheck="false">
+        <div class="field">
+          <label for="sms-route">Sender and route</label>
+          <select id="sms-route" autocomplete="off" aria-describedby="sms-route-note">
+            <option value="standard">Twilio · Standard SMS</option>
+            <option value="toll-free">Twilio · Toll-free to US or Canada</option>
+            <option value="unknown">Other or unknown route</option>
+          </select>
+          <p class="help-text" id="sms-route-note">Check your sender’s limits. Changing route clears the rate.</p>
+        </div>
+        <div class="field">
+          <label for="sms-message">Message</label>
+          <textarea id="sms-message" rows="5" translate="no" autocapitalize="off" autocorrect="off" autocomplete="off" aria-describedby="sms-message-help"></textarea>
+          <p class="help-text" id="sms-message-help">Use <code>{name}</code> for one or more recipients and <code>{link}</code> for a final link. Other text stays as written.</p>
+        </div>
+        <div class="field" hidden>
+          <label for="sms-names">Names</label>
+          <textarea id="sms-names" rows="3" translate="no" autocapitalize="off" autocorrect="off" autocomplete="off" aria-describedby="sms-names-help"></textarea>
+          <p class="help-text" id="sms-names-help">One name per line, up to 20. Repeated names count separately. Leave out phone numbers.</p>
+        </div>
+        <div class="field" hidden>
+          <label for="sms-link">Final link</label>
+          <textarea id="sms-link" rows="2" inputmode="url" translate="no" autocapitalize="off" autocorrect="off" autocomplete="off" aria-describedby="sms-link-help"></textarea>
+          <p class="help-text" id="sms-link-help">Paste the exact link text. Pandect won’t open or shorten it.</p>
+        </div>
+        <div class="sms-price">
+          <div class="field">
+            <label for="sms-rate">Rate per segment</label>
+            <input id="sms-rate" type="text" inputmode="decimal" autocomplete="off" aria-describedby="sms-fees sms-rate-error">
+          </div>
+          <div class="field">
+            <label for="sms-currency">Currency</label>
+            <input id="sms-currency" type="text" placeholder="USD" autocapitalize="characters" autocomplete="off" aria-describedby="sms-rate-error">
+          </div>
+        </div>
+        <p class="help-text" id="sms-rate-error" role="alert" hidden></p>
+        <div class="field" hidden>
+          <label for="sms-source">Rate source</label>
+          <input id="sms-source" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" maxlength="120" aria-describedby="sms-source-help">
+          <p class="help-text" id="sms-source-help">Optional plan name or quote date.</p>
+        </div>
+        <p class="help-text" id="sms-fees">Use your own rate or leave it blank to count segments. Estimates exclude carrier fees, taxes and number rental.</p>
+      </div>
+
+      <section class="sms-results" aria-labelledby="sms-heading">
+        <p id="sms-review" class="help-text" hidden>Check each final message. Only reviewed rows count toward the total. Edits clear the checks.</p>
+        <ol id="sms-rows" class="record-list"></ol>
+        <template id="sms-row">
+          <li>
+            <h3></h3>
+            <p class="sms-length"></p>
+            <p class="sms-reason help-text"></p>
+            <p class="sms-copy" translate="no" dir="auto"></p>
+            <label class="field-checkbox"><input type="checkbox" autocomplete="off"><span></span></label>
+          </li>
+        </template>
+      </section>
+    </div>
+  </div>
+  <p id="sms-fallback">Automatic estimates need a browser with JavaScript and Unicode character grouping. Use the limits below for a manual estimate.</p>
+  <details id="sms-limits" open>
+    <summary>Count segments manually</summary>
+    <p>Check each final text, including spaces and line breaks. Use your sender’s actual route. These two Twilio examples assume automatic substitution is off.</p>
+    <ul>
+      <li><strong>GSM-7</strong> allows 160 units in one segment. Count ordinary Latin letters and digits as one. Count <code>^ { } \ [ ] ~ | €</code> and form feed as two each.</li>
+      <li><strong>Unicode</strong> allows 70 UTF-16 units. A curly quote, emoji or other character outside GSM-7 switches the entire message to Unicode. An emoji can take several units.</li>
+    </ul>
+    <p>The one-unit GSM-7 set includes A–Z, a–z, 0–9, spaces, line breaks and these characters</p>
+    <p><code>@£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ!"#¤%&amp;'()*+,-./:;&lt;=&gt;?¡ÄÖÑÜ§¿äöñüà</code></p>
+    <p>For a longer message, start again at the beginning. Fill each part in order without splitting a character. Standard SMS uses 153 GSM-7 or 67 Unicode units per part. Toll-free to the US or Canada uses 152 or 66.</p>
+    <p>This tool estimates up to 1,600 GSM-7 units or 700 Unicode units per message.</p>
+    <p>For example, 161 plain letters use two standard parts of 153 and 8. Multiply each recipient’s segment count by the rate, then add the reviewed amounts.</p>
+  </details>
+</div>
+{% endblock %}

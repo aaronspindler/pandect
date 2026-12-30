@@ -22,6 +22,8 @@ from core.evidence.retention import set_evidence_archive
 from core.evidence_chat.analysis_reports import read_analysis_material
 from core.models import HostedSearchIndex, HostedSearchSource
 from document.models import DocumentEvidence
+from geo.address_assessments import _assess
+from geo.address_register import RegisterResult
 from geo.address_review_views import trip_address_review_url
 from geo.analysis.external.geocoding import Geocoder
 from geo.assessment_models import TripAddressAssessment, TripAddressAssessmentSource
@@ -250,6 +252,75 @@ class TripAddressReviewTests(SavedTripFixtures, TestCase):
         self.assertContains(comparison, "building, driveway, or road access")
         self.assertContains(comparison, "Open original geocoder result")
 
+    def test_register_match_and_point_have_distinct_levels(self):
+        self.client.force_login(self.viewer)
+        address = "18 Oak Street, Example Quay, ON"
+        shared = RegisterResult(
+            "ambiguous",
+            release="2026-06-26",
+            revision="v1",
+            location_reference="building",
+            latitude=43.65,
+            longitude=-79.38,
+        )
+        for literal, result, match, location in (
+            (
+                f"Unit 2, {address}",
+                RegisterResult(
+                    "matched",
+                    release=shared.release,
+                    revision="v1",
+                    reference="address-2",
+                    location_reference="building",
+                    latitude=shared.latitude,
+                    longitude=shared.longitude,
+                ),
+                "Civic address and unit 2",
+                "Building or access estimate",
+            ),
+            (address, shared, "Shared location only", "Building or access estimate"),
+            (
+                f"Unit 9, {address}",
+                RegisterResult("no_match", release=shared.release, revision="v1"),
+                "No confirmation for unit 9 in this saved check",
+                "No register point",
+            ),
+        ):
+            with (
+                self.subTest(literal=literal),
+                patch(
+                    "geo.address_assessments.lookup_address", return_value=result
+                ) as lookup,
+            ):
+                outcome, reason, point, _, details = _assess(
+                    literal, [], register_version="v1", no_match=True
+                )
+                lookup.assert_called_once()
+            self.assessment.outcome = outcome
+            self.assessment.reason = reason
+            self.assessment.position = point
+            self.assessment.details = details
+            self.assessment.save()
+            with patch("geo.address_assessments.lookup_address") as lookup:
+                response = self.client.get(self.detail)
+                lookup.assert_not_called()
+            self.assertContains(response, literal)
+            self.assertContains(response, match)
+            self.assertContains(response, location)
+
+    def test_unsupported_description_keeps_a_gap(self):
+        literal = "Oak Street between Elm and Pine"
+        self.assessment.details = {"original_address": literal}
+        self.assessment.position = None
+        self.assessment.reason = "address_unsupported"
+        self.assessment.outcome = "unmapped"
+        self.assessment.save()
+        self.client.force_login(self.viewer)
+        response = self.client.get(self.detail)
+        self.assertContains(response, literal)
+        self.assertContains(response, "A street point alone cannot locate")
+        self.assertNotContains(response, "Register coordinates")
+
     def test_address_review_returns_to_the_exact_observation_on_its_source_page(self):
         trip, observations = self.add_trip(count=51, addresses=True, minute=100)
         self.observation = observations[-1]
@@ -394,8 +465,14 @@ class TripAddressReviewTests(SavedTripFixtures, TestCase):
         )
 
     def test_older_revision_cannot_clear_new_review_and_failed_stays_separate(self):
+        self.assessment.details.update(register_unit="3", register_reference="old")
+        self.assessment.save(update_fields=("details",))
         current = self.assess(register_revision="new")
         self.client.force_login(self.owner)
+        previous = self.client.get(self.detail)
+        self.assertContains(previous, "This is a previous address check")
+        self.assertContains(previous, "Civic address and unit 3")
+        self.assertNotContains(previous, "Mark reviewed")
         self.assertRedirects(self.client.post(self.mark), self.processing)
         current.refresh_from_db()
         self.assertIsNone(current.reviewed_at)
@@ -422,6 +499,12 @@ class TripAddressReviewTests(SavedTripFixtures, TestCase):
         )
         self.assertEqual(self.client.post(foreign).status_code, 404)
 
+        self.client.force_login(self.owner)
+        wrong_case = reverse(
+            "geo:trip_address_review", args=[self.other.pk, self.assessment.pk]
+        )
+        self.assertEqual(self.client.get(wrong_case).status_code, 404)
+
         self.client.force_login(self.editor)
         self.assertEqual(self.client.get(self.mark).status_code, 405)
         csrf_client = Client(enforce_csrf_checks=True)
@@ -429,6 +512,7 @@ class TripAddressReviewTests(SavedTripFixtures, TestCase):
         self.assertEqual(csrf_client.post(self.mark).status_code, 403)
         CaseMembership.objects.filter(case=self.case, user=self.editor).delete()
         self.assertEqual(self.client.post(self.mark).status_code, 404)
+        self.assertEqual(self.client.get(self.detail).status_code, 404)
 
         VehicleLocationEvidence.objects.filter(pk=self.observation.pk).update(
             is_archived=True,

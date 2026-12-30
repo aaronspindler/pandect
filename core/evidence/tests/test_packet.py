@@ -1,6 +1,7 @@
 from urllib.parse import parse_qs, urlsplit
 
 from django.test import TestCase
+from django.utils.html import strip_tags
 
 from cases.models import CaseMembership
 from core.analysis.services import start_run
@@ -338,8 +339,9 @@ class EvidencePacketTests(EvidenceViewTestMixin, TestCase):
             **self.exhibit(2, title="Second", number=1),
         }
         response = self.client.post(self.url("packet_review"), data)
-        self.assertContains(response, "Exhibit 1 · Second")
-        self.assertContains(response, "Exhibit 2 · First")
+        visible = strip_tags(response.content.decode())
+        self.assertIn("Exhibit 1 · Second", visible)
+        self.assertIn("Exhibit 2 · First", visible)
         invalid = self.client.post(
             self.url("packet_review"), {**data, "exhibit-2-number": 2}
         )

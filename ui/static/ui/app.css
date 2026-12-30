@@ -904,6 +904,12 @@ dd {
   scroll-margin-block:1rem
 }
 
+.literal-cell {
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  font-family:var(--mono)
+}
+
 .original-text {
   white-space:pre-wrap;
   overflow-wrap:anywhere;

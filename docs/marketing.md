@@ -156,7 +156,9 @@ Keep each method's outcome and setup visible, with inputs, limits and uncertaint
 **How it works**. Include the method name in the disclosure's accessible name.
 Preserve method and evidence-kind anchors on the complete catalogue.
 Cover each **Add evidence → Import records** option, including Instagram
-messages and call history. Message CSV and HTML share one catalogue entry.
+messages, call history and [supplied public Telegram channels](telegram.md).
+List the channel pilot under Documents with the local storage requirement
+and partial coverage. Message CSV and HTML share one catalogue entry.
 Use the parser limits for [audio metadata](original-previews.md#recordings)
 and [English transcription](analysis-extraction.md#transcription-and-audio-measurements)
 separately.

@@ -20,6 +20,9 @@ case search** restores the query and filters from a quick match or the full
 results. This return opens local matches. Submit again to refresh
 related results. **Back to finding** and
 **Back to reply** return from cited originals to their referring screens.
+A [follow-up](cases.md#follow-ups) checks the selected version again when
+you open an original. If that version has changed or become unavailable,
+the saved link returns to the citation and its coverage notice.
 Marking an original important or opening its notes keeps the quoted text,
 document page, or recording interval when the citation supplies that location.
 Opening notes, marking an item or editing its details also preserves a
@@ -131,6 +134,37 @@ editor keeps submitted drafts for the remaining unchanged sources.
 Check the numbering and preview again before downloading. Once downloaded, the file is
 outside Pandect's access controls.
 
+#### Check for private terms
+
+In **Prepare exhibits**, open **Check for private terms**. Enter up to
+20 lines of 120 characters each. Check the exhibit title and citation even
+after redacting the excerpt. A title appears in the index, chronology and
+exhibit heading. One edit changes all three. Use a warning to jump to its
+field, including after renumbering. Preview to check generated text, dates,
+labels, selected checksums and repeated appearances. The document title
+also appears in the browser tab. The list excludes private quotation context.
+
+The check normalizes Unicode compatibility forms and case. It treats
+punctuation and spaces between words as separators. For example,
+`Rowan—Vale` can match `rowan vale`. `Vale` alone does not match `Valentine`.
+A phrase ending one field and starting another can flag both for inspection,
+even if they describe different people. Review joined spellings, fragments,
+aliases, alternate scripts and identifiers with different grouping manually.
+Repeated equivalent terms use the first list line.
+
+When a list is active, review the copy and confirm what should remain.
+Changing the list or preview calls for another check. Pandect never edits a
+match for you. A clear list cannot guarantee anonymity. If checks are
+unavailable, clear the list and inspect the whole copy manually. The ordinary
+review and download work without JavaScript.
+
+Terms and warnings live only in the current page. The packet editor and
+preview keep the list in memory between steps. A session or access change
+clears the private page when detected. Changing sources, reloading,
+or saving or issuing a brief clears it. Re-enter terms on each new page.
+Pandect still receives the draft fields and the [request audit](request-activity.md)
+can retain them. Never use a disclosure field for the private list.
+
 ### Case briefs
 
 Open **Case overview → Reports → Case briefs**. Owners and editors can choose
@@ -168,7 +202,7 @@ your entries with the latest revision before saving again. Open the private
 references to check source versions. Check the disclosure preview and **Issue
 reviewed revision** to record your review. An owner or editor can open any
 issued revision from history and explicitly download that revision as an
-offline HTML packet. Names of authors and reviewers, private links and review
+offline HTML packet or an [exhibit schedule](#exhibit-schedules). Names of authors and reviewers, private links and review
 times stay in the case. Redact names entered in disclosure fields yourself.
 
 On an issued revision, case members can select supporting and contrary
@@ -199,6 +233,101 @@ copies are outside Pandect's access controls. Whole-case transfers include the
 private drafts, review history and unavailable references. Request auditing
 can retain submitted form bodies.
 
+#### Exhibit schedules
+
+Review the narrative and open **Preview CSV schedule** or **Preview JSON
+schedule** to inspect the exact text for that revision. Owners and editors
+can download either schedule after issue. Both use the same review check as HTML
+and recheck case access, current originals, file integrity and quoted context
+on each download. After checking stored files, Pandect checks current access
+and active evidence versions again before showing the preview, issuing a
+revision or returning a file. With a private list open, check the fields in all three
+formats. Shared schedule values count once per row across CSV and JSON.
+Use **Revise brief** to change the latest revision. A historical revision
+remains read-only.
+
+The narrative keeps the interpretation and open questions. For a short
+handoff, open its HTML offline and print with headers and footers off. For
+an exhibit list, use the schedules. Each row carries the approved excerpt and
+citation, including the preparer’s redactions. No draft wording, withheld
+gap text, case identifiers, author names or private links are added.
+
+| Column or JSON property | Meaning |
+| --- | --- |
+| `schema` | `pandect.exhibits.v1` |
+| `brief_title`, `revision` | Reviewed title and issued revision number. Identify revisions within that brief only. |
+| `cutoff`, `number` | Evidence cutoff as YYYY-MM-DD and exhibit position starting at 1 |
+| `title`, `role`, `date` | Exhibit title, full role label and optional YYYY-MM-DD date |
+| `wording`, `excerpt`, `citation` | Wording type, approved disclosure and source reference |
+| `source_sha256` | Original checksum only when explicitly included |
+
+JSON is a UTF-8 array in exhibit order. Numbers are integers. Missing optional
+values are empty strings in both formats. CSV uses the same column order,
+a header and double-quoted fields with doubled internal quotes. To limit
+[spreadsheet formula interpretation](https://owasp.org/www-community/attacks/CSV_Injection),
+CSV shows a visible `Text · ` prefix on fields beginning with a formula
+marker (`=`, `+`, `-`, `@`), tab, carriage return or newline. The check also
+recognizes compatibility variants and looks past leading whitespace and
+format controls. Import columns as text and review changes after resaving.
+Use JSON for exact wording without spreadsheet prefixes.
+
+#### Reconstruct a review
+
+From an issued revision choose **Reconstruct review**. **Available by** is
+the recorded issue instant in UTC, including fractional seconds. The
+investigator’s coverage date and reported event dates answer different
+questions. For example, a log added on 13 March may describe a handover
+on 12 March. That log cannot enter a review issued the night before.
+
+The earlier view shows just that revision, its reviewer, interpretation,
+open questions and ordered citations. Reviewer names use current account
+labels or imported attribution. The account reference stays with the review.
+Expand **Source version** to check when the original entered the case and
+which version was selected. The original must still be active in this case
+and match the version saved with the draft. Pandect checks the retained
+bytes, the order of case creation, intake, edits and archiving, and any
+quotation and attribution fingerprint. A changed speaker name, a withdrawn
+attribution or a restored original can leave a gap. Check the remaining
+verified exhibits individually. The title, interpretation and questions are
+withheld when the full selection cannot be verified. The issued revision
+remains intact.
+
+**Compare with current evidence** checks the same originals today and, when
+available, compares the most recent subsequent review of this brief. Jump to
+a citation to compare its role, wording, date, source reference and any
+checksum explicitly included in the brief. A new citation can refer to an
+original already in the case. An omitted citation
+does not establish a retraction. Unchanged support means the same cited
+version and disclosure still verify. The investigator judges whether the
+accounts agree. For example, a gate clock adjusted from 17:56 to 18:03 falls
+after a scheduled handover at 18:00 and before a logged handover at 18:10.
+
+To check an original before issuing another revision, owners and editors
+can select up to 12 originals in the packet picker, choose **Use selected
+originals in a case brief**, then **Compare without saving** next to the
+brief. This opens its latest issued revision even when a newer draft exists.
+**Selected now** shows the current, verified selection separately. Those
+links require the selecting account and current owner or editor access.
+**Show earlier review only** leaves out this selection.
+
+For cited documents the comparison also links the earliest verifiable
+completed or partial local, single-document native text run. Its recorded
+inputs, method and execution route must match the result. Its start, result
+and finish times must be in order. Publication can follow intake. A brief
+cites the original. This comparison excludes drafts, unrelated records,
+search suggestions, request history and any interpretation generated on
+demand. It makes no analysis or search requests. It cannot establish who
+read a record or extraction, or who drove a vehicle.
+
+Both screens are read-only for current case members. Private source links
+leave the historical view and recheck access and versions. **Back to review**
+returns to the citation or selected row. **Inspect current original** can
+open a different version outside the reconstruction. The same 16 MiB and
+five-second limits apply across all distinct files in the comparison,
+including **Selected now**.
+If the comparison is too large, open the individual revisions. No history,
+private links or additional material are added to downloaded packets.
+
 ## Investigator workflow
 
 Owners/editors open **Add evidence** to jump directly to uploads, manual records,
@@ -209,8 +338,9 @@ location, Text message, Phone call, FaceTime and
 **Import records** offers vehicle locations, [call history CSVs](#call-history-csv-import),
 [message CSVs](analysis-communications.md#message-csv-imports),
 [HTML conversations and attachments](analysis-communications.md#message-html-imports),
-[Instagram messages and attachments](analysis-communications.md#instagram-message-imports), and
-[message screenshots](analysis-communications.md#message-screenshot-imports).
+[Instagram messages and attachments](analysis-communications.md#instagram-message-imports),
+[message screenshots](analysis-communications.md#message-screenshot-imports) and
+[public Telegram channel exports](telegram.md).
 On a retained document, **More** suggests message imports for CSV and HTML
 filenames. For unusual filenames, expand **Other imports** and explicitly
 choose the format.
@@ -227,12 +357,28 @@ Categories describe submitted material; parsers do not verify them. Text capture
 one browser-submitted original. Upload a text file as Document to preserve exact
 bytes: textareas may normalize line endings, though the server never trims or
 normalizes received text.
+For an offline [bank CSV review](original-previews.md#supplied-bank-csv),
+turn off external services **before** adding the file as a Document.
+Masking in the preview does not redact the original or its text extraction.
+
 Add a single-message `.eml` export as a Document through either upload flow.
 Pandect preserves the entire email file, including any embedded attachments, and
 extracts selected headers and body text for search. Add relevant attachments as
 separate evidence when you need to analyze them, with attribution to the email.
 The extracted headers do not create case people or establish a sent time in the
 chronology. See [email extraction](analysis-extraction.md#email-extraction).
+Add a supplied `.ics` file as a Document for local
+[calendar invitation review](original-previews.md#calendar-invitations).
+It remains a text document for extraction. Check the configured processing
+destinations before uploading private participant details.
+
+For a [captured web response](original-previews.md#inspect-a-warc-response),
+add the complete WARC as a Document. Only supply files every case member may
+download. The preview hides private headers and bodies. The stored original
+includes them. Check the storage destination and upload notice before sending
+any file. If [request activity](request-activity.md) is enabled, installation
+superusers may also have a separate copy after case deletion.
+
 If a person location or vehicle location has no matching case records to choose
 from, the form explains the prerequisite and links to **Add person** or
 **Add vehicle**. People and vehicles from another case never fill those choices.
@@ -261,7 +407,8 @@ finding's own text. A matching transcript or finding can link to its passage. Ar
 are excluded from keyword matches. **Clear keywords and keep filters** retains
 other choices. **Filters** for type, related person, and active or archived
 state still work. Related person
-matches explicit same-case links to person locations and communication parties.
+matches explicit same-case links to person locations, communication parties
+and [travel manifest](#travel-manifest-csv) rows.
 Reader navigation retains filters and the collection paginates at 25. See
 [Cloudflare search](cloudflare-search.md) for coverage.
 
@@ -303,9 +450,23 @@ publication time, collection time, original address and optional Sherlock lead
 even if an editor later corrects the general source fields. The person reviewing
 the account makes a separate association decision.
 
+For two supplied organizer listings in Event JSON-LD, use
+[Compare event notices](analysis-extraction.md#compare-event-notices)
+to check the schedule against each source and its publication time.
+
+For [one supplied public Telegram channel](telegram.md), use **Import records →
+Telegram channel export** to check its format before retention. A retained
+public document with a matching address and JSON filename also offers
+**Review Telegram channel** in **Info**. Each review refers to an entry in its
+original document.
+
 A case package with public captures requires a version that supports them.
 Permanent deletion of the original removes its intake record. The Sherlock
 result and its independent review history remain.
+
+For a changed public program, [check an organizer’s recording](organizer-recordings.md)
+against the supplied notice. Keep the player position separate from the
+event and publication times. A link by itself remains a lead.
 
 ### Duplicate checks
 
@@ -358,6 +519,83 @@ own originals.
 [Analysis](analysis.md) retains derived metadata, OCR, and transcripts separately.
 Communication/location contracts follow; [vehicle imports](vehicle-location-imports.md)
 own imported originals.
+
+## Travel manifest CSV
+
+An owner or editor can open an active `.csv` Document and choose **More →
+Review travel manifest**. The local pilot recognizes one layout,
+`travel-manifest-csv.v1`. Keep the original export and any separately prepared
+CSV as distinct sources. Use only records you have authority to handle.
+
+```csv
+Reference,Traveler,From,To,Departure,Arrival
+00087,"Lee, Mara",Harbour,,2026-07-05,2026-07-06T01:15+05:30
+=2+2,"Lee, Marah",Dock,East,2026-07-05T19:00Z,2026-07-05T20:00Z
+00219,Jay,East,Ferry,07/08/2026,
+00310,,East,Ferry,2026-07-05,
+```
+
+1. Check the six column roles in order. **Inspect source cells** shows each
+   literal, rule and reading. **Previous row** and **Next row** move within the
+   same form. The header is row 1. References and names remain text, including
+   leading zeros and formula-like strings. Pandect runs no formulas or scripts.
+2. Review departure and arrival separately. A date (`YYYY-MM-DD`) stays a day
+   without an inferred time or zone. A timestamp needs the date, `T`, a
+   24-hour time (`HH:MM` or `HH:MM:SS`), and `Z` or a UTC offset through ±14:00.
+   The preview shows the supplied value alongside UTC at the same precision.
+   Unknown offsets (`-00:00`), fractions of a second and unzoned times
+   hold the row for inspection.
+   Either location can be missing. No position is inferred.
+3. Rows without a reference or traveler are rejected. Ambiguous or invalid
+   times, both times missing, or an arrival before departure on two zoned
+   readings hold the row. Hold any other doubtful row yourself. At least one
+   eligible row must remain. Each ready row starts unlinked. Choose a case
+   person only if you can verify the match. For cases with over 100 people
+   the pilot offers unlinked publication only.
+4. Check the choices, confirm the mapping and clocks, then **Publish manifest**.
+   The first publication saves all decisions together, including held and
+   rejected rows for inspection. Those rows cannot receive person links. A
+   retry reopens the saved result. A different submission cannot replace it.
+   Keep a correction as a separate original and review it separately.
+
+All case members can **View travel manifest** beside the source preview, even
+after archive. The reader verifies the bytes and checksum before showing
+results. The source cells, reviewer, current person links and reasons stay
+available together. A manifest lists reported plans. It cannot establish
+boarding or arrival. Person filters return the linked Document once, using
+its own collection date. A schedule creates no movement or attendance event.
+No external service receives the review. Normal processing and search settings
+for the original still apply.
+
+Use UTF-8 with an optional initial byte-order mark, comma separators and
+standard CSV quoting. A file may have up to 32 KiB and 25 data rows. A record
+may contain up to 2,048 characters including quotes and line ending. Limit each
+decoded cell to 160 characters, without ASCII control characters or embedded
+line breaks. A malformed file, unexpected header, blank row, wrong column
+count or exceeded limit stops the entire review. Keep the original for manual
+inspection. Reopen the review after a busy or interrupted read. With private
+R2 media, the review limits spooling to the retained byte count and allows
+five seconds for the remote read.
+
+### Manifest qualification
+
+The [manifest pilot](https://github.com/aaronspindler/pandect/issues/224)
+addresses the [itinerary question](https://github.com/aaronspindler/pandect/issues/301)
+for several travelers listed together. Compared with reading plain CSV, the
+[step-through review](https://gchq.github.io/stroom-docs/docs/quick-start-guide/process/#test-the-csv-splitter)
+puts a source value beside its interpretation. On the generated example, row
+2 retained the unknown destination and date-only departure. Its arrival read
+19:45 UTC on the previous day. Linking Mara left Marah unlinked on row 3.
+Row 4 remained ambiguous and row 5 lacked a traveler. Two rows qualified,
+one was held and one rejected. This qualifies only the fictional layout.
+No real carrier export or time saving was established.
+
+Defer relationship tables until a supplied example shows how reviewers
+distinguish endpoints, direction and unsupported labels. A shared traveler
+reference cannot supply those rules. No recurring workbook, JSON example or
+custom relation vocabulary was provided. Record a concrete question,
+authorized example and expected readings before adding those formats or
+[reusable mappings](https://github.com/aaronspindler/pandect/issues/230).
 
 ## Communications and retained call material
 
@@ -536,6 +774,54 @@ not offer this shortcut.
 The [case-wide writing search](analysis-communications.md#find-similar-writers)
 ranks other case people using writing from outside the studied conversations.
 
+#### Estimate SMS cost
+
+Owners and editors can open **Conversations → Estimate SMS cost**. Check
+that **Sender and route** matches the limits for the sender you plan to use.
+Once the page opens, calculations work offline. The text, names, link and
+rate stay in the tab, including when external services are disabled.
+The page never requests a recipient number, opens a link, authorizes contact
+or sends a message. **Clear estimate** or leaving the page clears the draft.
+The normal [request audit](request-activity.md) can record the page visit.
+
+1. Enter the wording exactly as intended. Optionally use `{name}` and enter
+   one replacement per line, up to 20 lines of 120 UTF-16 units each.
+   Use `{link}` for the final link. A space or line break in the link stops
+   the estimate until you correct it. Other braces and inserted text are
+   literal. The original wording stays editable. The browser uses one line
+   feed per line break. Automatic substitutions are off.
+2. For an amount, enter a rate per segment, a three-letter currency code and
+   optionally the plan or quote that supplied the rate. Use a decimal point
+   and up to eight decimal places. The cost multiplies whole segments by
+   the entered rate without rounding to cents. Carrier fees, taxes and
+   number rental are excluded. Changing the route clears the rate and its
+   source. A missing or invalid rate leaves segment counts available.
+3. Inspect each final text. With several names, mark the messages you have
+   reviewed to include them in the total. Each line represents one estimate,
+   even if a name repeats. Editing the inputs clears the review.
+
+The [Twilio SMS limits](https://www.twilio.com/docs/glossary/what-sms-character-limit)
+give these examples. A longer message uses the multipart capacity from the
+first part. For example, 306 ordinary letters take two standard segments
+and three toll-free segments to the US or Canada.
+
+| Encoding | One part | Standard multipart | US or Canada toll-free multipart | Estimate limit |
+| --- | ---: | ---: | ---: | ---: |
+| GSM-7 septets | 160 | 153 | 152 | 1,600 |
+| Unicode UTF-16 units | 70 | 67 | 66 | 700 |
+
+A [GSM-7](https://www.twilio.com/docs/glossary/what-is-gsm-7-character-encoding)
+extension such as `[` costs two units. A single character outside that
+alphabet switches the entire message to Unicode, where `[` takes one unit.
+Pandect groups combined characters like the
+[provider’s calculator](https://github.com/TwilioDevEd/message-segment-calculator/blob/e33012a18fc5acf6819f942c4b47b2af0b221779/tests/index.test.js#L69-L107).
+For instance, a two-unit emoji after 66 ordinary letters moves to the next
+standard Unicode part if the message is multipart. Unused space can add a
+segment. Use **Count segments manually** without JavaScript or browser
+support for Unicode character grouping. Confirm actual billing with your
+provider. Other routes, automatic rewriting and messages outside these
+limits need a separate check.
+
 #### Compare two conversations
 
 On a wide desktop, choose **Compare with…** in the Messages reader to open
@@ -675,6 +961,9 @@ back to the filtered search or the cited reply.
 **Info → Imported source context** independently paginates native-thread messages
 and reply candidates at 25 in source order, covering the complete same-case/export
 population. Native IDs/multiple reply matches remain unverified references.
+When a CSV supplies both a parent reference and quoted text, [compare the
+reply excerpt](analysis-communications.md#compare-a-reply-excerpt) with the
+parent and any supplied earlier wording in that export.
 
 #### Daily breakdown
 
@@ -808,8 +1097,16 @@ sources), results, linked historical decisions, search text, files, and dependen
 runs disappear entirely; unrelated originals, people, vehicles, and analysis remain.
 Deleting either source of a [date review](chronology.md#review-possible-event-dates)
 removes the dependent decision. An earlier decision stays historical.
+Deleting the image, schedule or report removes each dependent
+[assignment review](chronology.md#check-assignments-at-an-image-event).
+A superseded review remains historical.
+Deleting a selected call, a cited trip member or the extraction's original
+also removes the [saved time comparison](chronology.md#compare-times).
 Passage author assignments follow the source through deletion. A retained
 assignment can block deletion of the person it identifies.
+The inventory identifies [follow-up](cases.md#follow-ups) citations to affected
+originals and findings, including completion evidence. The task and its history
+remain, with the affected citations unavailable.
 [Working sets](cases.md#working-sets) keep unavailable references after
 permanent deletion. The inventory includes each affected set and position,
 including those referring to findings on the deleted source.
@@ -822,6 +1119,8 @@ turns that selected that session, even when the message falls outside the
 selected range. Affected Cloudflare passages include notes, reviews and
 shared passages containing a removed message. Remaining messages can be
 indexed again without the deleted text when external services are enabled.
+Deleting a travel manifest Document removes its review and traveler links.
+Retained links block individual person deletion, including on archived CSVs.
 Source-document deletion also removes imported observations, calls, batches,
 staged rows, and source context, including archived derivatives. A direct message
 with a surviving export stays in evidence. If its primary source is deleted,
@@ -845,6 +1144,10 @@ transcript time. A shared attachment retains its remaining source links. Deletin
 the last attachment of an attachment-only message also includes that message in
 the confirmation inventory. Archiving an attachment hides it from the active
 transcript. Restoring it makes it visible again.
+
+Deleting a public Telegram channel document removes its post decisions,
+including earlier person links. Other captures and separately retained media
+keep their own records.
 
 Deleting an Instagram message or source page also removes pending supplements
 for its thread. The confirmation includes staged uploads and any reserved

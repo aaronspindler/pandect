@@ -70,7 +70,15 @@ def transfer_chunk_headers(request):
     return upload_id, offset, total
 
 
-def file_limit(match):
+def file_limit(request):
+    match = request.resolver_match
+    if (
+        match.view_name == "core:evidence:create"
+        and request.GET.get("public_source") == "telegram"
+    ):
+        from socialmedia.telegram import MAX_BYTES
+
+        return min(settings.PANDECT_MAX_FILE_BYTES, MAX_BYTES)
     if match.view_name == TRANSFER_UPLOAD:
         from cases.transfer import upload_limit
 
@@ -98,11 +106,11 @@ def file_limit(match):
     return settings.PANDECT_MAX_FILE_BYTES
 
 
-def request_file_limit(match):
+def request_file_limit(request):
     return (
         screenshot_batch_limit()
-        if match.view_name == SCREENSHOT_UPLOAD
-        else file_limit(match)
+        if request.resolver_match.view_name == SCREENSHOT_UPLOAD
+        else file_limit(request)
     )
 
 
@@ -185,11 +193,11 @@ class LimitedUploadHandler(FileUploadHandler):
             raise TooManyFilesSent("The number of files exceeds this upload's limit.")
         super().new_file(*args, **kwargs)
         self.received = 0
-        self.limit = file_limit(match)
+        self.limit = file_limit(self.request)
         if chunk := getattr(self.request, "transfer_chunk", None):
             _, offset, total = chunk
             self.limit = min(self.limit, total - offset)
-        self.total_limit = request_file_limit(match)
+        self.total_limit = request_file_limit(self.request)
         if self.content_length and self.content_length > self.limit:
             self.request.evidence_upload_too_large = True
             raise StopUpload(connection_reset=False)

@@ -1,0 +1,58 @@
+{% extends "core/analysis/base.html" %}
+{% load evidence_links %}
+{% block title %}Reply excerpt · {{ case.name }}{% endblock %}
+{% block content %}
+{% if reply %}
+  <a class="back-link" href="{% url 'core:evidence:detail' case.pk 'text-message' reply.message_id %}?info=1&amp;source_context={{ reply.pk }}#native-replies">Back to reply</a>
+{% else %}
+  <a class="back-link" href="{% url 'core:evidence:list' case.pk %}">Back to evidence</a>
+{% endif %}
+<header class="page-header">
+  <div><h1>Reply excerpt</h1>
+  {% if reply %}<p>{{ reply.source_document.title }} · Reply to {{ reply.reply_to_id }}</p>{% endif %}</div>
+</header>
+{% if unavailable %}
+  <p role="alert">{% if unavailable == 429 %}The comparison timed out or is busy. Try again.{% elif unavailable == 422 %}Compare excerpts in exports up to 16 MiB. Open larger exports in Evidence.{% else %}The retained export or reply could not be verified. Check the original in Evidence.{% endif %}</p>
+{% else %}
+  <div class="analysis-comparison">
+    <section aria-labelledby="quoted">
+      <h2 id="quoted">Quoted text</h2>
+      <p>Export row {{ reply.source_row }} · Character offsets 0–{{ quote|length }}</p>
+      <blockquote class="analysis-occurrence">{{ quote }}</blockquote>
+      <h3>Reply text</h3>
+      <blockquote class="analysis-occurrence">{{ reply.message.body }}</blockquote>
+    </section>
+    <section aria-labelledby="parent">
+      <h2 id="parent">{% if gap %}{{ gap }}{% else %}{{ current.label }}{% endif %}</h2>
+      {% if gap %}
+        <p>{% if gap == 'Multiple candidates' %}The export repeats this message ID. No parent was selected.{% else %}No distinct active parent could be verified in this export.{% endif %}</p>
+      {% else %}
+        <p><a class="record-link" href="{% citation_link parent_url request.path case.pk 'Back to reply excerpt' %}">Parent message</a> · Export row {{ parent.source_row }}</p>
+        {% with comparison=current %}{% partial wording %}{% endwith %}
+        {% if edited %}<p>Exported edit date · {{ edited }}</p>{% endif %}
+        {% if previous %}
+          <h3>Previous text · {{ previous.label }}</h3>
+          {% with comparison=previous %}{% partial wording %}{% endwith %}
+        {% elif edited %}<p>No earlier wording supplied.</p>{% endif %}
+      {% endif %}
+    </section>
+  </div>
+  <p class="muted">Offsets count characters in each decoded field, starting at zero and excluding the end. The reference and wording come from this export.</p>
+  <details class="disclosure">
+    <summary>Source positions and checksums</summary>
+    {% url 'core:evidence:detail' case.pk 'document' reply.source_document_id as export_url %}
+    <p><a class="record-link" href="{% citation_link export_url request.path case.pk 'Back to reply excerpt' %}">Open retained export</a>{% if reply.source_document.collected_at %} · Collected {{ reply.source_document.collected_at|date:'j M Y, H:i:s T' }}{% else %} · Collection time unknown{% endif %}</p>
+    <p>Export SHA-256 {{ reply.source_sha256 }}</p>
+    {% with record=reply %}{% partial position %}{% endwith %}
+    {% if parent %}{% with record=parent %}{% partial position %}{% endwith %}{% endif %}
+  </details>
+{% endif %}
+{% endblock %}
+{% partialdef wording %}
+  <blockquote class="analysis-occurrence">{% if comparison.match %}{{ comparison.before }}<mark>{{ comparison.match }}</mark>{{ comparison.after }}{% else %}{{ comparison.text }}{% endif %}</blockquote>
+  {% if comparison.match %}<p>Character offsets {{ comparison.start }}–{{ comparison.end }}</p>{% endif %}
+{% endpartialdef %}
+{% partialdef position %}
+  <p>Export row {{ record.source_row }} · {{ record.account_identifiers.service }} · {% if record.raw_timestamp %}Source date {{ record.raw_timestamp }} · Import timezone {{ record.timezone }}{% else %}Source time unknown{% endif %}</p>
+  <p>CSV character offsets {{ record.source_start }}–{{ record.source_end }} · Message SHA-256 {{ record.message.sha256 }}</p>
+{% endpartialdef %}

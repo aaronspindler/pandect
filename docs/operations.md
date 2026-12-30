@@ -162,11 +162,35 @@ the limits at both installations before transferring a large case. A package
 with linked audio or video from a message HTML import requires a receiving
 version that supports those attachment links.
 
+For [DROID comparisons](analysis-extraction.md#check-file-formats-against-droid),
+[attachment comparisons](analysis-extraction.md#find-a-file-in-email-attachments)
+and [email reference and exhibit checks](analysis-extraction.md#check-email-references),
+the destination repeats each distinct ordered selection and settings locally
+against the staged originals, including archived acquisitions. It checks method
+version, source provenance, status and the complete result. A missing source
+leaves the history unavailable. Allow up to 128 file reads and 256 MiB across
+these selections per package and 45 seconds of verification, checked between
+files and results. A mismatch or exceeded limit stops the import. Keep the
+original case and package. Check both installation versions, the supported
+input limits and the number of distinct selections before retrying.
+
 The destination checks saved Evidence chat counts locally before publishing
 the case. It shares one result across identical searches and allows up to
 128 distinct searches and 45 seconds for the package. Only matching totals
 and coverage are tied to the new case revision. A count that cannot be
 verified stays unavailable. Import does not contact a search or model provider.
+
+Import also verifies [app order reviews](analysis-extraction.md#app-order-history)
+against the staged originals. Both package formats allow up to 128 document
+reads, 256 MiB of input and 45 seconds of order checks per import attempt.
+The clock is checked before each read, before starting a parser and after
+each report. A running parser can finish after the deadline, subject to its
+own timeout. Exceeding a limit stops import before publication.
+
+Identical methods, ordered inputs and parameters share one extraction within
+that attempt. Pandect retains only the verification digests in memory and
+checks every saved result and its provenance. A changed selection or order
+counts again. The source stays available if verification fails.
 
 The shared staging budget defaults to 40 GiB, enough for two version 2
 imports. A standard export reserves 8 GiB and an import reserves 16 GiB.

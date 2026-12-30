@@ -21,6 +21,7 @@ from core.models import AnalysisRun, CaseAnalysisBatch
 from document.models import DocumentEvidence
 from image.models import ImageEvidence
 from people.models import Person
+from phone.analysis.deterministic.imessage import WHATSAPP_HEADERS
 from phone.imessage_imports import confirm_import
 from phone.models import TextMessageEvidence
 from phone.tests.test_imessage_views import (
@@ -975,7 +976,19 @@ class IMessageImportBrowserTests(BrowserTestCase):
                     {
                         "name": "synthetic-whatsapp.csv",
                         "mimeType": "text/csv",
-                        "buffer": whatsapp_csv(),
+                        "buffer": whatsapp_csv(
+                            {},
+                            {
+                                "Type": "Outgoing",
+                                "Sender ID": "",
+                                "Sender Name": "",
+                                "Text": "WhatsApp reply",
+                                "Replying to": "wa-0",
+                                "Message Date": "2026-07-29 21:24:10",
+                                "Quoted text": "café",
+                            },
+                            headers=(*WHATSAPP_HEADERS, "Quoted text"),
+                        ),
                     }
                 )
                 page.get_by_label("Export timezone", exact=True).fill("America/Toronto")
@@ -1044,13 +1057,30 @@ class IMessageImportBrowserTests(BrowserTestCase):
                     self.capture(
                         page, engine, f"whatsapp-conversation-{width}-{height}"
                     )
-                messages.locator("[data-message-select]").first.click()
+                messages.locator("[data-message-select]").last.click()
                 page.get_by_text("Message source", exact=True).click()
                 page.get_by_role("link", name="View source metadata").click()
                 info = self.open_evidence_panel(page, "info")
                 expect(
                     info.get_by_role("heading", name="Imported source context")
                 ).to_be_visible()
+                info.get_by_role("link", name="Compare reply excerpt").press("Enter")
+                expect(
+                    page.get_by_role("heading", name="Partial quotation")
+                ).to_be_visible()
+                expect(page.locator("blockquote mark")).to_have_text("café")
+                page.get_by_text("Source positions and checksums", exact=True).press(
+                    "Enter"
+                )
+                self.assert_viewport_reflow(page, engine, "reply-quote")
+                page.get_by_role("link", name="Parent message").press("Enter")
+                page.get_by_role("link", name="Back to reply excerpt").press("Enter")
+                expect(page.locator("blockquote mark")).to_have_text("café")
+                page.get_by_role("link", name="Back to reply", exact=True).press(
+                    "Enter"
+                )
+                page.wait_for_url("**#native-replies")
+                info = self.open_evidence_panel(page, "info")
                 info.get_by_role(
                     "link", name="Retained export: Messages: synthetic-whatsapp.csv"
                 ).click()

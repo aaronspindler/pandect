@@ -26,7 +26,9 @@ from cases.transfer_large_archive import LARGE_MAGIC
 from cases.transfer_large_records import MAX_INDEX_BYTES
 from cases.transfer_storage import exclusive_writer, original_path, workspace
 from cases.transfer_tasks import dispose_transfer, run_case_transfer
-from core.models import AnalysisRun
+from core.analysis.services import start_run
+from core.analysis.worker import process_run
+from core.models import AnalysisReportIndex, AnalysisRun
 from document.models import DocumentEvidence
 from people.models import Person
 from phone.instagram_parser import PARSER_VERSION
@@ -152,6 +154,184 @@ class CaseTransferLifecycleTests(TransactionTestCase):
             with decrypted_package(package, code, transfer.upload_limit()) as plain:
                 self.assertEqual(plain.readline(), expected)
 
+    def test_standard_package_preserves_verified_bagit_receipt(self):
+        self._round_trip_receipt(MAGIC)
+
+    def test_large_package_preserves_verified_bagit_receipt(self):
+        self._round_trip_receipt(LARGE_MAGIC)
+
+    def _round_trip_receipt(self, format_header):
+        from document.tests.test_bagit import INVOICE, delivery, package
+
+        files = delivery()
+        files[INVOICE] = b"CAD 480\n"
+        original = DocumentEvidence.objects.create(
+            case=self.source,
+            uploaded_by=self.source_editor,
+            title="Supplier delivery",
+            source="First office",
+            file=SimpleUploadedFile("delivery.zip", package(files, root="Delivery/")),
+        )
+        run, _ = start_run(
+            self.source_editor,
+            self.case_id,
+            "bagit_receipt",
+            [{"kind": "document", "id": str(original.pk)}],
+        )
+        self.assertEqual(process_run(run.pk), str(run.result.pk))
+        saved = run.result.data
+        original.source = "Updated office"
+        original.save(update_fields=["source"])
+        if format_header == LARGE_MAGIC:
+            with patch("cases.transfer_graph.MAX_MANIFEST", 1024):
+                export, code, ciphertext = self._export()
+        else:
+            export, code, ciphertext = self._export()
+        self._assert_package_header(ciphertext, code, format_header)
+        delete_case_record(self.source, self.case_id)
+        self.assertTrue(dispose_transfer(export.pk))
+        self._assert_fresh_attempt_can_import(ciphertext, code)
+        restored = AnalysisRun.objects.get(case_id=self.case_id, pk=run.pk).result
+        self.assertEqual(restored.data, saved)
+        self.assertEqual(restored.provenance["reported_source"], "First office")
+        self.assertEqual(
+            DocumentEvidence.objects.get(pk=original.pk).source, "Updated office"
+        )
+        self.assertEqual(restored.data["items"][1]["label"], "Changed")
+        self.assertEqual(
+            restored.data["items"][1]["anchors"][0]["member"], "Delivery/" + INVOICE
+        )
+        self.assertFalse(restored.findings.exists())
+
+    def test_standard_package_preserves_verified_flight_fields(self):
+        self._round_trip_flights(MAGIC)
+
+    def test_large_package_preserves_verified_flight_fields(self):
+        self._round_trip_flights(LARGE_MAGIC)
+
+    def _round_trip_flights(self, format_header):
+        from document.tests.test_travel import EARLY, LATE, email_bytes, reservation
+
+        sources = []
+        for name, data in (
+            ("confirmation.eml", email_bytes()),
+            (
+                "amendment.eml",
+                email_bytes(2, status="Amended", depart=LATE, markup=reservation()),
+            ),
+        ):
+            item = DocumentEvidence.objects.create(
+                case=self.source,
+                uploaded_by=self.source_editor,
+                title=name,
+                file=SimpleUploadedFile(name, data),
+            )
+            sources.append({"kind": "document", "id": str(item.pk)})
+        run, _ = start_run(self.source_editor, self.case_id, "travel_history", sources)
+        self.assertEqual(process_run(run.pk), str(run.result.pk))
+        saved = run.result.data
+        if format_header == LARGE_MAGIC:
+            with patch("cases.transfer_graph.MAX_MANIFEST", 1024):
+                export, code, ciphertext = self._export()
+        else:
+            export, code, ciphertext = self._export()
+        self._assert_package_header(ciphertext, code, format_header)
+        delete_case_record(self.source, self.case_id)
+        self.assertTrue(dispose_transfer(export.pk))
+        self._assert_fresh_attempt_can_import(ciphertext, code)
+        restored = AnalysisRun.objects.get(case_id=self.case_id, pk=run.pk).result
+        self.assertEqual(restored.data, saved)
+        anchor = next(
+            a for a in restored.data["items"][1]["anchors"] if a["field"] == "departure"
+        )
+        self.assertEqual(anchor["value"], LATE)
+        self.assertEqual(anchor["markup"], EARLY)
+        self.assertFalse(restored.findings.exists())
+        self.assertFalse(AnalysisReportIndex.objects.filter(result=restored).exists())
+
+    def test_standard_package_preserves_verified_droid_claims(self):
+        self._round_trip_droid(MAGIC)
+
+    def test_large_package_preserves_verified_droid_claims(self):
+        self._round_trip_droid(LARGE_MAGIC)
+
+    def _round_trip_droid(self, format_header):
+        from document.tests.test_droid import TIFF, claim, picture, report
+        from image.models import ImageEvidence
+
+        image = picture("TIFF")
+        csv = report(claim(1, image, TIFF, mismatch=True))
+        sources = []
+        for model, kind, name, data in (
+            (DocumentEvidence, "document", "report.csv", csv),
+            (ImageEvidence, "image", "scan.jpg", image),
+        ):
+            item = model.objects.create(
+                case=self.source,
+                uploaded_by=self.source_editor,
+                title=name,
+                file=SimpleUploadedFile(name, data),
+            )
+            sources.append({"kind": kind, "id": str(item.pk)})
+        run, _ = start_run(self.source_editor, self.case_id, "droid_report", sources)
+        self.assertEqual(process_run(run.pk), str(run.result.pk))
+        saved = run.result.data
+        if format_header == LARGE_MAGIC:
+            with patch("cases.transfer_graph.MAX_MANIFEST", 1024):
+                export, code, ciphertext = self._export()
+        else:
+            export, code, ciphertext = self._export()
+        self._assert_package_header(ciphertext, code, format_header)
+        delete_case_record(self.source, self.case_id)
+        self.assertTrue(dispose_transfer(export.pk))
+        self._assert_fresh_attempt_can_import(ciphertext, code)
+        restored = AnalysisRun.objects.get(case_id=self.case_id, pk=run.pk).result
+        self.assertEqual(restored.data, saved)
+        (entry,) = restored.data["items"]
+        self.assertEqual(entry["anchors"][1]["line"], 2)
+        self.assertEqual(entry["label"], "No preview for reported format")
+        self.assertNotIn("file:/", str(restored.data))
+
+    def test_standard_package_preserves_verified_attachment_parts(self):
+        self._round_trip_comparison(MAGIC)
+
+    def test_large_package_preserves_verified_attachment_parts(self):
+        self._round_trip_comparison(LARGE_MAGIC)
+
+    def _round_trip_comparison(self, format_header):
+        from document.tests.test_email_attachments import CHANGED, RECEIPT, mail
+
+        sources = []
+        for name, data in (
+            ("receipt.csv", RECEIPT),
+            ("note.eml", mail(("same.csv", CHANGED), ("same.csv", RECEIPT))),
+        ):
+            item = DocumentEvidence.objects.create(
+                case=self.source,
+                uploaded_by=self.source_editor,
+                title=name,
+                file=SimpleUploadedFile(name, data),
+            )
+            sources.append({"kind": "document", "id": str(item.pk)})
+        run, _ = start_run(
+            self.source_editor, self.case_id, "email_attachments", sources
+        )
+        self.assertEqual(process_run(run.pk), str(run.result.pk))
+        saved = run.result.data
+        if format_header == LARGE_MAGIC:
+            with patch("cases.transfer_graph.MAX_MANIFEST", 1024):
+                export, code, ciphertext = self._export()
+        else:
+            export, code, ciphertext = self._export()
+        self._assert_package_header(ciphertext, code, format_header)
+        delete_case_record(self.source, self.case_id)
+        self.assertTrue(dispose_transfer(export.pk))
+        self._assert_fresh_attempt_can_import(ciphertext, code)
+        restored = AnalysisRun.objects.get(case_id=self.case_id, pk=run.pk).result
+        self.assertEqual(restored.data, saved)
+        self.assertEqual(restored.data["items"][1]["anchors"][0]["email_part"], "3")
+        self.assertFalse(AnalysisReportIndex.objects.filter(result=restored).exists())
+
     def test_restoring_to_same_owner_allows_encrypted_reexport(self):
         _, code, ciphertext = self._export()
         delete_case_record(self.source, self.case_id)
@@ -159,6 +339,49 @@ class CaseTransferLifecycleTests(TransactionTestCase):
         self._assert_fresh_attempt_can_import(ciphertext, code)
         self.source = Case.objects.get(pk=self.case_id)
         self._export()
+
+    def test_standard_transfer_preserves_manifest_decisions(self):
+        self._round_trip_manifest(MAGIC)
+
+    def test_large_transfer_preserves_manifest_decisions(self):
+        self._round_trip_manifest(LARGE_MAGIC)
+
+    def _round_trip_manifest(self, header):
+        from document.models import TravelerLink
+        from document.tests.test_travel_manifest import MANIFEST, decisions
+
+        roster = DocumentEvidence.objects.create(
+            case=self.source,
+            uploaded_by=self.source_editor,
+            title="Harbour roster",
+            file=SimpleUploadedFile("ferry.csv", MANIFEST),
+        )
+        person = Person.objects.create(case=self.source, first_name="Mara")
+        url = reverse("core:evidence:travel_manifest", args=[self.case_id, roster.pk])
+        self.client.force_login(self.source_editor)
+        data = decisions(self.client.get(url), person)
+        self.assertRedirects(self.client.post(url, data), url)
+        if header == LARGE_MAGIC:
+            with patch("cases.transfer_graph.MAX_MANIFEST", 1024):
+                export, code, package = self._export()
+        else:
+            export, code, package = self._export()
+        self._assert_package_header(package, code, header)
+        delete_case_record(self.source, self.case_id)
+        self.assertTrue(dispose_transfer(export.pk))
+        self._assert_fresh_attempt_can_import(package, code)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.client.force_login(self.importer)
+        response = self.client.get(url)
+        self.assertContains(response, "2 published")
+        self.assertContains(response, "2026-07-05T19:45Z")
+        self.assertContains(response, "Lee, Marah")
+        link = TravelerLink.objects.get()
+        self.assertEqual((link.source_row, link.person_id), (2, person.pk))
+        self.assertEqual(
+            link.manifest.reviewed_by.historical_attribution.label,
+            self.source_editor.username,
+        )
 
     @override_settings(
         PANDECT_CASE_TRANSFER_MAX_BYTES=524288,
@@ -347,6 +570,57 @@ class CaseTransferLifecycleTests(TransactionTestCase):
         ) as original:
             self.assertEqual(original.read(), video_bytes)
 
+    def test_telegram_links_survive_encrypted_transfer_with_their_original(self):
+        from socialmedia.models import PublicCapture, TelegramReview
+        from socialmedia.tests.telegram_fixtures import ORIGIN, changed, export
+
+        raw = export(changed())
+        doc = DocumentEvidence.objects.create(
+            case=self.source,
+            uploaded_by=self.source_editor,
+            title="Ferry posts",
+            file=SimpleUploadedFile(
+                "result.json", raw, content_type="application/json"
+            ),
+        )
+        PublicCapture.objects.create(
+            case=self.source,
+            document=doc,
+            source_url=ORIGIN,
+            collected_at=timezone.now(),
+        )
+        person = Person.objects.create(case=self.source, first_name="Riley")
+        url = reverse("core:evidence:telegram_post", args=[self.case_id, doc.pk, 1])
+        self.client.force_login(self.source_editor)
+        for selected in (person.pk, ""):
+            page = self.client.get(url)
+            self.assertEqual(
+                self.client.post(
+                    url,
+                    {
+                        "revision": page.context["form"].initial["revision"],
+                        "person": selected,
+                        "confirm": "on",
+                        "reason": "Reviewed the ferry change.",
+                    },
+                ).status_code,
+                302,
+            )
+        _, code, ciphertext = self._export()
+        delete_case_record(self.source, self.case_id)
+        self._assert_fresh_attempt_can_import(ciphertext, code)
+        self.client.force_login(self.importer)
+        page = self.client.get(url)
+        self.assertContains(page, "Pier 4")
+        self.assertContains(page, "Reviewed the ferry change.", count=2)
+        self.assertContains(page, "Riley")
+        self.assertIsNone(page.context["latest"].person_id)
+        self.assertEqual(TelegramReview.objects.get(revision=1).person_id, person.pk)
+        with page.context["capture"].document.file.open("rb") as source:
+            self.assertEqual(source.read(), raw)
+        self.client.force_login(self.source_editor)
+        self.assertEqual(self.client.get(url).status_code, 404)
+
     def test_encrypted_round_trip_with_wrong_key_and_idempotent_retry(self):
         _export, code, ciphertext = self._export()
         self._assert_package_header(ciphertext, code, MAGIC)
@@ -427,6 +701,38 @@ class CaseTransferLifecycleTests(TransactionTestCase):
             self.assertTrue(package.read(1))
         running.refresh_from_db()
         self.assertEqual(running.status, AnalysisRun.Status.RUNNING)
+
+    def test_order_verification_limit_stops_import_before_publication(self):
+        from core.analysis.services import start_run
+        from core.analysis.worker import process_run
+        from document.tests.test_app_orders import documents
+
+        run, _ = start_run(
+            self.source_owner,
+            self.case_id,
+            "native_text",
+            [{"kind": "document", "id": str(doc.pk)} for doc in documents(self.source)],
+        )
+        process_run(run.pk)
+        _export, code, ciphertext = self._export()
+        job = self._upload(ciphertext)
+        transfer.unlock(self.importer, job.pk, code)
+        with (
+            patch("cases.transfer_validation.MAX_ORDER_REPLAY_FILES", 1),
+            patch("document.analysis.deterministic.run_parser") as parser,
+        ):
+            self._run(job)
+        self.assertEqual(job.error, "order_limit")
+        self.assertIn("app order", job.error_message)
+        self.assertEqual(job.status, Status.FAILED)
+        parser.assert_not_called()
+        self.assertFalse(workspace(job.pk).exists())
+        self.assertFalse(
+            CaseTransferReceipt.objects.filter(case_id=self.case_id).exists()
+        )
+        self.assertEqual(
+            Case.objects.get(pk=self.case_id).owner_id, self.source_owner.pk
+        )
 
     def test_existing_case_conflict_leaves_its_original_and_owner_untouched(self):
         _export, code, ciphertext = self._export()
@@ -574,3 +880,64 @@ class CaseTransferLifecycleTests(TransactionTestCase):
                 self.assertEqual(job.error, "untrusted")
                 self.assertFalse(Case.objects.filter(pk=self.case_id).exists())
                 self.assertFalse(workspace(job.pk).exists())
+
+    def test_standard_transfer_preserves_assignment_readings(self):
+        self._round_trip_assignments(MAGIC)
+
+    def test_large_transfer_preserves_assignment_readings(self):
+        self._round_trip_assignments(LARGE_MAGIC)
+
+    def _round_trip_assignments(self, header):
+        from image.models import AssignmentReview, ImageEvidence
+        from image.tests.test_assignments import DAY, account_body, submission
+        from image.tests.testing import jpeg_bytes
+
+        event = ImageEvidence.objects.create(
+            case=self.source,
+            uploaded_by=self.source_editor,
+            title="Depot",
+            file=SimpleUploadedFile("depot.jpg", jpeg_bytes()),
+        )
+        records = {
+            key: TextEvidence.objects.create(
+                case=self.source,
+                uploaded_by=self.source_editor,
+                title=key,
+                body=account_body(change),
+            ).pk
+            for key, change in (("schedule", "18:00"), ("report", "18:10"))
+        }
+        choose = reverse(
+            "core:evidence:assignments", args=[self.case_id, event.pk], query=records
+        )
+        self.client.force_login(self.source_editor)
+        for at in ("17:56", "18:03"):
+            data = submission() | {"at": DAY + at}
+            comparison = self.client.post(choose, data)
+            self.assertEqual(comparison.status_code, 200)
+            saved = self.client.post(
+                choose, data | {"save": comparison.context["revision"]}
+            )
+            self.assertEqual(saved.status_code, 302)
+        if header == LARGE_MAGIC:
+            with patch("cases.transfer_graph.MAX_MANIFEST", 1024):
+                export, code, package = self._export()
+        else:
+            export, code, package = self._export()
+        self._assert_package_header(package, code, header)
+        delete_case_record(self.source, self.case_id)
+        self.assertTrue(dispose_transfer(export.pk))
+        self._assert_fresh_attempt_can_import(package, code)
+        self.assertEqual(self.client.get(saved.url).status_code, 404)
+        self.client.force_login(self.importer)
+        restored = self.client.get(saved.url)
+        self.assertContains(restored, "Riley · Driver")
+        self.assertContains(restored, "Morgan · Driver")
+        reviews = AssignmentReview.objects.filter(case_id=self.case_id)
+        self.assertEqual(
+            reviews.get(current=False).snapshot["clock"]["at"], DAY + "17:56"
+        )
+        self.assertEqual(
+            reviews.get(current=True).reviewed_by.historical_attribution.label,
+            self.source_editor.username,
+        )

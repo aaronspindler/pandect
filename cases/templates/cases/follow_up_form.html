@@ -1,0 +1,16 @@
+{% if conflict %}
+  {% if form.is_bound %}
+    <fieldset class="form-layout" disabled>
+      <legend>Your unsaved changes</legend>
+      {% for field in form.visible_fields %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}
+    </fieldset>
+  {% endif %}
+{% else %}
+  <form class="form-layout" method="post" data-unsaved-form{% if form.is_bound %} data-dirty{% endif %}>
+    {% csrf_token %}<input type="hidden" name="state" value="{{ state }}">
+    {% include 'ui/components/form_fields.html' %}
+    <div class="actions">
+      <button class="button {% if creating or resolving %}button-primary{% else %}button-secondary{% endif %}" formnovalidate>{% if creating %}Create follow-up{% elif resolving %}Confirm resolution{% elif resolved %}Reopen follow-up{% else %}Save assignment{% endif %}</button>
+    </div>
+  </form>
+{% endif %}

@@ -112,17 +112,13 @@ def _passage_items(case, findings, runs):
 @transaction.atomic
 def project_result(result):
     """Publish a rebuildable projection atomically alongside its canonical result."""
-    from core.analysis.report_index import measurements_v1, timing_values_v1
+    from core.analysis.report_index import report_index_fields
     from core.models import AnalysisReportIndex
 
-    metrics = result.data.get("metrics")
-    AnalysisReportIndex.objects.update_or_create(
-        result=result,
-        defaults={
-            "text": measurements_v1(result.run.operation, metrics),
-            "timing_values": timing_values_v1(result.run.operation, metrics),
-        },
-    )
+    fields = report_index_fields(result)
+    if fields is None:
+        return
+    AnalysisReportIndex.objects.update_or_create(result=result, defaults=fields)
     inputs = {source["id"]: source for source in result.run.inputs}
     operation = result.run.operation
     if operation == "comm_patterns":
@@ -341,7 +337,9 @@ def finding_queryset(
     )
 
 
-def resolved_findings(case, findings, *, with_content=False, references_only=False):
+def resolved_findings(
+    case, findings, *, with_content=False, references_only=False, through=None
+):
     """Resolve a page of citations. Reference-only views defer storage to the reader."""
     from core.analysis.address_estimates import require_current_geocode_reviews
     from core.analysis.important import has_available_citations
@@ -374,8 +372,9 @@ def resolved_findings(case, findings, *, with_content=False, references_only=Fal
         passage_runs.update(
             run.pk for run in runs.values() if needs_passage_content(run.operation)
         )
-    # Include the parent export in graph eligibility, even for indirect inputs.
-    through = timezone.now() if references_only else None
+    # Check parent exports at the requested cutoff, including indirect inputs.
+    if references_only and through is None:
+        through = timezone.now()
     cache_options = {
         "with_content": with_content,
         "active_only": True,

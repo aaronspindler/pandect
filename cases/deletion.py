@@ -20,7 +20,7 @@ from core.storage import case_storage_key
 from core.task_delivery import task
 from core.usage_budget import CapacityLock, lock_capacity, reserve
 
-from .models import Case, CaseActivity
+from .models import Case, CaseActivity, CaseDigest, FollowUpChange
 from .record_scope import case_paths
 from .transfer_attribution import delete_unused_actors
 
@@ -159,7 +159,20 @@ def case_deletion_review(case):
         "cases.deletion",
         (case.pk, case.owner_id, case.name, case.description, counts, versions),
         (
+            ("follow_up_count", case.follow_ups, ()),
+            (
+                "follow_up_change_count",
+                FollowUpChange.objects.filter(task__case=case),
+                (),
+            ),
             ("brief_revision_count", case.brief_revisions, ("reviewed_at",)),
+            (
+                "subscription_count",
+                case.digest_subscriptions,
+                ("recipient_id", "membership_id", "window_start"),
+            ),
+            ("digest_count", CaseDigest.objects.filter(subscription__case=case), ()),
+            ("graph_revision_count", case.graph_revisions, ()),
             ("collaborator_count", case.memberships, ("user_id", "role")),
             ("pending_invitation_count", pending, ("role", "expires_at")),
             (
@@ -345,6 +358,11 @@ def outside_case(rows, case_id):
     if rows.exclude(**dict.fromkeys(paths, case_id)).exists():
         return True
     label = rows.model._meta.label_lower
+    if label == "core.timecomparison":
+        return rows.exclude(
+            Q(phone_call__case_id=case_id, facetime__isnull=True)
+            | Q(facetime__case_id=case_id, phone_call__isnull=True)
+        ).exists()
     if label == "text.writtenattribution":
         return _outside_written_sources(rows, "", case_id)
     if label == "phone.conversationmessagegroup":
@@ -370,6 +388,10 @@ def outside_case(rows, case_id):
             .exclude(**{f"{kind}__case_id": case_id})
             .exists()
             for kind in ("image", "audio", "document")
+        )
+    if label == "socialmedia.telegramreview":
+        return (
+            rows.filter(person__isnull=False).exclude(person__case_id=case_id).exists()
         )
     if label == "socialmedia.publiccapture":
         return any(

@@ -1,13 +1,17 @@
 """Read a bounded neighbourhood of an exact match in a retained original."""
 
+from django.core.exceptions import ValidationError
 from django.http import Http404
 from django.urls import reverse
 
+from cases.permissions import case_context, get_case_for_verified_user
 from core.analysis.errors import AnalysisError
 from core.analysis.source_resolution import SourceResolutionCache, resolve_snapshots
-from core.analysis.sources import original_text_range
+from core.analysis.sources import cited_text_range, original_text_range
 from core.evidence.source_clocks import message_event_time, reported_message_day
 from document.analysis.comparison import matching_passages
+from text.analysis.claim_comparison import validate_selection
+from ui.live import render_live
 
 
 def needs_passage_content(operation, label=None):
@@ -95,17 +99,29 @@ def original_passage_url(source, finding_id):
     )
 
 
-def _excerpt(source, start, end):
+def _excerpt(source, start, end, *, match_limit=160):
     text = source.text
     left = max(0, start - 110)
     right = min(len(text), end + 110)
+    segment_number = None
+    if source.derived_result_id:
+        # Do not bring in another speaker or another page as surrounding text.
+        for segment in source.segments:
+            if segment["start"] <= start < end <= segment["end"]:
+                segment_number = segment["finding_index"] + 1
+                left = max(left, segment["start"])
+                right = min(right, segment["end"])
+                break
+        else:
+            return None
     passage = {
         "before": ("…" if left else "") + text[left:start],
-        "match": text[start : min(start + 160, end)],
-        "after": ("…" if end - start > 160 else "")
+        "match": text[start : min(start + match_limit, end)],
+        "after": ("…" if end - start > match_limit else "")
         + text[end:right]
         + ("…" if right < len(text) else ""),
         "collected": source.item.collected_at,
+        "segment": segment_number,
     }
     if source.attachment:
         passage["reported"] = source.item.occurred_at
@@ -118,3 +134,64 @@ def _excerpt(source, start, end):
         if source.item.sender and source.item.sender.case_id == source.item.case_id:
             passage["sender"] = source.item.sender
     return passage
+
+
+def changed_passage_response(request, case):
+    """Recheck membership and the evidence revision after reading the originals."""
+    current = get_case_for_verified_user(request.user.pk, case.pk)
+    if current.activity.evidence == case.activity.evidence:
+        return None
+    return render_live(
+        request,
+        "core/analysis/comparison_changed.html",
+        case_context(current, request.user),
+        status=409,
+    )
+
+
+def claim_trace(items, sources, parameters):
+    """Compare cited wording in one saved claim selection, without rerunning it."""
+    if len(items) != len(sources):
+        return None
+    try:
+        selected, first, last = validate_selection(sources, parameters)
+    except AnalysisError, ValidationError:
+        return None
+    remaining = {source.id: source for source in sources}
+    rows = []
+    # The results list can prioritize a conflict ahead of the selected claim.
+    for item in sorted(items, key=lambda item: item["index"]):
+        ids = item.get("source_ids", [])
+        source = remaining.pop(ids[0], None) if len(ids) == 1 else None
+        if not source:
+            return None
+        span = cited_text_range(source, item, "claim_comparison")
+        if not rows and (source != selected or span != (first, last)):
+            return None
+        passage = None
+        if span:
+            start, end = span
+            passage = _excerpt(source, start, end, match_limit=end - start)
+            if passage:
+                passage.update(start=start, end=end)
+        rows.append({"item": item, "source": source.item, "passage": passage})
+
+    if rows[0]["item"]["label"] != "Source claim" or not rows[0]["passage"]:
+        return None
+    quoted = [row for row in rows if row["passage"]]
+    claim = quoted[0]["passage"]["match"]
+    for row in quoted[1:]:
+        row["same_words"] = row["passage"]["match"] == claim
+    timed = all(row["passage"].get("reported") for row in quoted)
+    if timed:
+        quoted.sort(key=lambda row: row["passage"]["reported"])
+        rows = quoted + [row for row in rows if not row["passage"]]
+    return {
+        "rows": rows,
+        "quoted": len(quoted),
+        "ordered": timed,
+        "unquoted": len(sources) - len(quoted),
+        "earliest": quoted[0]["passage"]["reported"]
+        if timed and len(quoted) > 1
+        else None,
+    }

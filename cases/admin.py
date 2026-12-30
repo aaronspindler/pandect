@@ -21,6 +21,13 @@ class CaseMembershipFormSet(BaseInlineFormSet):
         # Django scopes inline instances to the parent; scope submitted IDs too.
         form.fields[self.model._meta.pk.name].queryset = self.get_queryset()
 
+    def save_existing(self, form, obj, commit=True):
+        member = super().save_existing(form, obj, commit=commit)
+        if commit and "user" in form.changed_data:
+            # Reusing an inline row must not transfer an offer or revive consent.
+            self.instance.digest_subscriptions.filter(membership=member).delete()
+        return member
+
 
 class CaseMembershipInline(admin.StackedInline):
     model = CaseMembership

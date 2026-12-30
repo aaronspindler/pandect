@@ -13,7 +13,7 @@ from cases.deletion import (
     collected_querysets,
     outside_case,
 )
-from cases.models import BriefRevision
+from cases.models import BriefRevision, FollowUp, FollowUpChange
 from core.analysis.operations import OPERATIONS
 from core.evidence.deletion_plan import CASE_CONFLICT, bounded_rows
 from core.evidence.types import KIND_LABELS, KINDS
@@ -42,7 +42,10 @@ INVENTORY_LABELS = {
     "screenshotmessagesource": "Screenshot message region",
     "conversationmessagegroup": "Conversation match",
     "conversationmessagemembership": "Conversation match membership",
+    "timecomparison": "Recorded time comparison",
     "callevidenceattachment": "Retained call material",
+    "travelmanifest": "Travel manifest review",
+    "travelerlink": "Reviewed traveler link",
     "callhistoryimport": "Call history import",
     "callhistoryrow": "Call import review row",
     "callpersonlink": "Investigator call party link",
@@ -200,6 +203,8 @@ def _record_name(model, row):
             + " · "
             + dict(AnalysisRun.Status.choices).get(row["status"], row["status"])
         )
+    if model._meta.model_name == "travelerlink":
+        return f"Travel manifest · CSV row {row['source_row']}"
     if model in (VehicleLocationImportRow, CallHistoryRow):
         return f"CSV review row {row['number']} · import {row['batch']}"
     if model._meta.model_name == "vehiclelocationgpslink":
@@ -376,10 +381,34 @@ def _inventory_retained_references(plan, roots, runs, add_entry):
                     "sha256": citation.evidence_sha256,
                 }
             )
+    result_ids = {str(key) for key in runs.values_list("result__pk", flat=True)}
+    for records in (
+        FollowUp.objects.filter(case_id=item.case_id).values_list(
+            "id", "question", "sources"
+        ),
+        FollowUpChange.objects.filter(
+            task__case_id=item.case_id, status="resolved"
+        ).values_list("id", "task__question", "sources"),
+    ):
+        collector.check_rows(records)
+        for key, question, sources in records.iterator(chunk_size=64):
+            affected = {ref: version for ref, version in sources.items() if ref in refs}
+            if sources.get("result_id") in result_ids:
+                affected = sources
+            if affected:
+                add_entry(
+                    {
+                        "action": "Retain unavailable reference",
+                        "type": "Follow-up citation",
+                        "name": question,
+                        "id": str(key),
+                        "reference": affected,
+                    }
+                )
     impacts = _selection_deletion_impacts(
         item.case_id,
         evidence_keys,
-        runs.values_list("result__pk", flat=True),
+        result_ids,
         collector=collector,
     )
     for impact in impacts:
@@ -409,7 +438,6 @@ def _fingerprint_inventory(plan, private_files):
 def _selection_deletion_impacts(case_id, evidence_keys, result_ids, *, collector):
     """Inventory references that will remain as unavailable selection members."""
     evidence_keys = {(kind, str(key)) for kind, key in evidence_keys}
-    result_ids = {str(value) for value in result_ids}
     candidates = SavedSelection.objects.filter(case_id=case_id)
     collector.check_rows(candidates)
     for selection in candidates.only(

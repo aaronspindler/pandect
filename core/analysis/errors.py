@@ -7,6 +7,15 @@ class AnalysisError(Exception):
         super().__init__(code)
 
 
+VERIFICATION_STATUS = {
+    "original_review_rate_limit": 429,
+    "order_review_limit": 422,
+    "order_review_rate_limit": 429,
+    "reference_review_rate_limit": 429,
+    "preview_busy": 503,
+}
+
+
 MODEL_CITATION_FAILURE = (
     "The AI suggestions did not have verifiable source citations. "
     "Try again or choose fewer sources."
@@ -70,7 +79,8 @@ ERROR_MESSAGES = {
     **MODEL_VALIDATION_MESSAGES,
     "imessage_invalid_format": (
         "This file does not match a supported message CSV profile. "
-        "Use an 18-column iMessage or 15-column WhatsApp UTF-8 CSV."
+        "Use an 18-column iMessage or 15-column WhatsApp UTF-8 CSV. "
+        "Optional columns are Quoted text and, with it, Previous text."
     ),
     "imessage_multiple_chats": (
         "This export contains more than one chat label. "
@@ -246,10 +256,24 @@ ERROR_MESSAGES = {
         "A selected source differs from the retained processing input. Review "
         "the source and start a new selection."
     ),
+    "unsupported_droid_report": (
+        "Check the UTF-8 DROID CSV. Use one row per file, the default columns, "
+        "up to four candidates per file and 128 rows. No comparison was saved."
+    ),
     "input_limit": "A selected file exceeds the size limit for this check.",
+    "order_review_limit": (
+        "For app order history, select up to eight documents totaling 16 MiB or less."
+    ),
+    "order_review_rate_limit": ("Too many app order checks. Try again in a minute."),
+    "reference_review_rate_limit": "Too many reference checks. Try again in a minute.",
+    "original_review_rate_limit": "Too many original checks. Try again in a minute.",
+    "preview_busy": "Original verification is busy. Try again shortly.",
     "audio_duration_limit": "A recording exceeds the duration limit for this check.",
     "writing_evidence_changed": (
         "Case evidence changed while this result was being verified."
+    ),
+    "wording_time_limit": (
+        "Wording comparison reached its time limit. Choose fewer or shorter sources."
     ),
     "source_material_limit": (
         "The retained material exceeds this analysis's input limit. "
@@ -285,6 +309,10 @@ ERROR_MESSAGES = {
     "access_removed": (
         "The requesting account no longer has permission to process these "
         "sources. A current owner or editor can start a new run."
+    ),
+    "unsupported_bagit_delivery": (
+        "This ZIP or its BagIt manifests are malformed or unsupported. Check the "
+        "paths, UTF-8 declaration and SHA-256 lists. No receipt was saved."
     ),
     "processing_version_unavailable": (
         "The queued method version is no longer available. Start a new run to "

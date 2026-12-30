@@ -79,6 +79,12 @@ window.PandectPage((signal) => {
       toggle.textContent = expand ? "Shorten title" : "Show full title";
     }, {signal});
   }
+  // A reload may reset the reader pane after the fragment was first located.
+  if (document.querySelector(".calendar-review")) {
+    window.addEventListener("pageshow", event => {
+      if (!event.persisted) document.querySelector(".calendar-review :target")?.scrollIntoView();
+    }, {signal});
+  }
   const records = document.querySelector(".evidence-records");
   if (records) {
     records.addEventListener("keydown", event => {
@@ -108,11 +114,15 @@ window.PandectPage((signal) => {
         document.getElementById("cited-passage")?.scrollIntoView();
       }
     };
-    // On a cold load or workspace visit, the list may not have its own
-    // scroll area until the evidence stylesheet arrives.
+    // On a cold load WebKit can measure the list at its full content height
+    // while a reader stylesheet is pending, even with workspace.css ready.
     const styles = document.querySelector("[data-evidence-styles]");
-    if (styles && !styles.sheet) styles.addEventListener("load", restorePosition, {once:true, signal});
-    else restorePosition();
+    if (document.readyState !== "complete" &&
+        [...document.head.querySelectorAll('link[rel="stylesheet"]')].some(link => !link.sheet)) {
+      window.addEventListener("load", restorePosition, {once:true, signal});
+    } else if (styles && !styles.sheet) {
+      styles.addEventListener("load", restorePosition, {once:true, signal});
+    } else restorePosition();
     records.addEventListener("click", (event) => {
       if (event.target.closest(".evidence-row, .evidence-match-link")) {
         history.replaceState({...history.state, evidenceScroll: records.scrollTop}, "");

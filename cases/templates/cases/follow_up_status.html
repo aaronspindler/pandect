@@ -1,0 +1,6 @@
+{% load history_actors %}
+<p>
+  <strong>{% if row.status == "open" and row.due_on and row.due_on < today %}Overdue{% else %}{{ row.get_status_display }}{% endif %}</strong>
+  · {{ row.assignee|history_name:case }}{% if not row.eligible and row.status == "open" %} · Needs reassignment{% endif %}
+  {% if row.due_on %} · Due <time datetime="{{ row.due_on|date:'Y-m-d' }}">{{ row.due_on|date:'j M Y' }}</time>{% endif %}
+</p>

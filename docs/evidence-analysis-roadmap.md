@@ -25,6 +25,84 @@ inference, entity resolution and extending the
 summary claim and reject suggestions without changing originals. Unavailable
 evidence cannot leak through retrieval or generated answers.
 
+## Which phone number should a reviewer open first?
+
+Keep the current [Repeated identifiers](analysis.md#repeated-identifiers)
+order. In the [offline trial](../core/analysis/tests/test_contact_frequency.py)
+for [#399](https://github.com/aaronspindler/pandect/issues/399),
+opening the least frequent number first helped at a reception desk and
+delayed useful comparisons in a repeat-visit file. Neither order recovered
+a link that the phone rule excluded.
+
+### What one comparison shows
+
+The fictional office register has twelve service slips. A separate filing
+key says which belong together. The trial checks pairs of slips, leaving
+each occurrence-to-person decision with its original reviewer.
+
+| Slips | Phone after removing formatting | Account label | Reported unit | Filing key |
+| --- | --- | --- | --- | --- |
+| A and B | Same reception line, 8/12 | Harbour, 4/12 | East, 2/12 versus West, 1/12 | Separate |
+| I and J | Same direct line, 2/12 | Harbour, 4/12 | Quay, 3/12 | Together |
+| I and K | Direct line, 2/12 versus new line, 1/12 | Harbour, 4/12 versus Harbr, 1/12 | Quay, 3/12 | Together |
+| D and L | Reception line, 8/12 versus missing | Gull, 2/12 | Missing versus East, 2/12 | Together |
+
+Counts include every selected, active slip in the current case in the
+denominator. A blank field contributes no match. The trial reads the saved
+phone findings, preserves the international prefix and compares the other
+two fields literally. It keeps each original and finding link. A known
+repeat import counts once only when the fixture's slip letter and original
+bytes agree. Identical contact fields alone never collapse two slips.
+
+### Coverage and effort
+
+Each selection of twelve slips has 66 possible pairs. The trial requires
+the same nonempty phone number. The current page lists the largest groups
+of originals first. For comparison the trial expands each group into
+pairs in slip order. The alternative starts with the fewest distinct slips
+sharing a number. The same identifier digest breaks ties in both orders.
+
+| Selection | Candidates | True pairs missed by either order | False leads in first ten, current | False leads in first ten, rare first |
+| --- | ---: | ---: | ---: | ---: |
+| Office | 29 | 3 of 4 | 10 | 9 |
+| Repeat visits | 13 | 1 of 11 | 0 | 3 |
+
+At the office I and J move from 29th to first. K's number changed and L's
+is absent. In the other register, five visits to one service file produce
+ten related pairs. Three rarer lines put relatives with separate files,
+a reassigned number and conflicting units ahead of those visits. Even an
+exact match on all three fields occurs across separate family files.
+
+Inspecting the slips in the first ten pairs required one group page in
+either register with the current order. Rare first required two at the
+office and four for visits. A keyboard replay in Chromium and WebKit
+opened the actual groups and checked each required passage. Median times
+over four runs per browser were 0.34–0.40 seconds in the current order,
+0.68–0.79 for the office alternative and 1.29–1.54 for the visits
+alternative. These measure navigation and rendering only. Machine load
+affects the times.
+
+Computing both orders together took five database queries per selection.
+Median times for eleven local calls to `compare` after extraction were
+25 milliseconds for the office and 29 for visits. A separate run with
+`tracemalloc` showed peak Python allocations below 200 KiB. The
+experiment covers twelve slips at a time. Each additional record on a
+shared line produces another pair for every earlier record on that line.
+
+A reimport can move a group up the current list. The distinct-slip count
+and tie order stayed fixed. Archiving a source removed the pair and
+changed the denominator. A second accessible case and an unselected slip
+did not affect either order. Access withdrawal blocked a fresh comparison
+and its source links. Accept, reject and unresolved decisions kept their
+reviewers and did not affect the trial.
+
+These examples are small. Ten pairs from one file are correlated, as are
+household labels and shared numbers. Frequency measures the selection and
+cannot establish identity, ownership or assignment at the time. There was
+no consistent gain to justify fitting weights or adding Splink. Revisit the
+order with independent filing keys and measured investigator reading time
+on representative, authorized samples before changing the workflow.
+
 ## Then: targeted specialist tools
 
 Visual or entity-linking additions to [sighting groups](analysis.md#sighting-groups)
@@ -34,7 +112,9 @@ need exact source anchors and reviewable comparisons.
   to representative case material, especially enlarged crops and shared
   templates. Improve supported plate conditions and retain ambiguous readings,
   source regions and alternatives. Similarity establishes neither the same
-  capture nor owner/driver.
+  capture nor owner/driver. Defer [HEIC still metadata](analysis-extraction.md#heic-still-trial)
+  until a reader can distinguish a tag attached to the primary image from an
+  unlinked tag with the same group name and value.
 - **Structured documents:** define formats before adding tables, forms and
   transactions. Preserve units, headers, row/column meaning, subtotals and document
   type before aggregation.
@@ -50,6 +130,63 @@ need exact source anchors and reviewable comparisons.
 errors, alternatives and source anchors. Evaluate negatives and resource limits
 before making quality claims.
 
+## Renewed contact in a call history
+
+Keep [#227](https://github.com/aaronspindler/pandect/issues/227) in
+[offline tests](../phone/tests/test_renewed_contact.py). A missing week can
+produce the same apparent break as a genuine change. The
+[call history import](evidence.md#call-history-csv-import) preserves records,
+but the first and last calls cannot establish continuous reporting. Before
+adding a check to Findings, require independent evidence of coverage, a
+reviewable basis for identifying copies and tests on representative exports.
+
+### Trial rule
+
+`renewed-contact.v1` asks one question per reported number on one source line.
+Use the importer's phone comparison key across both directions. Require calls
+on at least three distinct UTC dates in 1–7 June 2026. Compare the last of
+those calls with the **first** call for that number in 8–28 June. Break time
+ties by original CSV row. Flag an elapsed interval of at least 14 full days.
+No return means no candidate. The check describes recorded calls. It cannot
+establish who used a number, whether a call connected or whether anyone
+communicated another way.
+
+The synthetic fixture declares the reporting days, expected row count and any
+verified copies independently of the call times. Require all 28 days, an
+unsampled export and 1–256 published, active telephone records from that
+completed import. A missing or unusable row, unknown number, out-of-window
+time or invalid copy reference makes coverage insufficient for the whole
+comparison. Omit a copy only when the fixture points directly to an earlier
+original and both raw rows agree. Keep every original.
+
+### What the trial found
+
+- Replaying the same saved import twice returned identical calculations,
+  checksums and source links. Rows 3, 4 and 2 cover three baseline days.
+  Row 5 copies row 4. Row 6 at noon on 21 June is exactly 14 days after
+  row 2. A separate 15-day run returned no candidate.
+- Keeping every other row removed the 14 June call and turned a seven-day
+  interval into 14 days. Declared sampling, two missing reporting days,
+  unknown coverage and an incomplete row count each stopped the comparison.
+  Incorrectly declaring that sample complete produced a false lead.
+- In a separate sensitivity check, we imported each of the 70 four-row
+  subsets of the calls at noon on 1, 2, 4, 5, 7, 14, 21 and 25 June.
+  The rule returned 20 false leads when told each subset was complete.
+  Declaring sampling or supplying the original count of eight stopped all
+  70 comparisons in each trial.
+- Among 100 numbers, 96 lacked enough baseline days and three returned too
+  soon, including one a second below the threshold. Only the intended
+  candidate remained. These examples do not estimate field accuracy.
+
+Run the checked-in scenarios with model routes disabled in the
+[disposable test environment](validation.md#local-checks). The command
+checks the alternating sample. The separate 70-subset trial above used
+every four-row combination in its place.
+
+```sh
+uv run --locked --env-file .env python manage.py test --settings=config.tests.settings phone.tests.test_renewed_contact
+```
+
 ## Conditional research backlog
 
 Population-specific calibration of [pairwise authorship comparisons](pair-authorship.md),
@@ -57,6 +194,11 @@ reference-voice and handwriting/signature comparison, visual landmark
 inference, manipulation triage and video need a concrete use, suitable evaluation
 material, compatible processing and useful abstention. They should not delay
 source linking.
+
+The [dashcam timing trial](vehicle-location-imports.md#dashcam-timing-trial)
+reopened four GPS intervals using known synchronization cues. Keep it
+separate from the [call recording trial](video-timing-study.md). Both need
+independent recordings and timing checks before product use.
 
 Evaluate the [two-writer sequence comparison](analysis-communications.md#compare-two-writers)
 on representative confirmed writing, including changes in topic, channel and
@@ -76,6 +218,86 @@ Video also needs retention, decoding, frame/time provenance and operational
 bounds. Cross-case entity or biometric matching is out of scope.
 Advanced road-route inference and broad semantic linking need evaluation beyond
 observation grouping.
+
+## Reporting gaps in one vehicle export
+
+Defer automatic shared-gap alerts for
+[#396](https://github.com/aaronspindler/pandect/issues/396). Comparing the
+rows together helped distinguish a common gap from a single quiet stream.
+An error of two minutes on one clock could still hide the only observation
+inside the hour. Keep the comparison in
+[offline tests](../geo/tests/test_reporting_gaps.py) until independent
+clock checks, collection records and representative exports are available.
+
+### Reading the six histories
+
+The trial asks whether all six streams missed every expected report **inside**
+14:10–15:10 UTC on 16 September 2026. Select S7 and five peers from one
+[completed import](vehicle-location-imports.md#import-workflow). In the
+resumed example, CSV rows 3 and 4 bracket the hour for S7. Rows 7–8, 11–12,
+15–16, 19–20 and 23–24 bracket it for the other five. Each row retains the
+vehicle, reported serial, checksum and source number. Use **Created Time**
+in the export timezone. Keep **Received Time** separate. In the Toronto
+example, 10:10 local is 14:10 UTC and the receipt arrives at 15:45 UTC.
+
+`reporting-gap.v1` uses six distinct assignments and at most 96 active
+observations. An unfinished import, possible copies or missing active rows
+stop the comparison. It reads the whole selected batch regardless of display
+filters. An identical acquisition or another feed with matching times
+contributes no peers. A synthetic recorder log identifies the batch, file
+digest and timezone, and supplies the window, expected intervals, clock
+exceptions and any documented outage independently of the observations.
+
+For each stream, keep the last row at or before the start, all rows inside
+and the first at or after the end. Require both endpoints at the selected
+times for S7. Compare exact endpoints for peers with a second rule allowing
+up to one minute **outside** either boundary. Never drop an interior row.
+All six clocks must be usable and the expected interval must be known,
+positive and at most 20 minutes. Show the reason for each exclusion. A
+missing boundary or uncertain clock leaves the shared comparison open.
+
+Zero retained rows alone leaves coverage unknown. A log ending at 14:10 and
+six matching last rows support an export cutoff. An explicit outage entry
+for the hour supports a reported outage unless a row contradicts it. Neither
+the endpoint pair nor the absence of records establishes continuous coverage,
+a stop, a route, concealment or recorder failure.
+
+### Comparing the decisions
+
+The eight labelled exports include three shared gaps. All six streams resume
+after a gap, the log also reports an outage, or one peer brackets the gap by
+an extra minute on each side. Controls cover one quiet stream, three quiet
+streams, the export ending, a report halfway through the hour on every stream
+and hourly reporting with no interior row due.
+
+| Review rule | Shared gaps found | False alerts | Shared gaps missed |
+| --- | ---: | ---: | ---: |
+| Every [vehicle report](analysis.md#reports-and-search) has an interval of at least 30 minutes | 3/3 | 2/5 | 0 |
+| Inspect each report for a bracketed hour with no interior observations | 3/3 | 1/5 | 0 |
+| Align rows with the recorder log and require exact boundaries | 2/3 | 0/5 | 1 |
+| Allow one minute for peers | 3/3 | 0/5 | 0 |
+
+The first two rules simulate reviewing separate reports. Pandect currently
+flags individual intervals. In a local replay after warm-up, the median
+scripted review took 95 ms for six reports, 9.6 ms for exact alignment and
+9.0 ms with one minute allowed. Each path ran eight times per export, alternating
+order. These times cover database reads and scripted decisions. Human review
+time and field accuracy remain unmeasured.
+
+A separate sweep shifted both endpoints outward by one minute for each
+subset of the five peers. The exact rule detected 1 of 32 shared gaps.
+The wider rule detected all 32 and raised no alert in 32 repeats with a peer
+report at 14:11. With S12 two minutes fast, however, a 15:09 report read
+15:11. Trusting the clock produced a false alert. Marking it uncertain left
+five eligible streams and withheld the alert. Preserve both clocks and check
+the recorder before interpreting the gap.
+
+Run the eight scenarios, clock counterexample and access checks in a
+[disposable test environment](validation.md#local-checks).
+
+```sh
+uv run --locked --env-file .env python manage.py test --settings=config.tests.settings geo.tests.test_reporting_gaps
+```
 
 ## Delivery requirements
 
@@ -159,6 +381,10 @@ group and one in the second. Removing the writer produced the same errors.
 
 ### Evaluation still needed
 
+- The [invoice revision study](analysis-extraction.md#invoice-revision-study)
+  found three links in ten generated pairs. Defer PDF history and signature
+  report import until multiple writers and supplied reports are qualified.
+  Native text and the rendered page disagreed after a second update.
 - For [plate readings #113](https://github.com/aaronspindler/pandect/issues/113),
   [the filter #327](https://github.com/aaronspindler/pandect/pull/327) excludes
   partial and ambiguous readings from new exact matches. The

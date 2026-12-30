@@ -32,6 +32,7 @@ from geo.map_navigation import prerequisite_return
 from people.forms import PersonDeleteForm, PersonForm
 from people.models import Person
 from socialmedia.models import SherlockReview
+from socialmedia.telegram_reviews import person_decisions
 from text.models import WrittenAttribution
 from ui.dialogs import form_saved, render_quick_form, render_record, wants_record
 from ui.navigation import list_query
@@ -104,7 +105,13 @@ def person_detail(request, case_id, person_id):
     )
     account_page = _account_page(person, request.GET)
     navigation, params = record_navigation(
-        request, case.pk, "account_page", "poi_page", "evidence_page", "findings_page"
+        request,
+        case.pk,
+        "account_page",
+        "poi_page",
+        "evidence_page",
+        "findings_page",
+        "telegram_page",
     )
     if account_page and not request.GET.get("account_page"):
         params["account_page"] = account_page
@@ -142,6 +149,9 @@ def person_detail(request, case_id, person_id):
                 ),
                 ACCOUNTS_PER_PAGE,
             ).get_page(account_page),
+            "telegram_reviews": Paginator(person_decisions(person), 10).get_page(
+                request.GET.get("telegram_page")
+            ),
             "has_sherlock_scans": person.sherlock_scans.exists(),
             "related_evidence": related_evidence,
             "related_findings": related_findings,
@@ -234,7 +244,10 @@ def person_delete(request, case_id, person_id):
         from socialmedia.captures import profile_captures
 
         captures = profile_captures(case).filter(hit__scan__person=person).exists()
-        blocked = bool(related["rows"] or writing or captures)
+        telegram_reviews = Paginator(person_decisions(person), 10).get_page(
+            request.GET.get("telegram_page")
+        )
+        blocked = bool(related["rows"] or writing or captures or telegram_reviews)
         form = (
             None
             if blocked
@@ -270,6 +283,7 @@ def person_delete(request, case_id, person_id):
             "related": related,
             "writing": writing,
             "captures": captures,
+            "telegram_reviews": telegram_reviews,
             "list_query": list_query(request),
         },
         status=409 if form and form.stale else 400 if request.method == "POST" else 200,

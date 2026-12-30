@@ -8,6 +8,8 @@ from django.urls import reverse
 
 from audio.navigation import audio_reader_params
 from core.evidence.types import CALL_KINDS, KINDS
+from document.travel_parser import LABELS as FLIGHT_FIELDS
+from document.web_archive import MAX_RECORDS as MAX_WARC_RECORDS
 from ui.navigation import PASSAGE_PATTERN
 
 
@@ -104,17 +106,27 @@ def reader_location(request, kind):
     params = list_params(request)
     for key, limit in (
         ("document_page", 100),
+        ("reference_line", 65536),
+        ("warc_record", MAX_WARC_RECORDS),
         ("source_page", 999999999),
         ("message_source_page", 999999999),
         ("findings_page", 999999999),
         ("results_page", 999999999),
+        ("comparison_page", 999999999),
         ("thread_page", 999999999),
         ("reply_page", 999999999),
         ("conversation_list_page", 999999999),
         ("attachment_page", 999999999),
     ):
         value = request.GET.get(key, "")
-        if key == "document_page" and kind != "document":
+        if key == "comparison_page" and kind != "image":
+            continue
+        if (
+            key in {"document_page", "reference_line", "warc_record"}
+            and kind != "document"
+        ):
+            continue
+        if key == "warc_record" and len(request.GET.getlist(key)) != 1:
             continue
         if (
             len(value) <= 9
@@ -123,6 +135,16 @@ def reader_location(request, kind):
             and 0 < int(value) <= limit
         ):
             params[key] = value
+    if kind == "document" and "calendar_from" in request.GET:
+        from document.forms import CalendarWindowForm
+
+        dates = CalendarWindowForm(request.GET)
+        if dates.is_valid():
+            params.update(
+                {key: day.isoformat() for key, day in dates.cleaned_data.items()}
+            )
+    if kind == "document" and request.GET.get("travel_field") in FLIGHT_FIELDS:
+        params["travel_field"] = request.GET["travel_field"]
     if "document_page" in params and re.fullmatch(
         r"[0-9a-f-]{36}\.[0-9]{1,4}\.[0-9]{1,3}", request.GET.get("statement_cell", "")
     ):
@@ -148,6 +170,8 @@ def reader_location(request, kind):
                 pass
         elif re.fullmatch(PASSAGE_PATTERN, passage):
             params["passage"] = passage
+    if re.fullmatch(r"[0-9a-f]{64}", request.GET.get("cited_version", "")):
+        params["cited_version"] = request.GET["cited_version"]
     token = request.GET.get("source_return", "")
     if token and len(token) <= 8192:
         params["source_return"] = token

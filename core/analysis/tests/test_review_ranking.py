@@ -11,7 +11,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from core.analysis.catalogue import finding_queryset
+from core.analysis.catalogue import finding_queryset, identifier_queryset
 from core.analysis.ranking import rank_findings
 from core.analysis.review_signals import REVIEW_SIGNALS
 from core.analysis.services import start_run
@@ -72,7 +72,7 @@ class ReviewRankingTests(EvidenceViewTestMixin, TestCase):
             process_run(run.pk)
             run.refresh_from_db()
             self.assertEqual(run.status, "complete")
-            self.assertEqual(run.method_version, "5")
+            self.assertEqual(run.method_version, "6")
         findings = finding_queryset(self.case, {})
         self.assertCountEqual(
             findings.filter(match_kind="phone").values_list("match_key", flat=True),
@@ -89,6 +89,66 @@ class ReviewRankingTests(EvidenceViewTestMixin, TestCase):
             reverse("core:analysis:connections", args=[self.case.pk])
         )
         self.assertEqual(response.context["groups"], [])
+
+    def test_repeated_cve_creates_only_an_identifier_group(self):
+        for body in ("CVE-2099-00000", "CVE-2099-00000, +1 202 555 0100"):
+            note = self.original(body)
+            run, _ = start_run(
+                self.users["editor"],
+                self.case.pk,
+                "entities",
+                [{"kind": "text", "id": note.pk}],
+            )
+            process_run(run.pk)
+        self.login("viewer")
+        response = self.client.get(
+            reverse("core:analysis:connections", args=[self.case.pk])
+        )
+        self.assertEqual(
+            [(g["match_kind"], g["value"]) for g in response.context["groups"]],
+            [("identifier", "CVE-2099-00000")],
+        )
+
+    def test_old_phone_inside_cve_stays_in_history_but_cannot_make_a_match(self):
+        notes = [
+            self.original("CVE-2099-00000, 2099-00000"),
+            self.original("Tel 2099-00000"),
+            self.original("cve-2099-00000"),
+            self.original("CVE-2099-1234 5550101"),
+        ]
+        sources = snapshot_sources(
+            self.case, [{"kind": "text", "id": note.pk} for note in notes]
+        )
+
+        def occurrence(index, label, start, end):
+            key = sources[index]["id"]
+            return {
+                "source_ids": [key],
+                "label": label,
+                "text": notes[index].body[start:end],
+                "anchors": [{"source_id": key, "start": start, "end": end}],
+            }
+
+        saved = self.publish(
+            sources=sources,
+            items=[
+                occurrence(0, "Identifier candidate", 0, 14),
+                occurrence(0, "Phone candidate", 4, 14),
+                occurrence(0, "Phone candidate", 16, 26),
+                occurrence(1, "Phone candidate", 4, 14),
+                occurrence(2, "Identifier candidate", 0, 14),
+                occurrence(2, "Phone candidate", 4, 14),
+                occurrence(3, "Identifier candidate", 0, 13),
+                occurrence(3, "Phone candidate", 4, 21),
+            ],
+        )
+        AnalysisRun.objects.filter(pk=saved.run_id).update(method_version="5")
+        for filters in ({}, {"history": "all"}):
+            eligible = identifier_queryset(self.case, filters).filter(
+                match_kind="phone"
+            )
+            self.assertCountEqual(eligible.values_list("item_index", flat=True), [2, 3])
+        self.assertEqual(saved.findings.filter(match_kind="phone").count(), 5)
 
     def test_earlier_candidates_remain_visible_without_promoting_a_false_match(self):
         self.login("viewer")

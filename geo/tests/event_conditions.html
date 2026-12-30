@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Two caption checks · Pandect study</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --ink: light-dark(#162035, #eff2fa);
+    --muted: light-dark(#526179, #b1bed2);
+    --link: light-dark(#354bd1, #a7b7ff);
+    --line: light-dark(#d9dfe7, #364258);
+    --tint: light-dark(#f0f3fe, #222d4c);
+  }
+  body {
+    margin: 0 auto; padding: 1.7rem clamp(1rem, 5vw, 4.5rem) 3rem; max-width: 57rem;
+    font: 1rem/1.5 system-ui, sans-serif; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+    background: light-dark(#fff, #151a25); color: var(--ink);
+  }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; }
+  header, small, footer { color: var(--muted); font-size: .92rem; }
+  header, small { font-weight: 600; }
+  h1 { font-size: clamp(1.7rem, 4vw, 2.45rem); line-height: 1.1; margin: 1.6rem 0 .65rem; letter-spacing: -.04em; }
+  h2 { font-size: 1.25rem; line-height: 1.25; margin: .3rem 0 .65rem; }
+  p { margin: .3rem 0; max-width: 73ch; }
+  section, footer { margin-top: 1.4rem; padding-top: 1.3rem; border-top: 1px solid var(--line); }
+  ul { margin: .7rem 0; padding-left: 1.5rem; }
+  li { margin: .5rem 0; }
+  .readings { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); margin: 1.25rem 0; }
+  .reading { border-inline-start: 3px solid var(--line); padding-left: .8rem; }
+  .value { font-size: 1.6rem; font-weight: 650; letter-spacing: -.02em; margin: .15rem 0; }
+  .note { padding: .8rem 1rem; background: var(--tint); border-radius: .45rem; margin: 1rem 0; }
+  summary { color: var(--link); padding: .7rem 0; min-height: 2.75rem; box-sizing: border-box; cursor: pointer; font-weight: 650; }
+  summary:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+  details + details { border-top: 1px solid var(--line); }
+  details[open] { padding-bottom: 1rem; }
+  code { font-size: .92em; }
+  .compass { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; }
+  .compass div { flex: 1 1 21rem; }
+  svg { max-width: 100%; width: 11rem; color: var(--link); }
+  @media print {
+    :root { color-scheme: light; }
+    section, details, .reading { break-inside: avoid; }
+  }
+</style>
+<header><span>Pandect · Offline study</span><span>30 December 2026</span></header>
+<main>
+  <h1>Two caption checks</h1>
+  <p>{{ scope }} {{ limits }}</p>
+  <section aria-labelledby="sun">
+    <small>01 &nbsp; Toronto · {{ clock.day }} · {{ clock.zone }}</small>
+    <h2 id="sun">What could “{{ clock.literal }}” mean?</h2>
+    <p>The caption omits AM and PM. Compare both readings at {{ clock.point.0 }}° N, 79.38° W, with {{ clock.minutes }} minutes of uncertainty either way.</p>
+    <div class="readings">
+      {% for row in clock.readings %}
+        <div class="reading">
+          <strong>{{ row.local|slice:"11:16" }} local</strong> · {{ row.utc|slice:"11:" }}
+          <p class="value">{{ row.elevation|floatformat:1 }}°</p>
+          <p>Sun {% if row.high < 0 %}below{% else %}above{% endif %} the horizon</p>
+          <small>{{ row.low|floatformat:1 }}° to {{ row.high|floatformat:1 }}° · Azimuth {{ row.azimuth|floatformat:1 }}°</small>
+        </div>
+      {% endfor %}
+    </div>
+    <p><strong>Inconclusive without orientation.</strong> A visible shadow in the photograph alone supplies no true bearing. Keep both times.</p>
+    <details>
+      <summary>Compare with an independent survey</summary>
+      <div class="compass">
+        <svg viewBox="0 0 176 176" role="img" aria-label="True north up. The example post casts a shadow at {{ late.observed }} degrees east of north.">
+          <circle cx="88" cy="88" r="62" fill="none" stroke="currentColor"/>
+          <path d="M88 26V150 M26 88H150" stroke="currentColor" stroke-dasharray="3 4"/>
+          <g fill="currentColor" text-anchor="middle" font-size="14">
+            <text x="88" y="17">N</text><text x="88" y="171">S</text>
+            <text x="10" y="93">W</text><text x="166" y="93">E</text>
+            <circle cx="88" cy="88" r="4"/>
+            <path d="M86 88V47H81L88 32 95 47H90V88Z" transform="rotate({{ late.observed }} 88 88)"/>
+          </g>
+        </svg>
+        <div>
+          <p><strong>{{ late.orientation }}</strong> gives the example shadow a bearing of {{ late.observed }}° clockwise from true north.</p>
+          <p>At 17:56 the opposite solar bearing is {{ late.shadow|floatformat:1 }}° (difference {{ late.difference|floatformat:1 }}°). At the two time limits it is {{ late.shadow_endpoints.0|floatformat:1 }}° and {{ late.shadow_endpoints.1|floatformat:1 }}°.</p>
+          <p>At 05:56 the sun is below the horizon. There is no direct solar shadow to compare.</p>
+        </div>
+      </div>
+      <p class="note">{{ shadow_limit }} Even a close match cannot identify the time.</p>
+    </details>
+    <details>
+      <summary>Check the inputs and a near-horizon example</summary>
+      <p>{{ clock.date_source }} supports the date. {{ clock.position_source }} supports the position. The example uses Toronto civil time at UTC−04:00.</p>
+      <p>{{ clock.method }}. The range samples geometric elevation every minute and omits refraction, buildings and terrain.</p>
+      <p>Try 07:35 on the same day. The sampled range of {{ horizon.low|floatformat:1 }}° to {{ horizon.high|floatformat:1 }}° crosses the horizon. Withhold direction within 2° of the horizon or overhead.</p>
+    </details>
+  </section>
+  <section aria-labelledby="snow">
+    <small>02 &nbsp; Northern Ontario · 1 January 2024 · 12:07 UTC</small>
+    <h2 id="snow">Did it snow at the stage?</h2>
+    <p>{{ claim }} The chosen station is {{ weather.chosen.name }} ({{ weather.chosen.id }}).</p>
+    <div class="readings">
+      {% for row in weather.hours %}
+        <div class="reading">
+          <strong>{{ row.reported_utc|slice:"11:16" }} UTC</strong> · {{ row.minutes|floatformat:0 }} min
+          <p class="value">{{ row.temperature|floatformat:1 }} °C</p>
+          <p>Precipitation · {% if row.precipitation == None %}Unknown{% else %}{{ row.precipitation }} mm{% endif %}</p>
+          <small>{{ row.local|slice:"11:16" }} station time{% if row.id in weather.nearest %} · Nearest{% endif %}</small>
+        </div>
+      {% endfor %}
+    </div>
+    <div class="note"><strong>Inconclusive.</strong> The nearest report was seven minutes earlier and about 8.54 km away. All three amounts are missing. A low temperature cannot establish snowfall.</div>
+    <details>
+      <summary>Inspect the station choice and three exact requests</summary>
+      <p>We compared two catalogue entries locally against the stage at {{ weather.venue.0 }}, {{ weather.venue.1 }}. This is a limited shortlist.</p>
+      <ul>
+        {% for station in weather.stations %}
+          <li><strong>{{ station.name }}</strong> · {{ station.id }} · {{ station.distance_m|floatformat:0 }} m<br>
+            Hourly flag {{ station.has_hourly_data }} · {{ station.first }} to {{ station.last }}<br>
+            {{ station.point.0 }}, {{ station.point.1 }} · Retrieved {{ station.retrieved }}<br>
+            <code>{{ station.source }}</code>
+          </li>
+        {% endfor %}
+      </ul>
+      <p>Welcome Island carries an hourly flag of “N” despite the reported date range and available 2024 rows. Check each requested hour directly.</p>
+      {% with row=weather.hours.1 %}
+        <p>The hourly point ({{ row.point.0 }}, {{ row.point.1 }}) is {{ row.distance_m|floatformat:0 }} m from the stage and {{ offset_m|floatformat:1 }} m from the catalogue point.</p>
+      {% endwith %}
+      <p>{{ weather.method }}. Each request uses the public station ID and one UTC hour. No stage coordinates leave this file.</p>
+      <ul>
+        {% for row in weather.hours %}
+          <li><strong>{{ row.id }}</strong> · Retrieved {{ row.retrieved }}<br>
+            <code>{{ row.request }}</code><br>
+            Weather “{{ row.weather }}” · Row flag {{ row.flag|default:"absent" }} · Temperature flag {{ row.temperature_flag|default:"absent" }} · Precipitation flag {{ row.precipitation_flag|default:"absent" }}
+          </li>
+        {% endfor %}
+      </ul>
+    </details>
+    <details>
+      <summary>See the five-hour error, summer time and missing coverage</summary>
+      <p><strong>Rejected.</strong> The generic datetime request for noon UTC returned {{ weather.shifted.reported_utc }} UTC, five hours late. Only the explicit UTC hour supplied the noon reading.</p>
+      <p><strong>Summer check.</strong> On 1 July 2024 at 12:00 UTC the station label read 07:00. Toronto civil time was {{ weather.summer.civil|slice:"11:16" }}. This row reported {{ weather.summer.precipitation }} mm.</p>
+      <p><strong>Coverage check.</strong> {{ weather.gap.issue }} at 12:00 UTC on 1 January 1993. The check stops without substituting another station or a model estimate.</p>
+      {% for row in controls %}
+        <p>Retrieved {{ row.retrieved }}<br><code>{{ row.request }}</code></p>
+      {% endfor %}
+    </details>
+  </section>
+</main>
+<footer><p>{{ weather.credit }}</p><p>{{ weather.notice }} {{ weather.licence }}</p></footer>
+</html>

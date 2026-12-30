@@ -56,13 +56,14 @@
     </nav>
   </details>
   <details data-intake-method open>
-    <summary><h2 id="import-records-heading" tabindex="-1">Import records</h2> {% include 'ui/components/icon.html' with name='chevron-down' %}<span>Messages, call history or vehicle locations</span></summary>
+    <summary><h2 id="import-records-heading" tabindex="-1">Import records</h2> {% include 'ui/components/icon.html' with name='chevron-down' %}<span>Messages, channel posts, calls or vehicle locations</span></summary>
     <nav class="evidence-intake-links" aria-labelledby="import-records-heading">
       <a class="record-link" href="{% url 'geo:vehicle_import_upload' case_id=case.pk %}{% querystring intake_params from='intake' %}" aria-label="Import vehicle locations">{% include 'ui/components/icon.html' with name='car' %}Vehicle locations</a>
       <a class="record-link" href="{% url 'phone:imessage_upload' case_id=case.pk %}{% querystring intake_params from='intake' %}" aria-label="Import message CSV">{% include 'ui/components/icon.html' with name='message' %}Message CSV</a>
       <a class="record-link" href="{% url 'phone:imessage_html_upload' case_id=case.pk %}{% querystring intake_params from='intake' %}" aria-label="Import message HTML">{% include 'ui/components/icon.html' with name='messages' %}Message HTML</a>
       <a class="record-link" href="{% url 'phone:instagram_start' case_id=case.pk %}{% querystring intake_params %}" aria-label="Import Instagram messages">{% include 'ui/components/icon.html' with name='message-circle' %}Instagram messages</a>
       <a class="record-link" href="{% url 'phone:screenshot_upload' case_id=case.pk %}{% querystring intake_params from='intake' %}" aria-label="Import message screenshots">{% include 'ui/components/icon.html' with name='photo' %}Message screenshots</a>
+      <a class="record-link" href="{% url 'core:evidence:create' case.pk %}{% querystring intake_params kind='document' public_source='telegram' %}">{% include 'ui/components/icon.html' with name='messages' %}Telegram channel export</a>
       <a class="record-link" href="{% url 'phone:call_history_upload' case_id=case.pk %}{% querystring intake_params from='intake' %}" aria-label="Import call history CSV">{% include 'ui/components/icon.html' with name='phone' %}Call history CSV</a>
     </nav>
   </details>

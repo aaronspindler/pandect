@@ -63,13 +63,25 @@ def citation_inputs(case, trip):
             "input__observation__source_description",
         )[: MAX_OBSERVATIONS + 1]
     )
+    return verified_inputs(trip, members)
+
+
+def verified_inputs(trip, members):
+    """Check a bounded, ordered trip from the case reader or a portable case."""
     inputs = [member.input for member in members]
     if (
-        len(inputs) != trip.source_count
+        not 2 <= trip.source_count <= MAX_OBSERVATIONS
+        or len(inputs) != trip.source_count
         or len({item.observation_id for item in inputs}) != trip.source_count
         or inputs[0].observation.observed_at != trip.start_at
         or inputs[-1].observation.observed_at != trip.end_at
-        or any(item.snapshot != _snapshot(item.observation) for item in inputs)
+        or any(
+            item.generation_id != trip.generation_id
+            or item.observation.vehicle_id != trip.vehicle_id
+            or item.sha256 != item.observation.sha256
+            or item.snapshot != _snapshot(item.observation)
+            for item in inputs
+        )
     ):
         return []
     if trip.generation.method_version == METHOD_VERSION and (

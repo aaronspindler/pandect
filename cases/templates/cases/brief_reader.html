@@ -1,0 +1,31 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}{% endblock %} · Pandect</title>
+  <script src="{% static 'ui/theme.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'ui/tokens.css' %}">
+  <link rel="stylesheet" href="{% static 'ui/primitives.css' %}">
+  <link rel="stylesheet" href="{% static 'ui/app.css' %}">
+  <link rel="stylesheet" href="{% static 'core/packet.css' %}">
+  {% include 'ui/components/private_session.html' %}
+  <script src="{% static 'ui/page.js' %}" defer></script>
+  <script src="{% static 'ui/live.js' %}" defer></script>
+</head>
+<body data-workspace-document>
+{# Keep access checks active without showing the case name, workspace or flash messages. #}
+<div hidden data-case-activity-url="{% url 'cases:activity' case.pk %}?access=1" data-case-events-url="{% url 'case_events' case.pk %}">
+  <span id="processing-activity-count"></span>
+</div>
+<main class="main-content" id="main-content" tabindex="-1">
+<div class="actions" data-activity-feedback hidden>
+  <span role="status" data-activity-message></span>
+  <button class="button button-secondary" type="button" data-activity-retry>Retry updates</button>
+</div>
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

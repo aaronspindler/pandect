@@ -12,6 +12,8 @@ from django.utils.html import escape
 
 from cases.models import CaseMembership
 from core.analysis.navigation import finding_url, run_url
+from core.analysis.projection import equivalence_key
+from core.analysis.retries import retry_analysis
 from core.analysis.services import start_run
 from core.analysis.source_dependence import compare_sources
 from core.analysis.source_picker import source_choices
@@ -19,11 +21,14 @@ from core.analysis.source_resolution import resolve_active_inputs
 from core.analysis.sources import selection, source_id
 from core.analysis.tests.report_fixtures import ReportTestMixin
 from core.analysis.tests.test_gateway import CONFIG
+from core.analysis.tests.test_long_wording import numbered_pair
 from core.analysis.tests.testing import external_grant_kwargs, mock_worker_operation
 from core.analysis.worker import process_run
+from core.case_search.material import rows
 from core.evidence.citation_navigation import citation_link
 from core.models import AnalysisResult, AnalysisReview, AnalysisRun
 from document.models import DocumentEvidence
+from document.tests.test_comparison import extract
 from phone.models import (
     CallEvidenceAttachment,
     CommunicationContext,
@@ -385,6 +390,167 @@ class SourceDependenceTests(ReportTestMixin, TestCase):
                 self.assertContains(self.client.get(url), "View source review", count=1)
             else:
                 self.assertNotContains(self.client.get(url), "View source review")
+
+    def test_paged_literal_changes_keep_both_acquisitions_and_current_review(self):
+        original, edit = numbered_pair(1400)
+        left, right = self.note("First", original), self.note("Second", edit)
+        copy = self.note("Another acquisition", original)
+        tokens = [f"text:{item.pk}" for item in (left, right, copy)]
+        run = self.complete(*tokens)
+        self.assertEqual(run.method_version, "2")
+        result = run.result
+        self.assertEqual(len(result.data["items"]), 3)
+        self.assertEqual(
+            [len(i["differences"]) for i in result.data["items"]], [200, 0, 200]
+        )
+        self.assertEqual(len(result.data["acquisitions"]), 3)
+        link = finding_url(self.case.pk, run.pk, 0, history={"difference_page": 20})
+        action = reverse(
+            "core:analysis:source_review",
+            args=[self.case.pk, run.pk],
+            query={"finding": 1, "difference_page": 20},
+        )
+        self.assertContains(self.client.get(link), f'action="{escape(action)}"')
+        invalid = self.client.post(action, {"decision": "unresolved"})
+        self.assertContains(invalid, "Difference 200", status_code=400)
+        self.assertEqual(
+            invalid.context["differences"][-1]["origin"],
+            link.replace("#finding-1", "#difference-200"),
+        )
+        response = self.client.post(
+            action, {"decision": "unresolved", "comment": "Check the amended totals"}
+        )
+        self.assertRedirects(response, link)
+        self.login("viewer")
+        page = self.client.get(link)
+        self.assertContains(page, "Difference 200")
+        self.assertContains(page, "<mark>2399</mark>")
+        self.assertContains(page, "<mark>8399</mark>")
+        self.assertContains(page, "Check the amended totals")
+        self.assertNotContains(page, "Save decision")
+        self.assertEqual(len(page.context["differences"]), 10)
+        row = page.context["differences"][-1]
+        for side, expected in zip(row["sides"], ("2399", "8399"), strict=True):
+            url = side["links"][0][1]
+            self.assertIn("?passage=", url)
+            self.assertContains(
+                self.client.get(url),
+                f'id="cited-passage" tabindex="-1">{expected}</mark>',
+            )
+        self.login("editor")
+        next_run = self.complete(*tokens, previous_run=run)
+        self.assertEqual(next_run.result.data, result.data)
+        self.assertEqual(result.reviews.get().comment, "Check the amended totals")
+        self.assertFalse(next_run.result.reviews.exists())
+
+    def test_differences_open_the_selected_pdf_page_and_withhold_stale_offsets(self):
+        first, second = [
+            extract(
+                self.case, name, PASSAGE, f"The initial estimate was {value} dollars."
+            )
+            for name, value in (("Notice", 600), ("Amendment", 900))
+        ]
+        tokens = [
+            f"document:{record.pk}:-:{choice['result_id']}"
+            for record, choice in (first, second)
+        ]
+        run = self.complete(*tokens)
+        detail = finding_url(self.case.pk, run.pk, 0)
+        page = self.client.get(detail)
+        self.assertContains(page, "<mark>600</mark>")
+        self.assertContains(page, "<mark>900</mark>")
+        pending = self.start(*tokens)
+        (row,) = page.context["differences"]
+        for side, entry, number in zip(
+            row["sides"], run.inputs, ("600", "900"), strict=True
+        ):
+            self.assertEqual(len(entry["extraction_sha256"]), 64)
+            extraction = AnalysisResult.objects.get(pk=entry["result_id"])
+            self.assertEqual(
+                side["links"],
+                [("Page 2", finding_url(self.case.pk, extraction.run_id, 1))],
+            )
+            self.assertContains(
+                self.client.get(side["links"][0][1]), f"{number} dollars"
+            )
+        data = extraction.data
+        data["items"][1]["anchors"][0]["page"] = 1
+        AnalysisResult.objects.filter(pk=extraction.pk).update(data=data)
+        self.assertEqual(process_run(pending.pk), "source_changed")
+        self.assertContains(self.client.get(detail), "Result withheld")
+        self.assertEqual(self.review(run).status_code, 409)
+        download = reverse("core:analysis:download", args=[self.case.pk, run.pk])
+        self.assertEqual(self.client.get(download).status_code, 404)
+        _, created, issue = retry_analysis(
+            self.users["editor"], self.case.pk, pending.pk
+        )
+        self.assertFalse(created)
+        self.assertEqual(issue, "source_changed")
+
+    @override_settings(PANDECT_AIRGAP=False)
+    def test_new_comparisons_keep_the_query_and_result_out_of_hosted_search(self):
+        tokens = [f"text:{self.note(title).pk}" for title in ("Notice", "Wire")]
+        chooser = reverse("core:analysis:create", args=[self.case.pk])
+        with patch("core.analysis.submission_views.related_sources") as related:
+            response = self.client.post(
+                chooser,
+                {
+                    "browse_sources": "search",
+                    "q": "Notice",
+                    "operation": "source_dependence",
+                },
+            )
+        related.assert_not_called()
+        self.assertContains(response, "Notice")
+        with patch("core.case_search.indexing.changed") as index:
+            run = self.complete(*tokens)
+        index.assert_not_called()
+        self.assertFalse(
+            rows(self.case, "report", "").filter(pk=run.result.pk).exists()
+        )
+
+    def test_version_one_keeps_its_decision_and_rerun_pins_the_same_extraction(self):
+        original = self.document("report.txt")
+        extraction = self.complete(f"document:{original.pk}", operation="native_text")
+        note = self.note("Handwritten copy")
+        tokens = (f"document:{original.pk}:-:{extraction.result.pk}", f"text:{note.pk}")
+        run = self.complete(*tokens)
+        self.assertEqual(
+            self.review(run, comment="Both reproduce the original.").status_code, 302
+        )
+        run.method_version = "1"
+        run.inputs[0].pop("extraction_sha256")
+        AnalysisRun.objects.filter(pk=run.pk).update(
+            inputs=run.inputs, method_version="1", equivalence_key=equivalence_key(run)
+        )
+        run.refresh_from_db()
+        detail = self.client.get(finding_url(self.case.pk, run.pk, 0))
+        self.assertContains(detail, "Both reproduce the original.")
+        self.assertContains(detail, "Review closed")
+        self.assertEqual(self.review(run).status_code, 409)
+        successor = self.complete(*tokens, previous_run=run)
+        self.assertEqual(successor.inputs[0]["result_id"], run.inputs[0]["result_id"])
+        self.assertIn("extraction_sha256", successor.inputs[0])
+        self.assertFalse(successor.result.reviews.exists())
+
+    def test_interruption_retains_no_partial_pairs_and_retry_is_idempotent(self):
+        sources = [
+            self.note(str(n), text)
+            for n, text in enumerate((*numbered_pair(1400), PASSAGE))
+        ]
+        run = self.start(*(f"text:{item.pk}" for item in sources))
+        with patch("text.analysis.deterministic.monotonic", side_effect=[0, 1, 10]):
+            self.assertEqual(process_run(run.pk), "wording_time_limit")
+        self.assertFalse(AnalysisResult.objects.filter(run=run).exists())
+        retry, created, issue = retry_analysis(
+            self.users["editor"], self.case.pk, run.pk
+        )
+        self.assertTrue(created, issue)
+        self.assertEqual(retry.inputs, run.inputs)
+        self.assertEqual(process_run(retry.pk), str(retry.result.pk))
+        self.assertEqual(process_run(retry.pk), "complete")
+        self.assertEqual(len(retry.result.data["items"]), 3)
+        self.assertEqual(AnalysisResult.objects.count(), 1)
 
     def test_bounds_and_cross_case_inputs(self):
         tokens = [f"text:{self.note(str(i), 'one ' * 1250).pk}" for i in range(9)]

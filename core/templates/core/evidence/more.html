@@ -2,6 +2,7 @@
 <details class="evidence-more" data-disclosure="overlay">
   <summary class="button button-secondary" aria-label="More" data-tooltip="More" title="More">{% include 'ui/components/icon.html' with name='dots' %}<span class="evidence-toolbar-label">More</span></summary>
   <div class="evidence-more-panel">
+    {% if kind == 'image' and not item.is_archived %}<a class="record-link" href="{% url 'core:evidence:assignments' case.pk item.pk %}">Check assignments</a>{% endif %}
     {% if can_edit %}
     {% if not item.is_archived %}<a class="record-link" href="{% url 'core:working_sets:evidence' case.pk kind item.pk %}">Add to working set</a>{% endif %}
     {% if not item.is_archived and important_marked %}{% include 'core/important/reader_actions.html' with important_menu=True %}{% endif %}
@@ -10,6 +11,7 @@
       {% partialdef html %}<a class="record-link" href="{% url 'phone:imessage_html_upload' case_id=case.pk %}?document={{ item.pk }}">Import message HTML</a>{% endpartialdef %}
       {% if call_history_csv %}
         {% partial csv %}
+        {% if not has_travel_manifest %}<a class="record-link" href="{% url 'core:evidence:travel_manifest' case.pk item.pk %}">Review travel manifest</a>{% endif %}
         <a class="record-link" href="{% url 'phone:call_history_upload' case_id=case.pk %}?document={{ item.pk }}">Import call history CSV</a>
       {% elif message_html %}
         {% partial html %}
@@ -20,7 +22,9 @@
         {% if not message_html %}{% partial html %}{% endif %}
       </details>
     {% endif %}
-    {% if not item.is_archived and not request.GET.audio_attachment %}<a class="record-link" href="{% url 'cases:briefs' case.pk %}?kind={{ kind }}&amp;original={{ item.pk }}">Use in a case brief</a>{% endif %}
+    {% if not item.is_archived and not request.GET.audio_attachment %}<a class="record-link" href="{% url 'cases:briefs' case.pk %}?kind={{ kind }}&amp;original={{ item.pk }}">Use in a case brief</a>
+      <a class="record-link" href="{% url 'cases:follow_up_original' case.pk kind item.pk %}">Start a follow-up</a>
+    {% endif %}
     {% partialdef checks inline %}
     <div id="evidence-rerun" data-live-region data-live-poll="false">
     {% if can_edit and not item.is_archived and findings_page and not analysis_pending and not analysis_form.errors %}<form data-collection-context method="post" action="{% url 'core:analysis:process_evidence' case.pk kind item.pk %}{{ list_suffix }}#evidence-analysis-error">{% csrf_token %}{{ analysis_form.submission_id }}{% processing_notice case kind rerun=item.pk actor=user %}<button type="submit">{% if has_evidence_analysis %}Run checks again{% else %}Run checks{% endif %}</button></form>{% endif %}

@@ -1,0 +1,11 @@
+<div class="activity-count">
+  <span>
+    {% if count.url %}<a class="record-link" href="{{ count.url }}">{% endif %}
+    <strong>{{ count.count }}<span class="activity-kind"> {{ label }}{{ count.count|pluralize }}</span></strong> · {{ count.cited }} cited
+    {% if count.url %}<span class="sr-only"> · Open {{ count.originals }} original{{ count.originals|pluralize }}</span></a>{% endif %}
+    {% if count.originals != count.count %}<small>{{ count.originals }} original{{ count.originals|pluralize }}</small>{% endif %}
+    {% if count.date_only %}<small>{{ count.date_only }} date only</small>{% endif %}
+    {% if count.estimates %}<small>{{ count.estimates }} estimated</small>{% endif %}
+  </span>
+  <small{% if count.coverage == 'Partial' %} class="activity-partial"{% endif %}>{{ count.coverage }} coverage</small>
+</div>

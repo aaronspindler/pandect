@@ -35,6 +35,12 @@ def is_email_filename(filename):
 
 
 class _EmailMessage(EmailMessage):
+    @property
+    def encoded_body(self):
+        # Even get_payload(decode=False) may replace bytes using a declared
+        # charset. Strict transfer decoding needs the unmodified ASCII payload.
+        return self._payload
+
     def unclear_mime(self):
         return any(
             len(fields) > 1 or fields[0].defects
@@ -89,7 +95,7 @@ class _HTMLText(HTMLParser):
             self.chunks.append(data)
 
 
-def _inspect_parts(message):
+def inspect_parts(message):
     pending = [(message, (), False)]
     parts = defects = 0
     header_bytes = 0
@@ -151,9 +157,12 @@ def _raw_headers(part, names, issues):
     return "\n".join(fields)
 
 
-def _manifest(message, records, body):
+def _manifest(message, records, body, preview):
     issues = set()
-    headers = _raw_headers(message, MESSAGE_FIELDS | MIME_FIELDS, issues)
+    names = MESSAGE_FIELDS | MIME_FIELDS
+    if preview:
+        names |= _IDENTITY.keys()
+    headers = _raw_headers(message, names, issues)
     skipped = []
     for part, path in records:
         if part is body:
@@ -182,7 +191,7 @@ def _manifest(message, records, body):
     return {"headers": headers, "skipped": skipped}, sorted(issues)
 
 
-def _text_body(part):
+def _text_body(part, html=None):
     payload = part.get_payload(decode=True)
     if payload is None:
         return "", False
@@ -196,7 +205,7 @@ def _text_body(part):
         text = payload.decode("utf-8", errors="replace")
         clean_decode = False
     if part.get_content_type() == "text/html":
-        parser = _HTMLText()
+        parser = html or _HTMLText()
         parser.feed(text)
         parser.close()
         text = "\n".join(
@@ -205,12 +214,12 @@ def _text_body(part):
     return text, clean_decode
 
 
-def parse_email(content):
+def read_email(content):
     boundary = HEADER_END.search(content, 0, MAX_HEADER_BYTES + 4)
     if boundary is None:
         if len(content) > MAX_HEADER_BYTES:
             raise ParserFailure("email_header_limit")
-        return {"status": "unsupported", "reason": "email_headers_missing"}
+        return None
     if boundary.start() > MAX_HEADER_BYTES:
         raise ParserFailure("email_header_limit")
     try:
@@ -220,6 +229,20 @@ def parse_email(content):
     except RecursionError:
         raise ParserFailure("email_structure_limit") from None
 
+    return message if any(name in message for name in HEADERS) else None
+
+
+def parse_email(content, *, inventory_only=False, travel=False, preview=False):
+    message = read_email(content)
+    if message is None:
+        return {"status": "unsupported", "reason": "email_headers_missing"}
+    records, defects = inspect_parts(message)
+    body = message.get_body(preferencelist=("plain", "html"))
+    manifest, coverage = _manifest(message, records, body, preview)
+    if inventory_only:
+        # A cited part stays reviewable even when the body exceeds the text limit.
+        return {"status": "complete", "format": "Email", "email_manifest": manifest}
+
     headers = []
     header_defects = False
     for name in HEADERS:
@@ -227,18 +250,18 @@ def parse_email(content):
         for field in fields:
             header_defects |= bool(field.defects)
             headers.append(f"{name}: {' '.join(str(field).split())}")
-    if not headers:
-        return {"status": "unsupported", "reason": "email_headers_missing"}
-
-    records, defects = _inspect_parts(message)
-    body = message.get_body(preferencelist=("plain", "html"))
-    manifest, coverage = _manifest(message, records, body)
     skipped = len(manifest["skipped"])
     body_format = "Unavailable"
+    html = None
+    body_text, clean_decode = "", False
+    if travel and body and body.get_content_type() == "text/html":
+        from document.travel_parser import ReservationHTML
+
+        html = ReservationHTML()
     text = "\n".join(headers)
     if body is not None:
         before_decode = len(body.defects)
-        body_text, clean_decode = _text_body(body)
+        body_text, clean_decode = _text_body(body, html)
         defects += len(body.defects) - before_decode
         if body.get_content_type() == "text/html":
             body_format = "Text extracted from HTML"
@@ -262,7 +285,7 @@ def parse_email(content):
         coverage.append("Null characters were replaced in decoded text.")
     if len(text.encode("utf-8")) > MAX_TEXT:
         raise ParserFailure("extracted_text_limit")
-    return {
+    result = {
         "status": "complete",
         "format": "Email",
         "version": f"Python {sys.version_info.major}.{sys.version_info.minor} email",
@@ -272,3 +295,92 @@ def parse_email(content):
         "partial": bool(coverage),
         "coverage": " ".join(coverage) or "Listed headers and plain-text body decoded.",
     }
+    if travel:
+        from document.travel_parser import extract
+
+        path = next((path for record, path in records if body is record), None)
+        result["travel"] = extract(
+            message,
+            body_text,
+            path,
+            html,
+            reliable=clean_decode and not defects and "\x00" not in body_text,
+            skipped=skipped,
+        )
+    return result
+
+
+# Check just the top-level physical lines. Do not look for identifiers in the
+# subject, quoted messages, attached originals, address fields or MIME bodies.
+_IDENTITY = {
+    "message-id": "Message-ID",
+    "in-reply-to": "In-Reply-To",
+    "references": "References",
+}
+_ATOM = rb"[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+"
+_DOT_ATOM = _ATOM + rb"(?:\." + _ATOM + rb")*"
+_MESSAGE_ID = re.compile(rb"<" + _DOT_ATOM + rb"@" + _DOT_ATOM + rb">")
+_MAX_IDS = 16
+
+
+def _identifiers(value):
+    """RFC 5322 §3.6.4, conservative dot-atoms with folding whitespace only."""
+    data = value.strip(b" \t\r\n")
+    ids = []
+    while data:
+        match = _MESSAGE_ID.match(data)
+        if not match or match.end() > 254 or len(ids) == _MAX_IDS:
+            return []
+        ids.append(match[0].decode("ascii"))
+        data = data[match.end() :].lstrip(b" \t\r\n")
+    return ids
+
+
+def reference_headers(content):
+    boundary = HEADER_END.search(content, 0, MAX_HEADER_BYTES + 4)
+    if boundary is None or boundary.start() > MAX_HEADER_BYTES:
+        return {"fields": [], "issues": ["Missing or oversized header block."]}
+    lines = content[: boundary.start()].splitlines(keepends=True)
+    fields = []
+    index = 0
+    while index < len(lines):
+        start = index
+        index += 1
+        while index < len(lines) and lines[index].startswith((b" ", b"\t")):
+            index += 1
+        key, colon, _ = lines[start].partition(b":")
+        if not colon or not re.fullmatch(rb"[!-9;-~]+", key):
+            return {"fields": [], "issues": ["Malformed header block."]}
+        name = _IDENTITY.get(key.decode("ascii").lower())
+        if not name:
+            continue
+        raw = b"".join(lines[start:index]).rstrip(b"\r\n")
+        if len(raw) > 1024 or len(fields) >= 8:
+            return {"fields": [], "issues": ["Identifier header limit reached."]}
+        ids = _identifiers(raw[len(key) + 1 :])
+        fields.append(
+            {
+                "header": name,
+                "line_start": start + 1,
+                "line_end": index,
+                "raw_header": raw.decode("ascii", "backslashreplace").replace(
+                    "\0", r"\x00"
+                ),
+                "ids": ids,
+            }
+        )
+    issues = []
+    for name in _IDENTITY.values():
+        matches = [field for field in fields if field["header"] == name]
+        if name == "Message-ID" and not matches:
+            issues.append("Missing Message-ID.")
+        elif len(matches) > 1:
+            issues.append(f"Repeated {name} fields.")
+            for field in matches:
+                field["ids"] = []
+        elif matches:
+            ids = matches[0]["ids"]
+            if not ids or (name == "Message-ID" and len(ids) != 1):
+                issues.append(f"Unsupported or malformed {name}.")
+                matches[0]["ids"] = []
+    return {"fields": fields, "issues": issues}

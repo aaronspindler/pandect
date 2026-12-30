@@ -1,0 +1,31 @@
+<details class="disclosure analysis-source-comparison" id="claim-passages">
+  <summary>Compare passages · {{ trace.quoted }} of {{ sources|length }} sources quoted</summary>
+  {% if trace.unquoted %}<p>{{ trace.unquoted }} source{{ trace.unquoted|pluralize }} without a verified quotation. Check copies and unresolved results below.</p>{% endif %}
+  {% if trace.ordered %}
+    <p>By message or call time. Earlier accounts may be missing.</p>
+  {% else %}
+    <p>In comparison order. A missing time or a date alone leaves the sequence uncertain.</p>
+  {% endif %}
+  <p class="muted">A denial or correction can repeat the claim word for word.</p>
+  <ol class="source-list">
+    {% for row in trace.rows %}
+    {% with item=row.item passage=row.passage link=row.item.sources.0 %}
+      <li>
+        <a class="record-link" href="{{ item.url }}">{{ link.label }} · {{ item.label }}</a>{% if item.ai_suggestion %} · AI suggestion{% endif %}
+        <p>{{ link.kind_label }}{% if row.source.source %} · {{ row.source.source }}{% endif %}
+          {% if passage.sender %} · Reported sender {{ passage.sender }}{% elif link.attachment_label or link.derived %} · Check attribution in the original{% endif %}</p>
+        {% if passage %}
+          <p>{% if trace.earliest and passage.reported == trace.earliest %}<strong>Earliest timed passage</strong> · {% endif %}
+            {% if passage.reported %}{{ passage.time_label }} {{ passage.reported|date:'j M Y, H:i:s T' }}{% elif passage.day %}Message date {{ passage.day|date:'j M Y' }} · Time unknown{% else %}Publication time unknown{% endif %}
+            · {% if passage.collected %}Collected {{ passage.collected|date:'j M Y, H:i:s T' }}{% else %}Collection time unknown{% endif %}</p>
+          <blockquote class="analysis-occurrence">{{ passage.before }}<mark>{{ passage.match }}</mark>{{ passage.after }}</blockquote>
+          <p class="muted">{% if row.same_words %}Same wording as the claim · {% endif %}{% if passage.segment %}Extraction item {{ passage.segment }} · {% endif %}Character offsets {{ passage.start }}–{{ passage.end }}</p>
+          {% if item.dependency_url %}<a class="record-link" href="{{ item.dependency_url }}">Reviewed shared source</a>{% endif %}
+        {% else %}
+          <p>No verified quotation</p>
+        {% endif %}
+      </li>
+    {% endwith %}
+    {% endfor %}
+  </ol>
+</details>

@@ -1,6 +1,9 @@
 """Check the meaning and consistency of retained records before publication."""
 
 import hashlib
+from datetime import datetime
+from functools import lru_cache
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.core.exceptions import ValidationError
@@ -17,8 +20,16 @@ from phone.instagram_parser import (
 )
 from phone.models import CallHistoryRow, CallPersonLink
 from socialmedia.captures import validate_public_url
+from socialmedia.telegram import (
+    MAX_BYTES,
+    MAX_ENTRIES,
+    ChannelError,
+    public_address,
+    read_channel,
+)
 
 from .transfer_counts import check_count
+from .transfer_large_records import DiskRecords
 from .transfer_records import (
     CALL_EVIDENCE,
     EVIDENCE,
@@ -119,10 +130,211 @@ def check_relationships(instances, relationships):
     _check_instagram_pages(instances, relationships)
     _check_export_contexts(instances, relationships)
     _check_originals(instances, relationships)
+    _check_assignment_history(instances["image.assignmentreview"], relationships)
     _check_message_sources(instances, relationships)
     _check_vehicle_locations(instances)
+    _check_travel_manifests(instances, relationships)
     _check_saved_chats(instances)
     _check_saved_analysis(instances)
+    _check_follow_ups(instances, relationships)
+    _check_time_comparisons(instances, relationships)
+
+
+def _check_follow_up_sources(instances, refs, when):
+    # Missing references are inventoried separately. Later edits and archival
+    # can make a historical version unavailable without invalidating the task.
+    if "result_id" in refs:
+        results = instances["core.analysisresult"]
+        key = record_uuid(refs["result_id"])
+        if key in results:
+            result = results[key]
+            if result.created_at > when or refs["item_index"] >= len(
+                result.data.get("items", ())
+            ):
+                raise GraphError("Invalid follow-up finding.")
+        return
+    for ref in refs:
+        kind, _, key = ref.partition(":")
+        originals = instances[typed_kind(kind)]
+        pk = record_uuid(key)
+        if pk in originals and originals[pk].created_at > when:
+            raise GraphError("Follow-up predates a cited original.")
+
+
+def _check_follow_ups(instances, relationships):
+    # A large transfer can stream changes in arbitrary order. Index the sequence
+    # on the existing disk-backed store, then validate one handoff at a time.
+    changes = instances["cases.followupchange"]
+    total = 0
+    for change in changes.values():
+        key = b"follow" + change.task_id.bytes + str(change.number).encode()
+        if key in relationships:
+            raise GraphError("Duplicate follow-up change.")
+        relationships[key] = change.pk.bytes
+        total += 1
+    for task in instances["cases.followup"].values():
+        if not task.question.strip() or not task.gap:
+            raise GraphError("Invalid follow-up question.")
+        prefix = b"follow" + task.pk.bytes
+        prior = None
+        number = 1
+        while pk := relationships.pop(prefix + str(number).encode(), None):
+            change = changes[UUID(bytes=pk)]
+            if (
+                not change.status
+                or (prior and change.created_at < prior.created_at)
+                or (change.status == "open" and change.sources)
+                or (
+                    change.status == "resolved"
+                    and (
+                        not prior
+                        or prior.status != "open"
+                        or change.assignee_id != prior.assignee_id
+                        or change.due_on != prior.due_on
+                    )
+                )
+            ):
+                raise GraphError("Invalid follow-up history.")
+            _check_follow_up_sources(
+                instances,
+                task.sources if number == 1 else change.sources,
+                change.created_at,
+            )
+            prior = change
+            total -= 1
+            number += 1
+        if not prior:
+            raise GraphError("Missing initial assignment.")
+    if total:
+        raise GraphError("Incomplete follow-up history.")
+
+
+def _check_travel_manifests(instances, relationships):
+    for label in ("document.travelmanifest", "document.travelerlink"):
+        for item in instances[label].values():
+            try:
+                item.clean()
+            except (
+                ValidationError,
+                ValueError,
+                TypeError,
+                AttributeError,
+                OverflowError,
+            ):
+                raise GraphError("Invalid travel manifest or person link.") from None
+            if label == "document.travelmanifest":
+                key = b"manifest" + item.document_id.bytes
+            else:
+                key = b"traveler" + item.manifest_id.bytes + bytes([item.source_row])
+            if key in relationships:
+                raise GraphError("Repeated manifest or person link.")
+            relationships[key] = b""
+
+
+def _check_time_comparisons(instances, relationships):
+    """Validate the same statement pages and current trip the reader requires."""
+    from core.evidence.time_comparison import digest
+    from document.analysis.presentation import transaction_rows
+
+    documents = instances["document.documentevidence"]
+    pending = 0
+    last_result_id, lines = None, None
+    for comparison in instances["core.timecomparison"].values():
+        try:
+            # Keep at most one rebuilt extraction, even for a large package.
+            if last_result_id != comparison.result_id:
+                lines = transaction_rows(comparison.result)
+                last_result_id = comparison.result_id
+            comparison.checked_readings(verified_rows=lines)
+        except (
+            ValidationError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            ValueError,
+            TypeError,
+        ):
+            raise GraphError(
+                "Invalid recorded time comparison in case package."
+            ) from None
+        trip = comparison.member.trip
+        generation = trip.generation
+        if (
+            generation.state.current_generation_id == generation.pk
+            and generation.state.revision == generation.revision
+        ):
+            relationships.setdefault(b"compared-trip" + trip.pk.bytes, b"")
+
+        checked = b"compared-result" + comparison.result_id.bytes
+        if checked in relationships:
+            continue
+        relationships[checked] = b""
+        for source in comparison.result.run.inputs:
+            if source.get("kind") != "document":
+                raise GraphError("Invalid source for a statement comparison.")
+            document_id = record_uuid(source.get("evidence_id"))
+            if document_id in documents and documents[document_id].sha256 != source.get(
+                "sha256"
+            ):
+                raise GraphError("The comparison cites another statement version.")
+        for row in lines.values():
+            if record_uuid(row["document_id"]) not in documents:  # Unavailable history.
+                continue
+            index = row["index"]
+            key = b"statement-page" + comparison.result_id.bytes + index.to_bytes(4)
+            if key not in relationships:
+                anchors = comparison.result.data["items"][index]["anchors"]
+                relationships[key] = digest(
+                    [row["document_id"], row["sha256"], anchors]
+                ).encode()
+                pending += 1
+    if last_result_id is not None:
+        _check_compared_trips(instances, relationships)
+    if not pending:
+        return
+    for passage in instances["core.extractedpassage"].values():
+        key = (
+            b"statement-page" + passage.result_id.bytes + passage.item_index.to_bytes(4)
+        )
+        if (required := relationships.pop(key, None)) is not None:
+            if (
+                passage.kind != "document"
+                or passage.attachment_id
+                or required
+                != digest(
+                    [str(passage.evidence_id), passage.evidence_sha256, passage.anchors]
+                ).encode()
+            ):
+                raise GraphError("The comparison cites a changed statement page.")
+            relationships[key] = b""  # A second passage for this page is ambiguous.
+            pending -= 1
+    if pending:
+        raise GraphError("A statement page cited by the comparison is missing.")
+
+
+def _check_compared_trips(instances, relationships):
+    """Keep at most one citation's worth of membership IDs per referenced trip."""
+    from geo.trip_citations import MAX_OBSERVATIONS, verified_inputs
+
+    members = instances["geo.vehicletripsource"]
+    for member in members.values():
+        key = b"compared-trip" + member.trip_id.bytes
+        ids = relationships.pop(key, None)
+        if ids is None:
+            continue
+        if ids.count(b" ") >= MAX_OBSERVATIONS:
+            raise GraphError("Too many observations in a compared trip.")
+        relationships[key] = ids + str(member.pk).encode() + b" "
+    for trip in instances["geo.vehicletrip"].values():
+        ids = relationships.pop(b"compared-trip" + trip.pk.bytes, None)
+        if ids is None:
+            continue
+        ordered = sorted(
+            (members[record_uuid(identifier.decode())] for identifier in ids.split()),
+            key=lambda member: member.ordinal,
+        )
+        if not verified_inputs(trip, ordered):
+            raise GraphError("A compared trip no longer matches its observations.")
 
 
 def _check_instagram_pages(instances, relationships):
@@ -187,6 +399,25 @@ def _check_message_original(item, relationships):
         and _group_source_key(item.pk, item.group_source_id) not in relationships
     ):
         raise GraphError("The group message's original source is missing.")
+
+
+def _check_assignment_history(reviews, relationships):
+    """Only the latest review can be current. Deletion can leave none."""
+    for review in reviews.values():
+        try:
+            review.clean()
+        except ValidationError, ValueError, TypeError, AttributeError, OverflowError:
+            raise GraphError("Invalid assignment review in case package.") from None
+        key = f"assignment:{review.event_id}:{review.kind}:{review.resource}".encode()
+        newest = review
+        if prior_id := relationships.pop(key, None):
+            prior = reviews[UUID(bytes=prior_id)]
+            older, newest = sorted((prior, review), key=lambda item: item.created_at)
+            if older.current or (
+                newest.current and older.created_at == newest.created_at
+            ):
+                raise GraphError("Invalid current assignment review.")
+        relationships[key] = newest.pk.bytes
 
 
 def _check_originals(instances, relationships):
@@ -468,8 +699,104 @@ def _check_saved_chats(instances):
         check_count(row)
 
 
+def _check_notice_pair(instances, inputs):
+    from core.analysis.sources import source_id
+    from socialmedia.event_notices import capture_snapshot
+
+    if len(inputs) != 2 or inputs[0].get("evidence_id") == inputs[1].get("evidence_id"):
+        raise GraphError("An event comparison requires two notices.")
+    for source in inputs:
+        key = record_uuid(source.get("evidence_id"))
+        saved = source.get("notice_capture")
+        if (
+            source["kind"] != "text"
+            or source["id"] != source_id({"kind": "text", "id": key})
+            or type(saved) is not dict
+            or source.get("attachment_id")
+            or source.get("result_id")
+            or source.get("geocode_candidate") is not None
+        ):
+            raise GraphError("An event comparison requires a public excerpt.")
+        if key not in instances["text.textevidence"]:
+            continue  # An unavailable original is recorded separately.
+        captures = instances["socialmedia.publiccapture"]
+        pk = record_uuid(saved.get("id"))
+        if (
+            pk not in captures
+            or instances["text.textevidence"][key].sha256 != source.get("sha256")
+            or captures[pk].text_id != key
+            or capture_snapshot(captures[pk]) != saved
+        ):
+            raise GraphError("The event notice no longer matches its public capture.")
+
+
+def _check_notice_report(instances, row, read_notice):
+    from core.analysis.sources import Source
+    from socialmedia.event_notices import build_report
+    from socialmedia.event_parser import MAX_CHARACTERS
+
+    texts = instances["text.textevidence"]
+    sources, captures = [], []
+    for entry in row.run.inputs:
+        key = record_uuid(entry["evidence_id"])
+        if key not in texts:
+            return  # Unavailable history is retained but cannot be displayed.
+        sources.append(Source(entry["id"], "text", texts[key]))
+        captures.append(entry["notice_capture"])
+    if sum(len(source.text) for source in sources) > MAX_CHARACTERS:
+        raise GraphError("Event notice inputs exceed the comparison limit.")
+    try:
+        parsed = [read_notice(source.text) for source in sources]
+    except AnalysisError:
+        raise GraphError(
+            "The event notice parser could not verify the report."
+        ) from None
+    expected = build_report(sources, parsed, captures)
+    if row.data != expected or row.run.status != expected["outcome"]:
+        raise GraphError("Invalid event notice report in case package.")
+
+
+def receipt_document(inputs):
+    """Every attempt cites one retained or subsequently removed document."""
+    from core.analysis.sources import source_id
+
+    if not isinstance(inputs, list) or len(inputs) != 1:
+        raise GraphError("A BagIt receipt requires one delivery.")
+    entry = inputs[0]
+    pk = record_uuid(entry.get("evidence_id"))
+    if (
+        entry["kind"] != "document"
+        or not isinstance(entry.get("sha256"), str)
+        or not HASH.fullmatch(entry["sha256"])
+        or entry["id"] != source_id({"kind": "document", "id": pk})
+        or any(
+            entry.get(key) is not None
+            for key in ("result_id", "attachment_id", "geocode_candidate", "review_id")
+        )
+    ):
+        raise GraphError("Invalid delivery citation.")
+    return pk
+
+
 def _check_saved_analysis(instances):
+    from socialmedia.event_notices import read_notice
+
+    # Repeated comparisons can share one listing. Bound reuse to this validation.
+    read_for_transfer = lru_cache(maxsize=64)(read_notice)
     for row in instances["core.analysisrun"].values():
+        if row.operation == "bagit_receipt":
+            if row.external_processing or "_execution" in row.parameters:
+                raise GraphError("Delivery receipts require local processing.")
+            pk = receipt_document(row.inputs)
+            documents = instances["document.documentevidence"]
+            if pk in documents and documents[pk].sha256 != row.inputs[0]["sha256"]:
+                raise GraphError("The delivery does not match its citation.")
+        if row.operation == "travel_history" and (
+            row.external_processing or "_execution" in row.parameters
+        ):
+            raise GraphError("Flight comparisons require local processing.")
+        if row.operation == "event_notices":
+            _check_notice_pair(instances, row.inputs)
         if (
             row.status in {"queued", "running"}
             or historical_fields(
@@ -496,6 +823,8 @@ def _check_saved_analysis(instances):
             validate_output({"summary": "", **row.data}, (), source_lengths=lengths)
         except AnalysisError, TypeError, KeyError:
             raise GraphError("Invalid saved analysis result in case package.") from None
+        if row.run.operation == "event_notices":
+            _check_notice_report(instances, row, read_for_transfer)
     for row in instances["core.analysisfinding"].values():
         if row.item_index >= len(row.result.data.get("items", ())):
             raise GraphError("A saved finding is missing its result item.")
@@ -627,6 +956,76 @@ def _check_citation(citation):
         or citation["end"] - citation["start"] != len(citation["quote"])
     ):
         raise GraphError("Invalid saved reply citation.")
+
+
+def check_telegram(instances, revisions):
+    def key(review, number):
+        return (
+            review.capture_id.bytes + review.source_row.to_bytes(4) + number.to_bytes(4)
+        )
+
+    reviews = instances["socialmedia.telegramreview"]
+    for review in reviews.values():
+        capture = review.capture
+        if (
+            not capture.document_id
+            or not public_address(capture.source_url)
+            or not capture.document.original_filename.lower().endswith(".json")
+            or not 1 <= review.source_row <= MAX_ENTRIES
+            or not review.revision
+            or not review.reason.strip()
+            or review.reviewed_at < capture.document.created_at
+            or (review.person_id and review.reviewed_at < review.person.created_at)
+            or key(review, review.revision) in revisions
+        ):
+            raise GraphError("Invalid Telegram review.")
+        revisions[key(review, review.revision)] = (
+            review.reviewed_at.isoformat().encode()
+        )
+    # Transfers can present revisions in any order.
+    for review in reviews.values():
+        if review.revision == 1:
+            continue
+        previous = revisions.pop(key(review, review.revision - 1), None)
+        if (
+            not previous
+            or datetime.fromisoformat(previous.decode()) > review.reviewed_at
+        ):
+            raise GraphError("Invalid Telegram decision history.")
+
+
+def check_telegram_files(records, open_file, pending):
+    """Read each reviewed export once, even when many decisions cite it."""
+    for review in records["socialmedia.telegramreview"]:
+        capture_id = record_uuid(review["capture_id"]).bytes
+        pending.setdefault(capture_id, b"")
+        key = capture_id + review["source_row"].to_bytes(4)
+        identity = f"{review['channel_id']}:{review['post_id']}".encode()
+        if pending.pop(key, identity) != identity:
+            raise GraphError("Two reviews disagree about the source post.")
+        pending[key] = identity
+    documents = records["document.documentevidence"]
+    if not isinstance(records, DiskRecords):
+        documents = {row["id"]: row for row in documents}
+    for capture in records["socialmedia.publiccapture"]:
+        key = record_uuid(capture["id"]).bytes
+        if pending.pop(key, None) is None:
+            continue
+        document = documents.get(capture["document_id"])
+        with open_file(document["file"]) as original:
+            try:
+                channel = read_channel(original.read(MAX_BYTES + 1))
+            except ChannelError:
+                raise GraphError("Invalid Telegram export.") from None
+        for entry in channel.entries:
+            expected = pending.pop(key + entry.row.to_bytes(4), None)
+            if expected is not None and (
+                not entry.reviewable
+                or expected != f"{channel.id}:{entry.data['id']}".encode()
+            ):
+                raise GraphError("A Telegram review has a different source post.")
+    if pending:
+        raise GraphError("A reviewed Telegram post is missing.")
 
 
 def check_sherlock(instances, reviewed_results):

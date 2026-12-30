@@ -1,0 +1,87 @@
+{% extends "ui/base.html" %}
+{% load history_actors %}
+{% block title %}Telegram entry {{ entry.row }} · {{ case.name }}{% endblock %}
+{% block content %}
+<div class="detail-layout" data-workspace-document>
+  <a class="back-link" href="{{ back_url }}">Back to channel</a>
+  <header class="page-header">
+    <div>
+      <h1>Telegram {% if entry.data.type == "service" %}notice{% else %}post{% endif %} {{ entry.data.id }}</h1>
+      <p>{{ channel.name }} · Channel {{ channel.id }} · Entry {{ entry.row }}{% if entry.repeated %} · Repeated ID{% endif %}</p>
+    </div>
+  </header>
+  {% if entry.text %}<p class="original-text" dir="auto">{{ entry.text }}</p>{% elif entry.data.action %}<p>{{ entry.data.action }} {{ entry.data.title }}</p>{% else %}<p>No message text.</p>{% endif %}
+  <dl class="metadata-grid">
+    {% if entry.data.from or entry.data.from_id or entry.data.type == "message" %}
+      <div><dt>Sender as shown</dt><dd>{{ entry.data.from|default:"Unknown" }}{% if entry.data.from_id %} · {{ entry.data.from_id }}{% endif %}</dd></div>
+    {% endif %}
+    {% if entry.data.actor or entry.data.actor_id or entry.data.type == "service" %}
+      <div><dt>Actor as shown</dt><dd>{{ entry.data.actor|default:"Unknown" }}{% if entry.data.actor_id %} · {{ entry.data.actor_id }}{% endif %}</dd></div>
+    {% endif %}
+    <div><dt>Published</dt><dd>{% if entry.published %}{{ entry.published|date:"j M Y, H:i:s T" }}{% else %}Time unknown{% endif %}</dd></div>
+    {% if entry.data.author %}<div><dt>Signature</dt><dd>{{ entry.data.author }}</dd></div>{% endif %}
+    {% if entry.edited or entry.data.edited %}<div><dt>Edited</dt><dd>{% if entry.edited %}{{ entry.edited|date:"j M Y, H:i:s T" }}{% else %}Reported without a verified time{% endif %}</dd></div>{% endif %}
+    {% if entry.data.reply_to_message_id %}<div><dt>Reply to</dt><dd>{% if entry.data.reply_to_peer_id %}{{ entry.data.reply_to_peer_id }} · {% endif %}Message {{ entry.data.reply_to_message_id }}</dd></div>{% endif %}
+    {% if entry.data.forwarded_from or entry.data.forwarded_from_id %}<div><dt>Forwarded from</dt><dd>{{ entry.data.forwarded_from|default:"Unknown" }}{% if entry.data.forwarded_from_id %} · {{ entry.data.forwarded_from_id }}{% endif %}</dd></div>{% endif %}
+    {% if entry.data.saved_from %}<div><dt>Saved from</dt><dd>{{ entry.data.saved_from }}</dd></div>{% endif %}
+    {% if entry.data.via_bot %}<div><dt>Via bot</dt><dd>{{ entry.data.via_bot }}</dd></div>{% endif %}
+    <div><dt>Supplied URL</dt><dd>{{ capture.source_url }}</dd></div>
+    <div><dt>Collected</dt><dd>{{ capture.collected_at|date:"j M Y, H:i:s T" }}</dd></div>
+  </dl>
+  {% if entry.media %}
+    <h2>Media references</h2>
+    <ul>{% for label,path in entry.media %}<li>{{ label }} · <code>{{ path }}</code></li>{% endfor %}</ul>
+    {% if media %}
+      <p class="muted">These retained files share a filename and the public post address. Check each original before relying on it.</p>
+      {% for kind,item in media|slice:":10" %}
+        <div><a class="record-link" href="{% url 'core:evidence:detail' case.pk kind item.pk %}">{{ item.original_filename }} · {{ item.title }}</a></div>
+      {% endfor %}
+      {% if media|length > 10 %}<p>Showing the 10 most recent matches.</p>{% endif %}
+    {% else %}
+      <p class="muted">No matching public file here. The names above are references only.</p>
+    {% endif %}
+  {% endif %}
+  <details class="disclosure">
+    <summary>Original JSON · {{ pointer }}</summary>
+    <p>SHA-256 of {{ capture.document.original_filename }} · <code>{{ capture.document.sha256 }}</code></p>
+    <pre class="original-text">{{ exact }}</pre>
+    <a class="record-link" href="{% url 'core:evidence:download' case.pk 'document' capture.document_id %}">Download original JSON</a>
+  </details>
+  {% if related %}
+  <details class="disclosure">
+    <summary>Other reviewed captures of this post ID</summary>
+    <ul class="record-list">{% for review in related|slice:":10" %}<li><a class="record-link" href="{% url 'core:evidence:telegram_post' case.pk review.capture.document_id review.source_row %}">{{ review.capture.document.title }} · {{ review.capture.collected_at|date:"j M Y, H:i T" }} · Entry {{ review.source_row }}{% if review.capture.document.is_archived %} · Archived{% endif %}</a></li>{% endfor %}</ul>
+    {% if related|length > 10 %}<p>Showing 10 related entries. Compare another export from the channel list.</p>{% endif %}
+  </details>
+  {% endif %}
+  {% if history %}
+    <section class="content-section" aria-labelledby="decisions">
+      <h2 id="decisions" tabindex="-1">Decision history</h2>
+      <ol class="record-list">
+        {% for review in history %}
+        <li class="record-row"><div>
+          <strong>{% if review.pk == latest.pk %}Current{% else %}Earlier{% endif %} · </strong>
+          {% if review.person_id %}<a href="{% url 'people:detail' case.pk review.person_id %}">{{ review.person }}</a>{% else %}Unlinked{% endif %}
+          <p>{{ review.reason|linebreaksbr }}</p>
+          <small>{{ review.reviewed_by|history_name:case }} · {{ review.reviewed_at|date:"j M Y, H:i:s T" }}</small>
+        </div></li>
+        {% endfor %}
+      </ol>
+      {% include "ui/components/pagination.html" with page=history query=request.GET parameter="history_page" anchor="decisions" label="Decision history" only %}
+    </section>
+  {% endif %}
+  {% if form %}
+    <form class="form-layout" method="post" data-unsaved-form>
+      <h2>{% if latest %}Record a new decision{% else %}Review this post{% endif %}</h2>
+      {% csrf_token %}
+      {% include "ui/components/form_fields.html" %}
+      <div class="form-actions">
+        <button type="submit" class="button button-primary">Save decision</button>
+        <a class="record-link" href="{{ back_url }}">Cancel</a>
+      </div>
+    </form>
+  {% elif history.has_previous %}<a class="record-link" href="{{ request.path }}{% querystring history_page=None %}#decisions">Return to the latest decision</a>
+  {% elif capture.document.is_archived %}<p>Restore the archived original to record a decision.</p>
+  {% elif not entry.reviewable %}<p>Only posts with text or a media reference can be linked.</p>{% endif %}
+</div>
+{% endblock %}

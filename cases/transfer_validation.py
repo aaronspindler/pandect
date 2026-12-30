@@ -2,7 +2,13 @@
 
 from collections import OrderedDict
 from contextlib import nullcontext
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import datetime
+from functools import lru_cache
+from hashlib import sha256
+from time import monotonic
+from types import SimpleNamespace
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -10,11 +16,19 @@ from django.utils.functional import SimpleLazyObject
 from django.utils.timezone import is_naive
 
 from core.analysis.errors import AnalysisError
+from core.evidence.types import FILE_KINDS, KINDS
+from core.storage import canonical_bytes
 
 from .transfer_archive import MAX_FILES, MAX_MANIFEST, MAX_RECORDS, TransferError
 from .transfer_attribution import actor_records
 from .transfer_graph_schema import FIELDS
-from .transfer_integrity import check_relationships, check_sherlock
+from .transfer_integrity import (
+    check_relationships,
+    check_sherlock,
+    check_telegram,
+    check_telegram_files,
+    receipt_document,
+)
 from .transfer_large_archive import MAX_LARGE_RECORDS
 from .transfer_large_records import DiskRecords
 from .transfer_records import (
@@ -38,6 +52,18 @@ from .transfer_records import (
 from .transfer_references import missing_references, reference_list
 
 RELATED_RECORD_CACHE_BYTES = 2 * MAX_MANIFEST
+MAX_RECEIPT_FILES = 128
+MAX_RECEIPT_BYTES = 256 * 1024**2
+RECEIPT_SECONDS = 45
+MAX_FLIGHT_FILES = 128
+MAX_FLIGHT_BYTES = 256 * 1024**2
+FLIGHT_SECONDS = 45
+MAX_ORDER_REPLAY_FILES = 128
+MAX_ORDER_REPLAY_BYTES = 256 * 1024**2
+ORDER_REPLAY_SECONDS = 45
+MAX_REFERENCE_FILES = 128
+MAX_REFERENCE_BYTES = 256 * 1024**2
+REFERENCE_SECONDS = 45
 
 
 def validate_data(value, depth=0):
@@ -414,11 +440,16 @@ def validated_instances(graph):
     records = graph["records"]
     review_keys = (
         records.validation_keys()
-        if disk and "socialmedia.sherlockreview" in records
+        if disk
+        and (
+            "socialmedia.sherlockreview" in records
+            or "socialmedia.telegramreview" in records
+        )
         else nullcontext({})
     )
     with review_keys as reviewed_results:
         check_sherlock(instances, reviewed_results)
+        check_telegram(instances, reviewed_results)
     relationship_keys = (
         records.validation_keys()
         if disk
@@ -426,8 +457,12 @@ def validated_instances(graph):
             CALL_EVIDENCE
             | {
                 MESSAGE_GROUP,
+                "cases.followupchange",
                 TEXT_MESSAGE,
                 "phone.communicationcontext",
+                "document.travelmanifest",
+                "document.travelerlink",
+                "image.assignmentreview",
                 INSTAGRAM_SOURCE,
             }
         ).isdisjoint(records)
@@ -444,25 +479,504 @@ def validate(graph):
     return graph
 
 
+@dataclass
+class _OrderReplays:
+    """One import attempt. Keep only digests of verified extractions."""
+
+    verified: dict[bytes, bytes] = dataclass_field(default_factory=dict)
+    files: int = 0
+    size: int = 0
+    seconds: float = 0
+
+
+def _receipt_source(run, result, documents):
+    """Require the original acquisition, not a second delivery of the same bytes."""
+    from core.analysis.sources import Source
+    from document.analysis.bagit import VERSION, delivery_problem
+
+    inputs = run["inputs"]
+    reported = result["provenance"].get("reported_source")
+    provenance = {
+        "operation": "bagit_receipt",
+        "source_inputs": inputs,
+        "method_version": VERSION,
+        "external_processing": False,
+        "reported_source": reported,
+    }
+    if (
+        run["method_version"] != VERSION
+        or not isinstance(reported, str)
+        or len(reported) > 255
+        or canonical_bytes(result["provenance"]) != canonical_bytes(provenance)
+        or run["status"] != result["data"]["outcome"]
+    ):
+        raise GraphError("Invalid delivery history in case package.")
+    pk = receipt_document(inputs)
+    entry = inputs[0]
+    original = documents.get(str(pk))
+    if original is None:
+        return None  # Deleted deliveries leave their receipts unavailable.
+    item = SimpleNamespace(**original)
+    if entry["sha256"] != item.sha256 or delivery_problem(item):
+        raise GraphError("The delivery does not match its citation.")
+    # Source is editable metadata. An older receipt retains its own assertion.
+    item.source = reported
+    return Source(entry["id"], "document", item)
+
+
+def _check_receipts(records, runs, results, open_file):
+    """Compare every receipt with a bounded local replay of its staged ZIP."""
+    from document.analysis.bagit import build_receipt
+
+    documents = records.get("document.documentevidence", {})
+    if not isinstance(records, DiskRecords):
+        documents = {row["id"]: row for row in documents}
+    verified = {}
+    total = 0
+    remaining = RECEIPT_SECONDS
+    for result in results:
+        run = runs.get(result["run_id"])
+        if run["operation"] != "bagit_receipt":
+            continue
+        started = monotonic()
+        source = _receipt_source(run, result, documents)
+        if source is not None:
+            item = source.item
+            key = (source.id, item.source)
+            if key not in verified:
+                total += item.byte_size
+                if (
+                    len(verified) >= MAX_RECEIPT_FILES
+                    or total > MAX_RECEIPT_BYTES
+                    or monotonic() - started >= remaining
+                ):
+                    raise TransferError("receipt_limit")
+                with open_file(item.file) as handle:
+                    raw = handle.read(item.byte_size + 1)
+                if len(raw) != item.byte_size or sha256(raw).hexdigest() != item.sha256:
+                    raise GraphError("The delivery does not match its citation.")
+                if monotonic() - started >= remaining:
+                    raise TransferError("receipt_limit")
+                expected = build_receipt(source, raw, item.sha256)
+                verified[key] = sha256(canonical_bytes(expected)).digest()
+            if sha256(canonical_bytes(result["data"])).digest() != verified[key]:
+                raise GraphError("The receipt does not match its delivery.")
+        remaining -= monotonic() - started
+        if remaining <= 0:
+            raise TransferError("receipt_limit")
+
+
+def _check_flight_report(run, result, documents, read_email):
+    """Rebuild version 1 only from the verified files in this package."""
+    from core.analysis.sources import Source, source_id
+    from core.parser_contract import MAX_BYTES
+    from document.analysis.travel import MAX_EMAILS, build_report
+    from document.email_parser import is_email_filename
+
+    inputs = run["inputs"]
+    provenance = {
+        "method_version": "1",
+        "operation": run["operation"],
+        "external_processing": False,
+        "source_inputs": inputs,
+    }
+    if (
+        not 2 <= len(inputs) <= MAX_EMAILS
+        or run["method_version"] != "1"
+        or canonical_bytes(result["provenance"]) != canonical_bytes(provenance)
+        or len({entry["id"] for entry in inputs}) != len(inputs)
+    ):
+        raise GraphError("Invalid flight comparison in case package.")
+    sources = []
+    for entry in inputs:
+        key = record_uuid(entry.get("evidence_id"))
+        if (
+            entry.get("kind") != "document"
+            or entry["id"] != source_id({"kind": "document", "id": key})
+            or entry.get("result_id")
+            or entry.get("attachment_id")
+            or entry.get("geocode_candidate") is not None
+        ):
+            raise GraphError("Invalid flight comparison source.")
+        original = documents.get(str(key))
+        if original is None:
+            continue  # Already recorded as missing. The report stays withheld.
+        if original["sha256"] != entry.get("sha256") or not is_email_filename(
+            original["original_filename"]
+        ):
+            raise GraphError("The retained email does not match its citation.")
+        sources.append(Source(entry["id"], "document", original))
+
+    if len(sources) != len(inputs):
+        return
+    if sum(source.item["byte_size"] for source in sources) > MAX_BYTES:
+        raise GraphError("Flight comparison exceeds the size limit.")
+    try:
+        expected = build_report(
+            sources,
+            [
+                read_email(s.item["file"], s.item["byte_size"], s.item["sha256"])
+                for s in sources
+            ],
+        )
+    except AnalysisError, OSError:
+        raise GraphError("A flight email could not be verified.") from None
+    if (
+        canonical_bytes(result["data"]) != canonical_bytes(expected)
+        or run["status"] != expected["outcome"]
+    ):
+        raise GraphError("The flight report does not match the original emails.")
+
+
+def _check_flight_reports(records, runs, results, open_file):
+    """Keep bounded parsed fields for this import only, never the original bytes."""
+    from document.analysis.travel import read_message
+
+    documents = records.get("document.documentevidence", {})
+    if not isinstance(records, DiskRecords):
+        documents = {row["id"]: row for row in documents}
+    reads = total = 0
+    remaining = FLIGHT_SECONDS
+
+    @lru_cache(maxsize=64)
+    def read_email(file_id, size, checksum):
+        nonlocal reads, total
+        reads += 1
+        total += size
+        if (
+            reads > MAX_FLIGHT_FILES
+            or total > MAX_FLIGHT_BYTES
+            or monotonic() >= deadline
+        ):
+            raise TransferError("flight_limit")
+        with open_file(file_id) as handle:
+            raw = handle.read(size + 1)
+        if len(raw) != size or sha256(raw).hexdigest() != checksum:
+            raise GraphError("The retained email does not match its citation.")
+        if monotonic() >= deadline:
+            raise TransferError("flight_limit")
+        return read_message(raw)
+
+    for result in results:
+        run = runs.get(result["run_id"])
+        if run["operation"] != "travel_history":
+            continue
+        started = monotonic()
+        deadline = started + remaining
+        _check_flight_report(run, result, documents, read_email)
+        remaining -= monotonic() - started
+        if remaining <= 0:
+            raise TransferError("flight_limit")
+
+
+def _check_order_report(run, result, documents, open_file, replays):
+    """Rebuild the complete comparison, including competing or skipped pages."""
+    from django.conf import settings
+
+    from core.analysis.reprocessing import describe_reprocessing_selection
+    from core.analysis.sources import Source, source_id
+    from document.analysis.deterministic import extract_documents
+    from document.analysis.transactions import MAX_ORDER_DOCUMENTS, check_order_limits
+
+    deadline = monotonic() + ORDER_REPLAY_SECONDS - replays.seconds
+    limit = min(MAX_ORDER_DOCUMENTS, settings.PANDECT_ANALYSIS_MAX_SOURCES)
+    inputs = run["inputs"]
+    provenance = result["provenance"]
+    if (
+        not 1 <= len(inputs) <= limit
+        or len({entry["id"] for entry in inputs}) != len(inputs)
+        or run["external_processing"]
+        or run["method_version"] not in ("6", "7", "8")
+        or provenance.get("source_inputs") != inputs
+        or provenance.get("operation") != run["operation"]
+        or provenance.get("method_version") != run["method_version"]
+        or provenance.get("external_processing") is not False
+    ):
+        raise GraphError("Invalid app order extraction history.")
+    sources = []
+    for entry in inputs:
+        pk = record_uuid(entry.get("evidence_id"))
+        if (
+            entry["kind"] != "document"
+            or entry.get("attachment_id")
+            or entry.get("result_id")
+            or entry.get("geocode_candidate") is not None
+            or entry["id"] != source_id({"kind": "document", "id": pk})
+        ):
+            raise GraphError("Invalid order history citation.")
+        original = documents.get(str(pk))
+        if original is None:
+            continue  # Missing references keep the entire review unavailable.
+        if entry["sha256"] != original["sha256"]:
+            raise GraphError("The document does not match its citation.")
+        sources.append(Source(entry["id"], "document", SimpleNamespace(**original)))
+
+    if len(sources) != len(inputs):
+        return
+
+    def read(source):
+        if monotonic() >= deadline:
+            raise TransferError("order_limit")
+        with open_file(source.item.file) as stream:
+            content = stream.read(source.item.byte_size + 1)
+        if len(content) != source.item.byte_size:
+            raise GraphError("The document does not match its citation.")
+        if monotonic() >= deadline:
+            raise TransferError("order_limit")
+        return content, source.item.sha256
+
+    check_order_limits(sources)
+    # Selection order affects the layout budget and payment comparisons.
+    key = sha256(
+        canonical_bytes([run["method_version"], inputs, run["parameters"]])
+    ).digest()
+    if key not in replays.verified:
+        replays.files += len(sources)
+        replays.size += sum(source.item.byte_size for source in sources)
+        if (
+            replays.files > MAX_ORDER_REPLAY_FILES
+            or replays.size > MAX_ORDER_REPLAY_BYTES
+        ):
+            raise TransferError("order_limit")
+        # Replay the exact heading sets supported by the original extraction.
+        expected = extract_documents(
+            sources, read, booked=run["method_version"] in {"7", "8"}
+        )
+        describe_reprocessing_selection(
+            expected, SimpleNamespace(parameters=run["parameters"])
+        )
+        replays.verified[key] = sha256(canonical_bytes(expected)).digest()
+    if (
+        result["data"]["outcome"] != run["status"]
+        or sha256(canonical_bytes(result["data"])).digest() != replays.verified[key]
+    ):
+        raise GraphError("The app order review does not match the original documents.")
+
+
+def _reference_sources(run, result, originals):
+    """Bind replay to the same original acquisitions and method version."""
+    from core.analysis.sources import Source, source_id
+    from document.analysis.attachments import MAX_EMAILS
+    from document.analysis.droid import MAX_ORIGINALS
+    from document.analysis.references import check_count
+
+    inputs = run["inputs"]
+    if run["operation"] == "email_attachments":
+        if not 2 <= len(inputs) <= MAX_EMAILS + 1:
+            raise GraphError("Invalid email selection.")
+    elif run["operation"] == "droid_report":
+        if not 2 <= len(inputs) <= MAX_ORIGINALS + 1:
+            raise GraphError("Invalid DROID selection.")
+    else:
+        check_count(run["operation"], len(inputs))
+    if (
+        run["method_version"] != "1"
+        or run["external_processing"]
+        or result["provenance"]
+        != {
+            "source_inputs": inputs,
+            "operation": run["operation"],
+            "method_version": "1",
+            "external_processing": False,
+        }
+        or result["data"]["outcome"] != run["status"]
+        or len({entry["id"] for entry in inputs}) != len(inputs)
+    ):
+        raise GraphError("Invalid reference check history.")
+    sources = []
+    for entry in inputs:
+        pk = record_uuid(entry["evidence_id"])
+        kind = entry["kind"]
+        if (
+            kind not in FILE_KINDS
+            or any(
+                entry.get(k) is not None
+                for k in (
+                    "result_id",
+                    "attachment_id",
+                    "geocode_candidate",
+                    "review_id",
+                )
+            )
+            or entry["id"] != source_id({"kind": kind, "id": pk})
+        ):
+            raise GraphError("Invalid reference check citation.")
+        original = originals[kind].get(str(pk))
+        if original is None:
+            continue  # Missing originals keep the whole result unavailable.
+        if entry["sha256"] != original["sha256"]:
+            raise GraphError("The original does not match its citation.")
+        sources.append(Source(entry["id"], kind, SimpleNamespace(**original)))
+    return sources if len(sources) == len(inputs) else []
+
+
+def _check_reference_reports(records, runs, results, open_file):
+    """Repeat a distinct local selection only once per import attempt."""
+    from document.analysis import attachments, droid, exhibits, references
+
+    methods = {
+        "email_references": references.email_references,
+        "exhibit_inventory": exhibits.exhibit_inventory,
+        "email_attachments": attachments.compare,
+        "droid_report": droid.compare,
+    }
+
+    originals = {}
+    for kind in FILE_KINDS:
+        rows = records.get(KINDS[kind]._meta.label_lower, {})
+        originals[kind] = (
+            rows
+            if isinstance(records, DiskRecords)
+            else {row["id"]: row for row in rows}
+        )
+    verified = {}
+    count = size = 0
+    remaining = REFERENCE_SECONDS
+
+    def read(source):
+        if monotonic() >= deadline:
+            raise TransferError("reference_limit")
+        with open_file(source.item.file) as handle:
+            raw = handle.read(source.item.byte_size + 1)
+        if (
+            len(raw) != source.item.byte_size
+            or sha256(raw).hexdigest() != source.item.sha256
+        ):
+            raise GraphError("The original does not match its citation.")
+        if monotonic() >= deadline:
+            raise TransferError("reference_limit")
+        return raw, source.item.sha256
+
+    for result in results:
+        run = runs.get(result["run_id"])
+        operation = run["operation"]
+        if operation not in methods:
+            continue
+        started = monotonic()
+        deadline = started + remaining
+        sources = _reference_sources(run, result, originals)
+        if sources:
+            parameters = run["parameters"]
+            key = sha256(
+                canonical_bytes([operation, run["inputs"], parameters])
+            ).digest()
+            if key not in verified:
+                count += len(sources)
+                size += sum(source.item.byte_size for source in sources)
+                if count > MAX_REFERENCE_FILES or size > MAX_REFERENCE_BYTES:
+                    raise TransferError("reference_limit")
+                expected = methods[operation](
+                    sources, parameters, read=read, report_progress=lambda _: None
+                )
+                verified[key] = sha256(canonical_bytes(expected)).digest()
+            if sha256(canonical_bytes(result["data"])).digest() != verified[key]:
+                raise GraphError("The reference check does not match its originals.")
+        remaining -= monotonic() - started
+        if remaining <= 0:
+            raise TransferError("reference_limit")
+
+
 def validate_files(graph, open_file):
-    """Validate profiles of opaque retained artifacts after archive byte checks."""
+    """Validate retained artifacts, orders and references after archive byte checks."""
     import base64
     from io import BytesIO
 
     from PIL import Image, UnidentifiedImageError
 
     from core.analysis.artifacts import MAX_ARTIFACT_BYTES, decode_artifact
+    from document.analysis import references
+    from document.analysis.transactions import has_order_history
+    from document.travel_manifest import MAX_BYTES, parse
 
     records = graph["records"]
+    for manifest in records.get("document.travelmanifest", ()):
+        file_id = graph_file_id("document.documentevidence", manifest["document_id"])
+        try:
+            with open_file(file_id) as handle:
+                rows = parse(handle.read(MAX_BYTES + 1))
+        except ValidationError:
+            raise GraphError("Unreadable travel manifest source.") from None
+        if [row["cells"] for row in rows] != [row["cells"] for row in manifest["rows"]]:
+            raise GraphError("Travel manifest rows differ from the retained CSV.")
+
+    if "socialmedia.telegramreview" in records:
+        with (
+            records.validation_keys()
+            if isinstance(records, DiskRecords)
+            else nullcontext({}) as pending
+        ):
+            check_telegram_files(records, open_file, pending)
     artifacts = records.get(ARTIFACT, ())
-    if not artifacts:
+    runs = records.get("core.analysisrun", ())
+    extracts = any(run["operation"] == "native_text" for run in runs)
+    receipts = any(run["operation"] == "bagit_receipt" for run in runs)
+    flights = any(run["operation"] == "travel_history" for run in runs)
+    reviews = any(
+        r["operation"] in {"droid_report", "email_attachments", *references.OPERATIONS}
+        for r in runs
+    )
+    if not artifacts and not (extracts or flights or reviews or receipts):
         return
-    runs = records["core.analysisrun"]
-    results = records["core.analysisresult"]
+    results = records.get("core.analysisresult", ())
     if not isinstance(records, DiskRecords):
         runs = {row["id"]: row for row in runs}
-        results = {row["id"]: row for row in results}
+    if receipts:
+        try:
+            _check_receipts(records, runs, results, open_file)
+        except GraphError, TransferError:
+            raise
+        except AnalysisError, AttributeError, KeyError, OSError, TypeError, ValueError:
+            raise GraphError("Cannot verify the delivery receipt.") from None
+    if flights:
+        _check_flight_reports(records, runs, results, open_file)
+    if extracts:
+        replays = _OrderReplays()
+        documents = records.get("document.documentevidence", {})
+        if not isinstance(records, DiskRecords):
+            documents = {row["id"]: row for row in documents}
 
+        for result in results:
+            run = runs.get(result["run_id"])
+            if run["operation"] != "native_text":
+                continue
+            try:
+                if has_order_history(result["data"].get("items", ())):
+                    started = monotonic()
+                    _check_order_report(run, result, documents, open_file, replays)
+                    replays.seconds += monotonic() - started
+                    if replays.seconds >= ORDER_REPLAY_SECONDS:
+                        raise TransferError("order_limit")
+            except GraphError, TransferError:
+                raise
+            except (
+                AnalysisError,
+                AttributeError,
+                KeyError,
+                OSError,
+                TypeError,
+                ValueError,
+            ):
+                raise GraphError("An app order report could not be verified.") from None
+    if reviews:
+        try:
+            _check_reference_reports(records, runs, results, open_file)
+        except GraphError, TransferError:
+            raise
+        except (
+            AnalysisError,
+            AttributeError,
+            KeyError,
+            OSError,
+            TypeError,
+            ValueError,
+            ValidationError,
+        ):
+            raise GraphError("A reference check could not be verified.") from None
+
+    if not artifacts:
+        return
+    if not isinstance(records, DiskRecords):
+        results = {row["id"]: row for row in results}
     for artifact in artifacts:
         run = runs.get(results.get(artifact["result_id"])["run_id"])
         source_ids = {item["id"] for item in run["inputs"]}

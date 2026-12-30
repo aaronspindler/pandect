@@ -621,6 +621,7 @@ class AuthenticationTests(TestCase):
             "manage_email",
             "change_password",
             "reauthenticate",
+            "assemblyline_review",
             "imessage_row_review",
             "screenshot_import",
             "invitation_open",

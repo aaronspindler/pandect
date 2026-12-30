@@ -37,6 +37,7 @@ from core.case_search.discovery import literal_query, related_sources
 from core.evidence.navigation import collection_return_params
 from core.evidence.queries import get_evidence
 from core.evidence.types import CALL_KINDS, KIND_LABELS
+from document.analysis import references
 
 
 def operation_groups(case, operations, params, *, base_url=""):
@@ -174,6 +175,13 @@ def _chooser_navigation(request, case, origin):
 def _assignment_options(operation):
     # A source has one assignment. Translate each row back into the existing
     # source and group fields so full-page and partial requests validate alike.
+    if operation == "exhibit_inventory":
+        return {
+            "report": "PDF report",
+            "inventory": "IPED inventory",
+            "reference": "Reference file for one row",
+            "auto": "File to compare",
+        }
     if operation in {"style_change", "pair_authorship"}:
         return {
             "group_a": "First writing sample",
@@ -301,9 +309,22 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
     navigation = posted if posted is not None else request.GET
     allow_search = not fixed and operation != "image_similarity"
     query = literal_query(navigation.get("q", "")) if allow_search else ""
-    local_only = navigation.get("local_only") == "1"
+    local_only = (
+        operation in references.OPERATIONS or navigation.get("local_only") == "1"
+    )
     related = None
-    if browse == "search" and query and not local_only:
+    context = {}
+    if operation in {
+        "source_dependence",
+        "email_attachments",
+        "bagit_receipt",
+        "droid_report",
+        "event_notices",
+        "travel_history",
+    }:
+        local_only = True
+        context["search_permitted"] = False
+    elif browse == "search" and query and not local_only:
         related = related_sources(case, request.user, query)
     form, reset_source_page = _source_form(
         posted,
@@ -325,7 +346,7 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
     )
     if reset_source_page and not source_update:
         messages.info(request, "The source list changed. Showing the first page.")
-    context = {
+    context |= {
         "form": form,
         "query": query,
         "local_only": local_only,
@@ -341,6 +362,8 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
         else "",
         "choose_call_recording": choose_retained and call_recording,
     }
+    if operation in references.OPERATIONS:
+        context["search_permitted"] = False
     return context, source_update
 
 

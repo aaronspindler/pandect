@@ -1,5 +1,6 @@
 """Choose, review and download an evidence packet with and without JavaScript."""
 
+import re
 from pathlib import Path
 
 from django.test import override_settings
@@ -98,6 +99,7 @@ class EvidencePacketBrowserTests(BrowserTestCase):
                     page.get_by_role("button", name="Issue reviewed revision 1").press(
                         "Enter"
                     )
+                    self.check_schedules(page, engine, javascript)
                     page.get_by_label("Exhibit 1 · Meeting").check()
                     page.get_by_label("Exhibit 2 · Gate closure").check()
                     page.get_by_role("button", name="Start walkthrough").press("Enter")
@@ -135,6 +137,53 @@ class EvidencePacketBrowserTests(BrowserTestCase):
                     expect(page.locator("h1")).to_have_text("Exhibit 1 · Meeting")
                     page.get_by_role("link", name="End walkthrough").press("Enter")
                     expect(page.locator("#walkthrough")).to_be_visible()
+
+    def check_schedules(self, page, engine, javascript):
+        if javascript:
+            page.get_by_text("Check for private terms", exact=True).press("Enter")
+            terms = page.get_by_label("Words or identifiers to withhold")
+            terms.fill("Avery\nMorgan")
+            expect(page.locator("[data-check-status]")).to_contain_text(
+                "No matching words"
+            )
+            terms.fill("Meeting\n2026-11-20\nRecord 2\nKeep this conclusion")
+            for label, name in (
+                ("Exhibit 1 title", "exhibit-1-title"),
+                ("Exhibit 2 source citation", "exhibit-2-citation"),
+                ("evidence cutoff", "cutoff"),
+                ("interpretation", "conclusion"),
+            ):
+                expect(
+                    page.get_by_role("link", name=f"Edit {label}")
+                ).to_have_attribute("href", re.compile(f"#id_{name}$"))
+            page.get_by_role("button", name="Download CSV schedule").press("Enter")
+            approve = page.get_by_label("I reviewed this copy")
+            expect(approve).to_be_focused()
+            approve.check()
+        for ext in ("csv", "json"):
+            page.get_by_text(f"Preview {ext.upper()} schedule", exact=True).press(
+                "Enter"
+            )
+            output = page.locator(f'[data-schedule="{ext}"]')
+            expect(output).to_be_visible()
+            if javascript:
+                output.scroll_into_view_if_needed()
+                self.assert_viewport_reflow(page, engine, f"schedule-{ext}")
+            with page.expect_download() as event:
+                page.get_by_role(
+                    "button", name=f"Download {ext.upper()} schedule"
+                ).press("Enter")
+            saved = Path(event.value.path()).read_text(encoding="utf-8")
+            self.assertEqual(saved, output.text_content())
+            self.assertIn("I met [redacted] at six.", saved)
+            self.assertIn("Contrary material", saved)
+            for withheld in (
+                "Avery",
+                "Morgan",
+                "Keep this conclusion",
+                "Private meeting",
+            ):
+                self.assertNotIn(withheld, saved)
 
     def test_check_across_filters_and_pages_then_add_explicitly(self):
         self.owner = self.make_user("packet-selector")
@@ -210,6 +259,215 @@ class EvidencePacketBrowserTests(BrowserTestCase):
                         expect(page.locator(".packet-add")).to_contain_text(
                             "0 checked · 2 in packet"
                         )
+
+    @override_settings(PANDECT_AIRGAP=True)
+    def test_terms_stay_local_across_preview_edits_and_a_reordered_download(self):
+        self.owner = self.make_user("packet-terms")
+        case = Case.objects.create(owner=self.owner, name="Private packet case")
+        for title in ("First", "Second"):
+            TextEvidence.objects.create(
+                case=case, uploaded_by=self.owner, title=title, body="Private original"
+            )
+        sentinel = "quay-private-token"
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine) as (context, page),
+            ):
+                self.authenticate(page)
+                requests = []
+                context.on(
+                    "request",
+                    lambda request, recorded=requests: recorded.append(
+                        (request.url, request.post_data or "")
+                    ),
+                )
+                page.goto(self.url("core:evidence:packet", case_id=case.pk))
+                for title in ("First", "Second"):
+                    page.get_by_role("checkbox", name=f"{title} · Text").check()
+                page.get_by_role("button", name="Add selected sources").click()
+                page.get_by_role("button", name="Prepare exhibits").click()
+                page.get_by_label("Packet title").fill("Handoff")
+                for slot in (1, 2):
+                    page.locator(f"#id_exhibit-{slot}-number").fill(
+                        "02" if slot == 1 else "1"
+                    )
+                    page.locator(f"#id_exhibit-{slot}-title").fill(
+                        "Rowan Vale" if slot == 1 else "Valentine"
+                    )
+                    page.locator(f"#id_exhibit-{slot}-citation").fill(f"Page {slot}")
+                    page.locator(f"#id_exhibit-{slot}-excerpt").fill("Name withheld")
+                page.get_by_text("Check for private terms", exact=True).press("Enter")
+                terms = page.get_by_label("Words or identifiers to withhold")
+                terms.fill("!!!")
+                expect(page.locator("[data-check-status]")).to_contain_text(
+                    "Check unavailable"
+                )
+                page.get_by_role("button", name="Clear terms").press("Enter")
+                expect(terms).to_have_value("")
+                terms.fill(f"{sentinel}\nROWAN—  Vale\nHandoff")
+                warnings = page.locator("[data-check-fields]")
+                expect(warnings.locator("li")).to_have_count(2)
+                expect(
+                    warnings.get_by_role("button", name="Edit selected source 1 title")
+                ).to_be_visible()
+                page.locator("#id_exhibit-1-include_checksum").check()
+                checksum = page.locator("fieldset[data-checksum]").first.get_attribute(
+                    "data-checksum"
+                )
+                page.get_by_role("button", name="Preview packet").press("Enter")
+                expect(
+                    page.get_by_role("heading", name="Review evidence packet")
+                ).to_be_visible()
+                expect(terms).to_have_value(f"{sentinel}\nROWAN—  Vale\nHandoff")
+                hit = warnings.get_by_role("button", name="Edit Exhibit 2 title")
+                expect(hit.locator("..")).to_contain_text("3 matches · List line 2")
+                expect(
+                    warnings.get_by_role("button", name="Edit packet title").locator(
+                        ".."
+                    )
+                ).to_contain_text("2 matches")
+                for scheme in ("light", "dark"):
+                    page.emulate_media(color_scheme=scheme, reduced_motion="reduce")
+                    self.assert_viewport_reflow(page, engine, f"terms-{scheme}")
+                terms.fill(f"{checksum}\nSource excerpt\nInvestigator paraphrase")
+                for label in ("source checksum", "role", "wording"):
+                    expect(
+                        warnings.get_by_role("button", name=f"Edit Exhibit 2 {label}")
+                    ).to_be_visible()
+                terms.fill(f"{sentinel}\nRowan Vale")
+                hit.press("Enter")
+                title = page.locator("#id_exhibit-1-title")
+                expect(title).to_be_focused()
+                title.fill("Rowan")
+                cite = page.locator("#id_exhibit-1-citation")
+                cite.fill("Vale")
+                expect(
+                    warnings.get_by_text("Possible split", exact=False)
+                ).to_have_count(2)
+                title.fill("Interview")
+                cite.fill("Rowan Vale")
+                terms.fill(f"{sentinel}\nRowan Vale\nVale")
+                page.get_by_role("button", name="Preview packet").press("Enter")
+                expect(warnings.locator("li")).to_have_count(1)
+                citation = warnings.get_by_role(
+                    "button", name="Edit Exhibit 2 source citation"
+                )
+                expect(citation).to_be_visible()
+                terms.fill(f"{sentinel}\nRowan Vale")
+                expect(citation.locator("..")).to_contain_text("1 match")
+                citation.press("Enter")
+                expect(cite).to_be_focused()
+                cite.fill("Line 2")
+                page.get_by_role("button", name="Preview packet").press("Enter")
+                expect(page.locator("[data-check-status]")).to_contain_text(
+                    "No matching words"
+                )
+                approve = page.get_by_label("I reviewed this copy")
+                download = page.get_by_role("button", name="Download evidence packet")
+                download.press("Enter")
+                expect(approve).to_be_focused()
+                approve.check()
+                terms.fill(f"{sentinel}\nRowan Vale\nUndated")
+                expect(approve).not_to_be_checked()
+                expect(
+                    warnings.get_by_role("button", name="Edit Exhibit 2 date")
+                ).to_be_visible()
+                terms.fill(f"{sentinel}\nRowan Vale")
+                approve.check()
+                with page.expect_download() as event:
+                    download.press("Enter")
+                output = Path(event.value.path()).read_text()
+                self.assertIn("Valentine", output)
+                for private in (
+                    "Rowan Vale",
+                    sentinel,
+                    "Possible split",
+                    "Private original",
+                ):
+                    self.assertNotIn(private, output)
+                # An expired selection must not leave an actionable old preview.
+                page.locator("input[name=selection]").evaluate("el => el.value = ''")
+                page.get_by_role("button", name="Edit packet", exact=True).click()
+                expect(
+                    page.get_by_role("alert").filter(has_text="no longer available")
+                ).to_be_focused()
+                expect(
+                    page.get_by_role("link", name="Back to selected sources")
+                ).to_be_visible()
+                expect(download).to_have_count(0)
+                expect(terms).to_have_value("")
+                self.assertTrue(any(body for _, body in requests))
+                self.assertFalse(any(sentinel in url + body for url, body in requests))
+                self.assertFalse(
+                    page.evaluate(
+                        "term => [localStorage,sessionStorage,history.state]"
+                        ".some(s => JSON.stringify(s).includes(term))",
+                        sentinel,
+                    )
+                )
+
+    def test_local_terms_clear_on_lost_packet_access_or_session(self):
+        self.owner = self.make_user("packet-access")
+        case = Case.objects.create(owner=self.owner, name="Private packet case")
+        TextEvidence.objects.create(
+            case=case, uploaded_by=self.owner, title="Interview", body="Synthetic text."
+        )
+        for engine in self.engines:
+            for change in ("denial", "session", "role"):
+                with (
+                    self.subTest(engine=engine, change=change),
+                    self.browser_page(engine) as (_, page),
+                ):
+                    self.authenticate(page)
+                    page.goto(self.url("core:evidence:packet", case_id=case.pk))
+                    page.get_by_role("checkbox", name="Interview · Text").check()
+                    page.get_by_role("button", name="Add selected sources").click()
+                    page.get_by_role("button", name="Prepare exhibits").click()
+                    page.get_by_label("Packet title", exact=True).fill(
+                        "Private handoff"
+                    )
+                    page.get_by_label("Exhibit title", exact=True).fill("Interview")
+                    page.get_by_label("Source citation", exact=True).fill("Page 1")
+                    page.get_by_label("Text to disclose").fill("Reviewed excerpt")
+                    page.get_by_text("Check for private terms", exact=True).click()
+                    terms = page.get_by_label("Words or identifiers to withhold")
+                    terms.fill("Interview")
+                    page.get_by_role("button", name="Preview packet").click()
+                    edit = page.get_by_role("button", name="Edit packet", exact=True)
+                    expect(edit).to_be_visible()
+                    # Retry a connection failure. Clear the page on lost access.
+                    page.route(page.url, lambda route: route.abort(), times=1)
+                    edit.click()
+                    expect(page.locator("[data-check-status]")).to_contain_text("retry")
+                    expect(terms).to_have_value("Interview")
+
+                    def respond(route, changed=change):
+                        if changed == "denial":
+                            return route.fulfill(status=403, body="")
+                        response = route.fetch()
+                        if changed == "session":
+                            return route.fulfill(
+                                response=response,
+                                headers=response.headers
+                                | {"x-pandect-session": "other"},
+                            )
+                        route.fulfill(
+                            response=response,
+                            body=response.text().replace(
+                                'data-case-role="owner"', 'data-case-role="editor"'
+                            ),
+                        )
+
+                    page.route(page.url, respond, times=1)
+                    edit.click()
+                    expect(
+                        page.get_by_role(
+                            "heading", name="Your session or access changed"
+                        )
+                    ).to_be_focused()
+                    expect(terms).to_have_count(0)
+                    expect(page.locator(".packet-preview")).to_have_count(0)
 
     def test_editor_warns_before_discarding_disclosure_text(self):
         self.owner = self.make_user("packet-editor")

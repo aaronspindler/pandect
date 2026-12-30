@@ -40,6 +40,14 @@ corrections. These occurrences retain a digest of the exact text used by
 the source clock and a separately selected correction locally. The extraction
 itself never chooses a date.
 
+Version 6 keeps CVE-shaped identifiers separate from phone numbers. For example,
+`CVE-2099-00000 202-555-0100` gives one identifier and one phone, each with its
+own source span. Only an identifier matching `CVE-` (any case), four digits,
+a hyphen and at least four more digits gets this treatment. The check runs
+locally and does not verify registration. Earlier results can contain a phone
+match inside the identifier or miss an adjacent number. Rerun the check to
+get new spans while preserving the earlier results and reviews.
+
 Bare domains allow ASCII labels up to 63 characters, 253 overall, and the
 [conservative suffix allowlist](../text/analysis/deterministic.py), excluding file
 extensions/dotted prose. Other suffixes and IDNs are unsupported. Domains inside
@@ -68,7 +76,8 @@ alignment of at least 85% can suggest lightly edited wording when both sources
 have at most 1,000 tokens. Pandect keeps up to 200 matched pairs in stable
 source order and marks the result partial if that limit leaves any eligible
 pairs unchecked. Quotations, templates and copied exports can explain matches.
-Review the passages before excluding them from style comparisons.
+Review the passages before excluding them from style comparisons. For
+longer pairs, [check source independence](analysis.md#check-source-independence).
 
 **Inspect keywords and topics** (`text_topics`) counts keywords locally when
 `include_summary` is false. Otherwise it also requests cited topics and short
@@ -92,6 +101,50 @@ Topic and claim requests allow up to 128,000 selected characters. These checks
 use a [configured Cloudflare route](analysis.md#external-ai-configuration)
 when the case allows external services. Empty text yields insufficient evidence. See
 [citation validation](#conversation-sessions-and-interaction).
+
+### Long documents and literal differences
+
+[Check source independence](analysis.md#check-source-independence) version 2
+uses `passage-rules-v3`. It checks all eligible pairs among two to eight
+chosen originals. The ordinary **Find repeated wording** limit still applies
+to that separate, larger selection.
+
+The ordered check retains one bit per token pair for the current alignment,
+up to 5,000 × 5,000 bits (about 3 MiB before object overhead). It traces one
+longest common subsequence. A repeated phrase may fit several positions.
+Within that alignment, unchanged literal words and numbers separate the
+differences. The check keeps original case, spaces, punctuation, currency
+and units. It shows an insertion or deletion with an empty range on one
+side. The highlighted text can include adjacent edits.
+
+- At 85% alignment or higher, compare both whole texts. The source citation
+  marks the longest continuous match, which may be shorter than eight words.
+- Below 85%, compare only the longest shared run of at least eight tokens
+  and its adjacent punctuation. The difference count says nothing about the
+  rest of the two texts.
+- Each pair can have up to 5,001 ranges of differences. The review shows ten
+  at a time. The worker checks a ten-second budget during the comparison
+  and withholds the report if the check times out.
+
+In a local trial, eleven invented pairs shared an account and six did not.
+Replacing every seventh token left about 86% in order. The earlier checks
+found the 700-token pair and missed the 1,400- and 5,000-token pairs.
+The new comparison found all three and showed 100, 200 and 714 changes
+respectively. All methods surfaced a shared template and a stock phrase.
+Both deserve passage review, and either would mislead a reviewer who
+counted it as whole-account reuse. None surfaced the reversed or unrelated
+controls. The number of pairs to inspect rose from eleven to thirteen.
+These counts measure review volume on the fixtures, not human review time
+or accuracy on case records.
+
+Across 28 pairs of 5,000-token sources, four synthetic workloads took
+0.3–1.5 seconds each in local median runs. Changing punctuation after every
+word produced 140,000 differences and about 40 MiB of peak Python allocations
+during comparison. These measurements exclude database and export overhead.
+At this selection size every pair can be checked directly. An approximate
+index could omit pairs and would need separate access and deletion checks.
+See the [generated comparisons](../core/analysis/tests/test_long_wording.py)
+and [review and retry checks](../core/analysis/tests/test_source_dependence.py).
 
 ### Suggest narrative relationships
 
@@ -188,6 +241,55 @@ when an investigator accepted a direct dependency between the selected
 versions of the claim and support, or between two supporting sources.
 A reviewed passage match must overlap both quotations. The warning reflects
 current decisions and leaves the saved suggestion unchanged.
+
+### Compare passages
+
+In a saved **Compare a claim** result, open **Compare passages**. Each
+highlight includes up to 110 characters on either side. For an extraction,
+the context stays inside the cited segment. Follow a heading to the finding,
+then open the cited message, call transcript, extraction or original. This
+view reads the saved result locally. Starting a new comparison still uses
+the configured model route.
+
+If case evidence changes while a claim or reply comparison is opening,
+Pandect withholds the page. Reopen the comparison to check the current
+sources. This can also happen during an unrelated import in the same case.
+
+Check the source count before reading the sequence. A copy or an unresolved
+result can lack a verified quotation. Pandect orders quotations only when
+each has a recorded message or call time. Equal first times share the earliest
+label. A date alone or an unknown time keeps the original comparison order.
+Collection time describes acquisition. Even the earliest selected account
+can repeat an earlier publication.
+
+**Same wording as the claim** means that the two cited strings are identical.
+A denial can repeat a claim. Check the speaker or author separately from the
+subject. An exported sender can be relaying another person's words.
+Use [source review](analysis.md#check-source-independence) to record evidence
+for or against shared material. For a contradiction, another reading or no
+useful interpretation, open the finding, [mark it Important](cases.md#important-items)
+and record a dated note. Leave uncertain authorship, intent and tone open.
+
+#### Disputed crossing exercise
+
+The [synthetic exercise](../text/tests/test_claim_comparison.py) uses one
+report about a cancelled midnight crossing and ten comparison records.
+It runs the default eight-word overlap check and checks the quoted ranges
+against the supplied text. The decisions in the test are scripted.
+
+| Account | Observation |
+| --- | --- |
+| Reprint and syndication | Both repeat the sentence. Counting them as independent needs a source review. |
+| Denial and correction | The same sentence appears between words that dispute it. |
+| Question and mixed reaction | Both repeat the claim. One asks whether it is true. Praise of one person and criticism of another leave the claim unresolved. |
+| Paraphrase and routine announcement | Neither reaches the overlap threshold. A different description can still address the same crossing. |
+| Different language and unrelated notice | No passage is proposed. The comparison leaves both open. |
+
+Six matches span all three proposed decisions. Reading the surroundings
+exposes the denial and correction that the matching words alone miss.
+This checks display and citation fidelity. It provides no measurement of
+model accuracy or investigator agreement. Subject-specific tone and translation
+need separate evaluation.
 
 ## Pairwise authorship comparison
 
@@ -725,7 +827,8 @@ detects the format from the exact headers in any order.
 `Replying to`, `Text`, `Reactions`, `Attachment`, `Attachment type`, and
 `Attachment info`.
 
-Both support UTF-8 with an optional BOM, quoted commas, and multiline text.
+Both support UTF-8 with an optional BOM, quoted commas and multiline text.
+For supplied quotes and earlier wording, see [reply excerpts](#compare-a-reply-excerpt).
 Message CSV and HTML imports allow 250,000 source rows and 50,000 ready rows per
 review, with up to 64 MiB of ready message text and 25,000 ready attachment
 references. The worker also limits the expanded publication staging stream to
@@ -832,6 +935,42 @@ Preparation and execution verify current edit access and service settings. Retry
 failed preparation resumes without duplicating checks. Confirm the interrupted
 worker stopped before using recovery. See
 [Processing recovery](analysis.md#retained-processing).
+
+### Compare a reply excerpt
+
+Both supported CSV profiles also accept a **Quoted text** column and,
+with it, an optional **Previous text** column. Use these only when present in
+the supplied transcript. Preserve the export as received. Never copy a parent
+into an empty quote field. A file inventory supplies no message text.
+
+- **Replying to** identifies a parent by **Message ID** within that export.
+  **Quoted text** holds the literal excerpt on the reply row. The reply's
+  **Text** remains separate. This follows the distinction in
+  [IPED's reply representation](https://github.com/sepinf-inc/IPED/blob/1d3117ec2219effa8beffc9690328bf98046854b/iped-parsers/iped-parsers-impl/src/main/java/iped/parsers/telegram/Message.java#L401-L420).
+- **Previous text** holds one supplied earlier version on the parent row.
+  An **Edited Date** by itself supplies no earlier wording. The standard
+  profiles continue to work with their original columns.
+
+Open the reply's **Info → Imported source context**. Choose the relevant
+export and select **Compare reply excerpt**. The comparison reads the
+selected CSV and rechecks its SHA-256, the two export rows and the message
+originals. Interactive checks accept up to 16 MiB with a two-second read
+budget. Opening an excerpt counts toward the message row review limits
+of ten requests per user and thirty per case each minute. Larger exports
+remain available in Evidence.
+
+A full match covers the entire field. A partial quotation marks a unique
+literal substring in context. Spacing, case, punctuation and line breaks
+matter. If a phrase repeats, the comparison leaves the passage unselected.
+Different wording can match an earlier version. No outcome establishes
+intent. Missing or unavailable parents remain open. Duplicate IDs in one
+export stay ambiguous, including duplicates outside the import selection.
+An ID in another export cannot supply a missing parent.
+
+**Source positions and checksums** identifies both rows and the original
+export. Character offsets start at zero and exclude the end. Row offsets
+refer to decoded CSV text without the UTF-8 byte-order mark. Quotation
+offsets refer to each decoded field after CSV unescaping.
 
 ## Message HTML imports
 

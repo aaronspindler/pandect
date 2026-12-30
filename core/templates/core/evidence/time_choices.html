@@ -1,0 +1,47 @@
+{% extends 'ui/base.html' %}
+{% load chronology_times %}
+{% block title %}Choose a {% if call %}trip observation{% else %}call{% endif %} · {{ case }}{% endblock %}
+{% block content %}
+<div class="form-layout">
+  <a class="back-link" href="{% querystring change='1' call=None day=None page=None %}">Statement lines and window</a>
+  <header class="page-header"><h1>{% if call %}Choose a trip observation{% else %}Choose a call{% endif %}</h1></header>
+  {% if call %}
+    <p><strong>{{ call.title }}</strong> · {% timeline_time call.occurred_at display_timezone %} · <a class="record-link" href="{% querystring call=None day=None page=None %}">Change call</a></p>
+    <p>Choose one sample from a current trip of up to {{ limit }} observations. The first sample can be later than the start of movement.</p>
+  {% else %}
+    <p>Only timed calls are listed. Check the telephone import for held or skipped rows.</p>
+  {% endif %}
+  <form method="get" novalidate>
+    {% for key,value in filters %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    {% include 'ui/components/form_fields.html' %}
+    <div class="actions">
+      <button class="button button-secondary" type="submit">Filter by date</button>
+      {% if request.GET.day %}<a class="record-link" href="{% querystring day=None page=None %}">All dates</a>{% endif %}
+    </div>
+  </form>
+  {% if not form.errors %}
+    <section class="content-section" aria-labelledby="choices">
+      <h2 id="choices" tabindex="-1">{% if call %}Observations{% else %}Call starts{% endif %} in {{ display_timezone }}</h2>
+      <ul class="record-list">
+        {% for choice in page %}
+          <li class="record-row">
+            {% if call %}
+              <div><a class="record-link" href="{% querystring member=choice.pk page=None day=None %}">{{ choice.input.observation.title }} · {% timeline_time choice.input.observation.observed_at display_timezone %}</a>
+                <p>{{ choice.trip.vehicle }} · Trip {{ choice.trip.ordinal }} · {{ choice.trip.source_count }} observations</p>
+              </div>
+            {% else %}
+              {% with identifier=choice.pk|stringformat:'s' %}
+                <div><a class="record-link" href="{% querystring call=choice.kind|add:':'|add:identifier page=None day=None %}">{{ choice.title }} · {% timeline_time choice.at display_timezone %}</a>
+                  <p>{% if choice.kind == 'facetime' %}FaceTime{% else %}Phone call{% endif %}{% if choice.row %} · {{ choice.export }} · Row {{ choice.row }}{% endif %}</p>
+                </div>
+              {% endwith %}
+            {% endif %}
+          </li>
+        {% empty %}<li>No eligible {% if call %}trip observations{% else %}call starts{% endif %} for this selection. Check the source coverage or choose another date.</li>{% endfor %}
+      </ul>
+      {% include 'ui/components/pagination.html' with page=page label='Clock sources' query=request.GET anchor='choices' only %}
+    </section>
+  {% endif %}
+  <a class="record-link" href="{% url 'core:evidence:time_comparisons' case.pk %}">Cancel</a>
+</div>
+{% endblock %}

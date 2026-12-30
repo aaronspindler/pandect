@@ -148,6 +148,89 @@ ordered group sequences expose shared/new sequences, anchors and source links.
 Endpoints alone cannot establish corridors; reporting density can change sequences
 along the same actual route. No road-network path is reconstructed.
 
+## Trial of nearby movement in two vehicle histories
+
+Keep [#384](https://github.com/aaronspindler/pandect/issues/384) in
+[offline tests](../geo/tests/test_movement_intervals.py). Grouping helped
+separate repeated movement from a stop or a single crossing. It also reported
+movement for two stationary receivers with the same position error. Defer
+an investigator-facing interval until source accuracy and clock quality can
+be checked on representative histories. **Compare possible co-location**
+still reports point pairs.
+
+### What qualified
+
+`shared-motion.v1` starts with the existing point list for two selected
+vehicles in one case, from 14:00 inclusive to 16:00 UTC exclusive on
+16 September 2026. The trial uses at most 500 observations, a 100 m radius
+and a 60-second clock tolerance. A partial comparison yields no intervals.
+Each pair cites both originals, their observation times, positions and
+origins, time difference and separation. The trial supplies a separate
+5 m radial error bound per reading unless stated otherwise. Pandect has
+no measured accuracy field. Missing bounds and estimated positions cannot
+qualify. Adding both bounds to the separation must keep it within 100 m.
+
+Count equal readings at one instant once while retaining every source.
+Require a unique counterpart by time in both directions. A competing
+observation matters even if it is too far away to appear in the point list.
+Split at an intervening sample, a reported collection break or more than
+six minutes between observations on either side. Never interpolate a position.
+
+Group at least three consecutive pairs. For each step, require at least
+150 m of displacement on **both** vehicles after subtracting the two error
+bounds on each track. Record **Little change** separately when both steps
+are at most 50 m after adding those bounds. Other steps break the interval.
+Keep each vehicle's distinct count and elapsed span separately. The rule
+describes sampled positions. It cannot identify a driver or establish a
+meeting, a shared route or coordination.
+
+### What changed on review
+
+- Four observations five minutes apart produced four pairs, each 11.12 m
+  apart, for both parallel travel and stationary proximity. The rule separated
+  15 minutes of movement from 15 minutes of little change. One crossing
+  produced a single pair. A shared stop separated two movement intervals.
+- In the [export cutoff example](https://github.com/aaronspindler/pandect/issues/396),
+  rows 2–4 in both histories cover 14:00–14:10. Rows 5–7 resume at 15:10
+  in the next export. The second example includes S8 row 5 at 14:30
+  while S7 has no interior row. S8 resumes matching at row 6. Both examples
+  leave the hour between matches unsupported and retain the separate
+  explanations. A common cutoff cannot show that the vehicles stopped,
+  separated or travelled together.
+- A two-vehicle comparison with 1,024 eligible pairs stopped at the
+  1,000-pair cap. The trial withheld all intervals. In a separate test with
+  250 observations per vehicle at 28-second spacing, all 62,500 comparisons
+  finished. Multiple time matches made the result inconclusive.
+
+The 20 labelled examples contained 19 movement intervals. A match required
+both original endpoints on both vehicles. A missed split can produce one
+false interval and two misses. The first two rows simulate a reviewer
+grouping three or more time-ordered pairs from the existing list, using
+the same six-minute limit.
+
+| Method | Intervals found | False intervals | Missed |
+| --- | ---: | ---: | ---: |
+| Nearby pairs with advancing times | 12 | 6 | 7 |
+| Also check for 150 m of displacement on each side | 13 | 4 | 6 |
+| Check the full selected histories, coverage and error bounds | 16 | 1 | 3 |
+
+The three misses involved a 61-second offset, slow movement and absent
+accuracy information. Two stationary receivers alternating between their
+reported position and a point about 334 m away produced the false interval
+with 5 m bounds. Allowing 350 m of uncertainty withheld it.
+
+Across 100 replays per example, median local processing took 180 µs for
+the point list and 260 µs including grouping. Scripted review took another
+23 µs to check displacement on listed pairs or 1.5 µs to read the grouped
+endpoints. These measurements exclude storage and rendering. Human review
+time and field accuracy remain unknown.
+
+Run the qualification tests in the [disposable environment](validation.md#local-checks).
+
+```sh
+uv run --locked --env-file .env python manage.py test --settings=config.tests.settings geo.tests.test_movement_intervals
+```
+
 ## Geocoding configuration and estimate selection
 
 In **Analyze evidence**, choose **Look up geographic coordinates or addresses**
@@ -244,6 +327,14 @@ a precise geocoder candidate within 50 m supports the register's postal code.
 If the register supplies a point without a postal code, a conflicting reported
 and geocoder code still needs review. Ambiguity about which building matches the
 reported address remains unresolved.
+
+A supplied unit must match exactly after normalization. Omitting it can
+produce a building estimate only when all matching rows share a location.
+With no unit supplied, a postal match needs one explicitly unitless record.
+New checks save
+the compared unit with the register details so the
+[review](maps.md#reading-the-address-match) can distinguish those outcomes
+without consulting a replacement index.
 
 The building point can represent a driveway or road access. The check retains
 the original lookup, register release and records, and register coordinates. If

@@ -1,0 +1,67 @@
+{% if offline %}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graph handoff · Version {{ manifest.version }}</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 2rem auto; padding-inline: 1rem; max-width: 72rem; font: 1rem/1.5 system-ui, sans-serif; overflow-wrap: anywhere; }
+  table { border-collapse: collapse; table-layout: fixed; width: 100%; }
+  th, td { padding: .5rem; border-block-start: 1px solid; text-align: start; vertical-align: top; }
+  th { width: 26%; }
+  small { display: block; }
+  @media (max-width: 42rem) {
+    table, tbody, tr, td, th { display: block; width: auto; }
+    thead { position: absolute; clip-path: inset(100%); }
+    td { border: none; }
+  }
+  @media print { tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<h1>Graph handoff · Version {{ manifest.version }}</h1>
+<p>Case {{ manifest.case }}<br>Selection {{ manifest.selection }} · {{ manifest.format }}</p>
+{% endif %}
+<p><strong>{{ manifest.coverage.shared }} shared original{{ manifest.coverage.shared|pluralize }}</strong> · {{ manifest.coverage.findings }} finding{{ manifest.coverage.findings|pluralize }} · {{ manifest.coverage.links }} link{{ manifest.coverage.links|pluralize }} · {{ manifest.coverage.originals }} distinct original{{ manifest.coverage.originals|pluralize }} · {{ manifest.coverage.held }} held ({{ manifest.coverage.held_ai }} AI)</p>
+<p class="muted">{% if manifest.accepted_only %}Only accepted findings are included.{% else %}Includes derived findings in every review state and accepted AI suggestions.{% endif %} Held findings fall outside this filter. Unavailable references are omitted from all counts.</p>
+{% if manifest.links %}
+<table class="analysis-metadata-table analysis-report-table" role="table" aria-label="Finding citations">
+  <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Finding</th><th scope="col" role="columnheader">Cites original</th><th scope="col" role="columnheader">Review at save</th></tr></thead>
+  <tbody role="rowgroup">
+  {% for edge in records %}
+    <tr role="row">
+      <th scope="row" role="rowheader">
+        {% if edge.url %}<a class="record-link" href="{{ edge.url }}">{% endif %}{{ edge.method }} · {{ edge.number }}{% if edge.url %}</a>{% endif %}
+        <br><small>{{ edge.basis }} · {{ edge.finding|slice:":8" }}</small>
+        {% if edge.low_score %}<br><small class="analysis-finding-limit">Low OCR score</small>{% endif %}
+        {% if edge.check_run %}<br><small>Check run limitations</small>{% endif %}
+      </th>
+      <td role="cell">
+        Cites {{ edge.kind }} · {{ edge.original|slice:":8" }}
+        {% if not offline %}<details><summary>Source references</summary>{% endif %}
+        <dl>
+          <dt>Relation and direction</dt><dd>{{ edge.relation }} · {{ edge.direction }}</dd>
+          <dt>Operation</dt><dd>{{ edge.operation }}</dd>
+          <dt>Finding</dt><dd>{{ edge.finding }}</dd>
+          <dt>Run</dt><dd>{{ edge.run }}</dd>
+          <dt>Result</dt><dd>{{ edge.result }}</dd>
+          <dt>Source</dt><dd>{{ edge.source }}</dd>
+          <dt>Original</dt><dd>{{ edge.original }}</dd>
+          {% if edge.attachment %}<dt>Attachment</dt><dd>{{ edge.attachment }}</dd>{% endif %}
+          <dt>SHA-256</dt><dd>{{ edge.checksum }}</dd>
+          {% if edge.audio_checksum %}<dt>Audio SHA-256</dt><dd>{{ edge.audio_checksum }}</dd>{% endif %}
+          {% if edge.extraction %}<dt>Extraction</dt><dd>{{ edge.extraction }}</dd>{% endif %}
+          <dt>Position</dt><dd>{% include 'core/analysis/graph_position.html' with anchors=edge.anchors only %}</dd>
+        </dl>
+        {% if not offline %}</details>{% endif %}
+      </td>
+      <td role="cell">Review · {{ edge.review|capfirst }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p>No eligible links are available.</p>{% endif %}
+{% if offline %}</body>
+</html>{% endif %}

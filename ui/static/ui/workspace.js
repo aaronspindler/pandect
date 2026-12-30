@@ -186,6 +186,8 @@
   function sectionFor(link) {
     if (link.hasAttribute("data-workspace-filter-reset")) return link.closest("[data-workspace-form-region]");
     if (!link.closest(".pagination")) return null;
+    // Graph pages must replace the selection and its activity baseline together.
+    if (link.closest(".graph-workspace")) return null;
     // A profile page change also updates signed return links in its other sections.
     if (link.closest(".record-profile, [data-timeline], [data-conversation-scroll]")) return null;
     // Within Processing, individual open history sections page independently.

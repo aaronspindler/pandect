@@ -32,9 +32,10 @@
       <dl class="metadata-grid">
         <div><dt>Supplied URL</dt><dd>{{ public_capture.source_url }}</dd></div>
         <div><dt>Author as shown</dt><dd>{{ public_capture.claimed_author|default:"Not recorded" }}</dd></div>
-        <div><dt>Published at</dt><dd>{{ public_capture.published_at|date:'d M Y, H:i T'|default:"Not recorded" }}</dd></div>
-        <div><dt>Collected at</dt><dd>{{ public_capture.collected_at|date:'d M Y, H:i T' }}</dd></div>
+        <div id="capture-published" tabindex="-1"><dt>Published at</dt><dd>{{ public_capture.published_at|date:'d M Y, H:i T'|default:"Not recorded" }}</dd></div>
+        <div id="capture-collected" tabindex="-1"><dt>Collected at</dt><dd>{{ public_capture.collected_at|date:'d M Y, H:i T' }}</dd></div>
       </dl>
+      {% if public_capture.telegram %}<a class="record-link" data-workspace-document href="{% url 'core:evidence:telegram' case.pk item.pk %}">Review Telegram channel</a>{% endif %}
       {% if public_capture.history_url %}<a class="record-link" href="{{ public_capture.history_url }}">Sherlock lead and review history</a>{% endif %}
       <p>Supplied by the investigator. Account ownership is a separate decision.</p>
     </section>

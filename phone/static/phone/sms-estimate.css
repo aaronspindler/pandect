@@ -1,0 +1,26 @@
+.sms-page { container-type:inline-size; }
+.sms-page .page-header p { margin:0; }
+.sms-page .page-header h1 { margin-bottom:.5rem; }
+.sms-layout { display:grid; grid-template-columns:minmax(0,1fr); gap:.5rem 3rem; }
+#sms-link { min-height:4.5rem; }
+.sms-price { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:1rem; }
+.sms-price .field { margin-bottom:.5rem; }
+.sms-summary,.sms-results { min-width:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.sms-summary h2 { margin:0; font-size:1rem; }
+#sms-total { font-size:1.125rem; font-weight:600; margin-block:.5rem; }
+#sms-pricing { font-size:.875rem; }
+#sms-rate-error { color:var(--danger); }
+#sms-pricing:empty,.sms-reason:empty { display:none; }
+#sms-rows li { padding-block:1rem; border-block-start:1px solid var(--divider); }
+#sms-rows h3 { font-size:1rem; margin-bottom:.375rem; }
+.sms-length { margin:0; }
+.sms-copy { white-space:pre-wrap; border-inline-start:2px solid var(--boundary); padding-inline-start:1rem; margin:1rem 0 .5rem; }
+#sms-limits { border-block-start:1px solid var(--divider); margin-top:1.5rem; padding-top:.5rem; }
+#sms-limits p,#sms-limits ul { max-width:68ch; overflow-wrap:anywhere; }
+@container (min-width:52rem) {
+  .sms-layout { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:auto 1fr; }
+  #sms-inputs { grid-column:1; grid-row:1 / span 2; }
+}
+@container (width < 22rem) {
+  .sms-price { grid-template-columns:minmax(0,1fr); gap:.25rem; }
+}

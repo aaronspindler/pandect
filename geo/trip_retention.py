@@ -6,7 +6,7 @@ from django.db.models import CharField, Exists, F, OuterRef, Q, Value
 from django.db.models.functions import Cast, JSONArray, JSONObject
 from django.http import Http404
 
-from core.models import AnalysisRun, ChatSource, DeletionReview
+from core.models import AnalysisRun, ChatSource, DeletionReview, TimeComparison
 from geo.analysis.deterministic.trips import CHUNK_SIZE
 from geo.trip_jobs import _authorize, _database_limits
 from geo.trip_models import (
@@ -93,6 +93,12 @@ def retire_snapshots(generation_id):
         .filter(
             ~Exists(references),
             ~Exists(cited_trips),
+            ~Exists(
+                TimeComparison.objects.filter(
+                    Q(member__trip__generation_id=OuterRef("pk"))
+                    | Q(member__input__generation_id=OuterRef("pk"))
+                )
+            ),
             ~Exists(inconsistent),
             ~Exists(inputs.exclude(case=case)),
             ~Exists(trips.exclude(case=case, vehicle_id=OuterRef("vehicle_id"))),

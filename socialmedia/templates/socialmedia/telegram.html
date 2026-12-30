@@ -1,0 +1,78 @@
+{% extends "ui/base.html" %}
+{% block title %}Telegram channel · {{ case.name }}{% endblock %}
+{% block content %}
+<div class="detail-layout" data-workspace-document>
+  <a class="back-link" href="{% url 'core:evidence:detail' case.pk 'document' capture.document_id %}?info=1">Back to original</a>
+  {% if problem %}
+  <h1>Telegram review unavailable</h1>
+  <p role="alert">{{ problem }}</p>
+  <p>The retained document is unchanged. Use a single public channel in Telegram Desktop’s JSON format.</p>
+  <a class="record-link" href="{{ request.path }}">{% if request.GET.compare %}Return to this capture{% else %}Try again{% endif %}</a>
+  {% else %}
+  <header class="page-header">
+    <div>
+      <h1>{{ channel.name|default:"Unnamed channel" }}</h1>
+      <p>Telegram channel {{ channel.id }} · {{ page.paginator.count }} entr{{ page.paginator.count|pluralize:"y,ies" }}{% if capture.document.is_archived %} · Archived{% endif %}</p>
+    </div>
+    <a class="button button-secondary" href="{% url 'core:evidence:download' case.pk 'document' capture.document_id %}">Download original JSON</a>
+  </header>
+  <p class="muted">Partial history · Only the exporting user’s messages. An absent post does not establish deletion.</p>
+  {% if other %}
+    <h2>Compared with {{ compared.name|default:"Unnamed channel" }}</h2>
+    <p><strong>{{ counts.different }} different</strong> · {{ counts.absent }} only in this file · {{ counts.same }} same{% if counts.repeated %} · {{ counts.repeated }} with repeated IDs{% endif %}</p>
+    <div class="actions">
+      <a class="button button-secondary" href="{{ swap_url }}">Switch files</a>
+      <a class="record-link" href="{{ request.path }}">Clear comparison</a>
+    </div>
+  {% elif choices %}
+    <form method="get" class="form-layout">
+      <div class="field">
+        <label for="compare">Compare with another capture</label>
+        <select name="compare" id="compare">
+          <option value="">Choose a retained export</option>
+          {% for candidate in choices|slice:":50" %}<option value="{{ candidate.document_id }}">{{ candidate.document.title }} · {{ candidate.collected_at|date:"j M Y, H:i T" }} · {{ candidate.document_id|stringformat:"s"|slice:":8" }}{% if candidate.document.is_archived %} · Archived{% endif %}</option>{% endfor %}
+        </select>
+        {% if choices|length > 50 %}<p class="help-text">Showing the 50 most recent candidates. Open an earlier export to start there.</p>{% endif %}
+      </div>
+      <button class="button button-secondary" type="submit">Compare posts</button>
+    </form>
+  {% endif %}
+  <details class="disclosure">
+    <summary>Sources and date coverage</summary>
+    <dl class="metadata-grid">
+      <div><dt>{{ capture.document.title }} · {{ capture.collected_at|date:"j M Y, H:i:s T" }}</dt><dd>{{ capture.source_url }}{% if capture.document.is_archived %} · Archived{% endif %}</dd></div>
+      <div><dt>Dates in this file</dt><dd>{% include "socialmedia/telegram.html#dates" with source=channel only %}</dd></div>
+      {% if other %}
+        <div><dt>{{ other.document.title }} · {{ other.collected_at|date:"j M Y, H:i:s T" }}</dt><dd>{{ other.source_url }}{% if other.document.is_archived %} · Archived{% endif %}</dd></div>
+        <div><dt>Dates in the other file</dt><dd>{% include "socialmedia/telegram.html#dates" with source=compared only %}</dd></div>
+      {% endif %}
+    </dl>
+    {% if other %}<p>Only unique post IDs in this channel are paired. Differences include changes to any exported field. Check both originals to interpret them.</p>{% endif %}
+  </details>
+  <section aria-labelledby="posts">
+    <h2 id="posts" tabindex="-1">Posts and notices</h2>
+    <ul class="record-list">
+    {% for entry in page %}
+      <li class="record-row" id="entry-{{ entry.row }}" tabindex="-1" data-workspace-anchor-focus>
+        <div>
+          <a class="record-link" href="{% url 'core:evidence:telegram_post' case.pk capture.document_id entry.row %}{% if other %}?compare={{ other.document_id }}{% endif %}">{% if entry.data.type == "service" %}Notice{% else %}Post{% endif %} {{ entry.data.id }} · Entry {{ entry.row }}</a>
+          {% if entry.repeated and not other %}<strong> · Repeated ID</strong>{% endif %}
+          {% if entry.comparison %}<strong> · {{ entry.comparison }}</strong>{% endif %}
+          <div>{% if entry.data.type == "service" %}{{ entry.data.action }} {{ entry.data.title }}{% else %}{{ entry.text|truncatechars:156|default:"No message text" }}{% endif %}</div>
+          <small>{% if entry.data.type == "service" %}Actor · {% firstof entry.data.actor entry.data.actor_id "Unknown" %}{% else %}{% firstof entry.data.from entry.data.from_id "Sender unknown" %}{% endif %} · {% if entry.published %}{{ entry.published|date:"j M Y, H:i:s T" }}{% else %}Publication time unknown{% endif %}{% if entry.edited or entry.data.edited %} · Edited{% endif %}{% if entry.media %} · {{ entry.media|length }} media reference{{ entry.media|length|pluralize }}{% endif %}{% if entry.review %} · Reviewed · {{ entry.review.person|default:"Unlinked" }}{% endif %}</small>
+        </div>
+        {% if entry.other_row %}<a class="record-link" href="{% url 'core:evidence:telegram_post' case.pk other.document_id entry.other_row %}?compare={{ capture.document_id }}">Other entry {{ entry.other_row }}</a>{% endif %}
+      </li>
+    {% empty %}
+      <li>No entries in this export. Check the selected channel and date range.</li>
+    {% endfor %}
+    </ul>
+    {% include "ui/components/pagination.html" with page=page query=request.GET anchor="posts" label="Channel entries" only %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% partialdef dates %}
+  {% if source.first %}{{ source.first|date:"j M Y, H:i:s T" }}{% if source.first != source.last %} – {{ source.last|date:"j M Y, H:i:s T" }}{% endif %}{% else %}Unknown{% endif %}{% if source.unknown %} · {{ source.unknown }} undated{% endif %}
+{% endpartialdef %}

@@ -1,0 +1,8 @@
+{% if row.ai_suggestion %}<small class="analysis-assistance">{% include 'ui/components/icon.html' with name='sparkles' only %} AI suggestion</small>{% endif %}
+{% if relationship %}
+  <strong>{{ relationship.qualification|capfirst }} · {{ relationship.decision|default:"Awaiting review"|capfirst }}</strong>
+  <span>{{ relationship.subject }} · {{ relationship.predicate }} · {{ relationship.object }}</span>
+  <span class="analysis-source-excerpt">{{ relationship.quote }}</span>
+{% else %}
+  <strong>{% firstof row.summary_text row.label %}</strong>
+{% endif %}

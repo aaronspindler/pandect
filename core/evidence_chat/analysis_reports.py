@@ -25,9 +25,21 @@ def eligible_results(case):
         successful_results(case)
         .filter(run__operation__in=OPERATIONS)
         .exclude(
-            run__operation__in=("full_writing_search", "qr_codes", "image_similarity")
+            run__operation__in=(
+                "full_writing_search",
+                "qr_codes",
+                "image_similarity",
+                "email_attachments",
+                "bagit_receipt",
+                "droid_report",
+                "event_notices",
+                "travel_history",
+                "email_references",
+                "exhibit_inventory",
+            )
         )
         .exclude(run__parameters__contains={"_search_generation": "briefs"})
+        .exclude(run__operation="source_dependence", run__method_version="2")
     )
 
 

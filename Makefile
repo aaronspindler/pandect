@@ -9,14 +9,17 @@ BROWSER_GROUP_1 = \
 	request_activity.tests.browser \
 	accounts.tests.preferences_browser \
 	cases.tests.collaboration_browser \
+	cases.tests.brief_history_browser \
 	geo.tests.vehicle_import_browser \
 	geo.tests.records_browser \
 	people.tests.social_accounts_browser \
 	core.evidence.tests.date_review_browser \
+	core.evidence.tests.time_comparison_browser \
 	core.evidence.tests.reader_browser \
 	core.evidence.tests.intake_browser \
 	core.evidence.tests.deletion_browser \
 	cases.tests.transfer_browser \
+	cases.tests.follow_up_browser \
 	marketing.tests.browser \
 	core.case_search.tests.browser \
 	core.evidence.tests.bulk_admin_browser \
@@ -35,7 +38,9 @@ BROWSER_GROUP_2 = \
 	core.analysis.tests.reprocessing_browser \
 	core.evidence_chat.tests.browser \
 	image.tests.browser \
+	image.tests.assignment_browser \
 	document.tests.browser \
+	document.tests.manifest_browser \
 	audio.tests.browser \
 	audio.tests.review_browser \
 	phone.tests.imessage_browser \
@@ -44,7 +49,10 @@ BROWSER_GROUP_2 = \
 	phone.tests.screenshot_transcript_browser \
 	phone.tests.call_history_browser \
 	phone.tests.conversation_browser \
+	phone.tests.sms_browser \
+	socialmedia.tests.event_browser \
 	socialmedia.tests.sherlock_browser \
+	socialmedia.tests.telegram_browser \
 	text.tests.claim_comparison_browser \
 	text.tests.writing_browser
 

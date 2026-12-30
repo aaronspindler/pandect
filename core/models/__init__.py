@@ -19,6 +19,7 @@ from .chat import (
     ChatTurn,
     EvidenceChat,
 )
+from .chronology import TimeComparison
 from .evidence import DeletionReview, Evidence, FileEvidence, PendingFileDeletion
 from .important import ImportantItem, ImportantNote
 from .relationships import NarrativeRelationship
@@ -31,7 +32,7 @@ from .search import (
     HostedSearchSource,
 )
 from .search_budget import CloudflareSearchRateLimit
-from .selection import SavedSelection
+from .selection import GraphRevision, SavedSelection
 from .task_delivery import TaskDelivery
 from .usage_budget import UsageBudget
 
@@ -44,7 +45,9 @@ __all__ = [
     "ChatTurn",
     "ChatSource",
     "ChatMatch",
+    "GraphRevision",
     "SavedSelection",
+    "TimeComparison",
     "Evidence",
     "FileEvidence",
     "DeletionReview",

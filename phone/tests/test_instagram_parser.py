@@ -3,8 +3,8 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from unittest import TestCase
 
+from core.message_json import MAX_JSON_DEPTH
 from phone.instagram_parser import (
-    MAX_JSON_DEPTH,
     MAX_PAGE_BYTES,
     MAX_THREAD_BYTES,
     InstagramImportError,

@@ -1,0 +1,54 @@
+{% if preview.choices %}
+  {% if preview.unreadable %}<p class="notice">Cannot inspect record {{ preview.unreadable }}. Check its capture details and HTTP headers, or choose another record.</p>{% endif %}
+  {% if preview.missing %}<p class="notice">That record is unavailable. Select a response or revisit below.</p>{% endif %}
+  {% if preview.choices|length > 1 or preview.missing %}
+    <div class="document-page-controls">
+    <form method="get" action="#document-preview" class="document-page-form actions" aria-label="Select WARC record">
+      {% for name,value in page_fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+      <label for="warc-record">WARC record</label>
+      <select id="warc-record" name="warc_record" required>
+        {% if not record %}<option value="">Choose a record</option>{% endif %}
+        {% for number in preview.choices %}<option value="{{ number }}"{% if record.number == number %} selected{% endif %}>Record {{ number }}</option>{% endfor %}
+      </select>
+      <button class="button button-secondary" type="submit">Open record</button>
+    </form>
+    </div>
+  {% endif %}
+  {% if record %}
+    <h3>{% if record.status %}HTTP {{ record.status }}{% else %}Web capture{% endif %}{% if record.site %} · {{ record.site }}{% endif %}</h3>
+    <p class="muted">{{ record.version }} · Record {{ record.number }}{% if record.member %} · Gzip member {{ record.member }}{% endif %}</p>
+    {% if record.status == 404 or record.status == 410 %}<p class="notice">The server reported this resource missing when captured.</p>{% endif %}
+    {% if record.gap %}<p class="notice">{{ record.gap }}</p>{% endif %}
+    {% if preview.duplicate_id %}<p class="notice">This record ID repeats. Cite the record number and byte position as well.</p>{% endif %}
+    {% if "Mismatch" in record.block_digest or "Mismatch" in record.payload_digest %}<p class="notice">A recorded digest differs from the captured bytes. Check the original before relying on this response.</p>{% endif %}
+    <dl class="metadata-grid">
+      <div><dt>Captured</dt><dd>{{ captured|date:"j M Y, H:i:s T"|default:record.captured }}</dd></div>
+      <div><dt>Imported</dt><dd>{{ item.created_at|date:"j M Y, H:i:s T" }}</dd></div>
+      {% if record.status %}
+        <div><dt>HTTP Date</dt><dd>{{ record.date|default:"Not supplied" }}</dd></div>
+        <div><dt>HTTP Last-Modified</dt><dd>{{ record.modified|default:"Not supplied" }}</dd></div>
+        <div><dt>Media type</dt><dd>{{ record.media|default:"Unknown or withheld" }}</dd></div>
+        <div><dt>Captured body</dt><dd>{{ record.size }} bytes</dd></div>
+      {% endif %}
+      <div><dt>Block digest</dt><dd>{{ record.block_digest }}</dd></div>
+      <div><dt>Payload digest</dt><dd>{{ record.payload_digest }}</dd></div>
+    </dl>
+    <details class="disclosure">
+      <summary>Record reference and checksums</summary>
+      <dl class="metadata-grid">
+        <div><dt>Capture time in file</dt><dd>{{ record.captured }}</dd></div>
+        <div><dt>WARC record ID</dt><dd>{{ record.identifier|default:"Non-UUID withheld" }}</dd></div>
+        {% if record.member %}<div><dt>Member in file</dt><dd>Bytes {{ record.member_start }}–{{ record.member_end }}</dd></div>{% endif %}
+        <div><dt>Record in {% if record.member %}expanded member{% else %}file{% endif %}</dt><dd>Bytes {{ record.start }}–{{ record.end }}</dd></div>
+        <div><dt>Original SHA-256 · verified</dt><dd><code>{{ item.sha256 }}</code></dd></div>
+        {% if record.sha256 %}<div><dt>Body SHA-256</dt><dd><code>{{ record.sha256 }}</code></dd></div>{% endif %}
+      </dl>
+      <p class="muted">Offsets start at zero and exclude the end position. HTTP dates are server claims. Digests check the captured bytes. They cannot establish publication time.</p>
+    </details>
+  {% else %}
+    <p>Choose one of {{ preview.choices|length }} responses and revisits by its position in the file.</p>
+  {% endif %}
+  <p class="muted">Offline preview. Bodies, private headers and full URLs stay in the original.</p>
+{% else %}
+  <p class="notice">This WARC contains no response or revisit records.</p>
+{% endif %}

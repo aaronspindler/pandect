@@ -47,10 +47,10 @@ from phone.message_import_publication import apply_import, stage_import
 from phone.models import CommunicationContext, TextMessageEvidence
 
 
-def csv_content(*rows, **overrides):
-    """Build an 18-column export without any private source material."""
+def csv_content(*rows, headers=HEADERS, **overrides):
+    """Build a synthetic export without private source material."""
     base = (
-        dict.fromkeys(HEADERS, "")
+        dict.fromkeys(headers, "")
         | {
             "Chat Session": "Synthetic correspondent",
             "Message ID": "synthetic-message-1",
@@ -65,7 +65,7 @@ def csv_content(*rows, **overrides):
         | overrides
     )
     stream = io.StringIO(newline="")
-    writer = csv.DictWriter(stream, HEADERS)
+    writer = csv.DictWriter(stream, headers)
     writer.writeheader()
     for row in rows or ({},):
         writer.writerow(base | row)
@@ -139,6 +139,273 @@ class IMessageImportTests(EvidenceViewTestMixin, TestCase):
     def publish(self, run, data, source):
         with retain_uploaded_originals() as originals:
             return apply_import(run, data, [source], originals=originals)
+
+    def quoted_reply(self, quote, *parents, target="original", edited="", previous=""):
+        rows = [
+            {
+                "Message ID": "original",
+                "Text": body,
+                "Edited Date": edited,
+                "Previous text": previous,
+            }
+            for body in parents
+        ]
+        source = self.source(
+            csv_content(
+                *rows,
+                {
+                    "Message ID": "response",
+                    "Type": "Outgoing",
+                    "Text": "Check the announcement.",
+                    "Replying to": target,
+                    "Quoted text": quote,
+                },
+                headers=(*HEADERS, "Quoted text", "Previous text"),
+            )
+        )
+        run, data = self.confirmed(source)
+        self.publish(run, data, source)
+        reply = source.item.communication_contexts.get(native_message_id="response")
+        return reply, reverse("phone:reply_quote", args=[self.case.pk, reply.pk])
+
+    def test_literal_reply_quote_shows_whole_parent_offsets_and_edit(self):
+        quote = "the crossing is cancelled"
+        body = f"🛟 We deny that {quote}."
+        reply, url = self.quoted_reply(quote, body)
+        parent = reply.source_document.communication_contexts.get(
+            native_message_id="original"
+        )
+        self.assertEqual(reply.message.body, "Check the announcement.")
+        self.assertEqual(parent.message.body, body)
+        self.assertEqual(reply.source_context["raw_fields"]["Quoted text"], quote)
+        for role in ("owner", "editor", "viewer"):
+            self.login(role)
+            reader = self.client.get(
+                self.url("detail", reply.message, kind="text-message"), {"info": 1}
+            )
+            self.assertContains(reader, url)
+            compared = self.client.get(url)
+            self.assertContains(compared, "Partial quotation")
+            self.assertContains(compared, f"🛟 We deny that <mark>{quote}</mark>.")
+            start = body.index(quote)
+            self.assertContains(
+                compared, f"Character offsets {start}–{start + len(quote)}"
+            )
+            self.assertContains(compared, reply.source_sha256)
+            self.assertContains(compared, parent.message.sha256)
+            self.assertContains(compared, reply.message.sha256)
+            self.assertContains(compared, "Export row 2")
+            self.assertContains(compared, "Export row 3")
+        retained_id = reply.message_id
+        reply, edited_url = self.quoted_reply(
+            quote, "Still sailing.", edited="2026-07-29 21:44:12", previous=quote
+        )
+        self.assertEqual(reply.message_id, retained_id)
+        self.assertTrue(reply.linked_existing)
+        compared = self.client.get(edited_url)
+        self.assertContains(compared, "Different wording")
+        self.assertContains(compared, "Previous text")
+        self.assertContains(compared, "Full match")
+        self.assertContains(compared, "2026-07-29 21:44:12")
+        self.assertContains(compared, "Still sailing.")
+        self.assertNotContains(compared, body)
+        self.assertNotContains(compared, str(parent.pk))
+        self.assertNotContains(compared, "Partial quotation")
+
+    def test_reference_only_within_selected_export_even_when_wording_matches(self):
+        self.login("viewer")
+        for quote, parents, label in (
+            ("Sailing.", ("Sailing.",), "Full match"),
+            (" SAILING.", ("Sailing.",), "Different wording"),
+            ("Sailing.", (), "Parent unavailable"),
+            ("Sailing.", ("Sailing.", "Second candidate"), "Multiple candidates"),
+            ("Sailing.", ("Sailing.", ""), "Multiple candidates"),
+            ("Sailing.", ("Sailing. Sailing.",), "Multiple matching passages"),
+            ("<em>café</em>\r\n", ("💡 <em>café</em>\r\nNext",), "Partial quotation"),
+        ):
+            with self.subTest(label=label):
+                reply, url = self.quoted_reply(quote, *parents)
+                page = self.client.get(url)
+                self.assertContains(page, label)
+                self.assertNotContains(page, "Second candidate")
+                self.assertNotContains(page, "<em>café</em>")
+                if label == "Partial quotation":
+                    self.assertContains(page, "&lt;em&gt;café&lt;/em&gt;\r\n")
+                if "unavailable" in label or "Multiple" in label:
+                    self.assertNotContains(page, "Full match")
+        self.assertEqual(reply.message.body, "Check the announcement.")
+
+    def test_reply_needs_a_reference_a_quote_and_an_active_export(
+        self,
+    ):
+        self.login("viewer")
+        for quote, target in (("The same.", ""), (" ", "original")):
+            reply, url = self.quoted_reply(quote, "The same.", target=target)
+            self.assertEqual(self.client.get(url).status_code, 404)
+            reader = self.client.get(
+                self.url("detail", reply.message, kind="text-message"),
+                {"source_context": reply.pk},
+            )
+            self.assertNotContains(reader, "Compare reply excerpt")
+        reply, url = self.quoted_reply("Reference", "Reference confirmed.")
+        self.assertEqual(self.client.post(url).status_code, 405)
+        with patch("phone.reply_quotes.MAX_BYTES", 1):
+            limited = self.client.get(url)
+            self.assertContains(limited, "16 MiB", status_code=422)
+            self.assertNotContains(limited, "Reference confirmed.", status_code=422)
+        with patch("phone.reply_quotes.monotonic", return_value=0):
+            slow = self.client.get(url)
+            self.assertEqual(slow.status_code, 429)
+            self.assertNotIn("Reference confirmed.", slow.text)
+        set_evidence_archive(
+            self.users["owner"],
+            self.case.pk,
+            "document",
+            reply.source_document_id,
+            archived=True,
+        )
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_archiving_after_reply_verification_withholds_the_page(self):
+        from phone.reply_quotes import _compare
+
+        reply, url = self.quoted_reply("Preview", "Preview before the change.")
+        self.login("viewer")
+
+        def archive(*args):
+            comparison = _compare(*args)
+            set_evidence_archive(
+                self.users["owner"],
+                self.case.pk,
+                "document",
+                reply.source_document_id,
+                archived=True,
+            )
+            return comparison
+
+        with patch("phone.reply_quotes._compare", side_effect=archive):
+            response = self.client.get(url)
+        self.assertContains(response, "Reopen comparison", status_code=409)
+        self.assertNotIn("Preview before", response.text)
+        self.assertNotIn("Check the announcement.", response.text)
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_reply_limit_and_empty_quotes_skip_the_export_read(self):
+        self.login("viewer")
+        _, empty = self.quoted_reply(" ", "No quote")
+        _, quoted = self.quoted_reply("Excerpt", "Excerpt")
+        with self.settings(ACCOUNT_RATE_LIMITS={"imessage_row_review": "2/m/user"}):
+            with patch("phone.reply_quotes.reply_rows") as read:
+                self.assertEqual(self.client.get(empty).status_code, 404)
+                read.assert_not_called()
+            self.assertContains(self.client.get(quoted), "Full match")
+            with patch("phone.reply_quotes.reply_rows") as read:
+                self.assertEqual(self.client.get(quoted).status_code, 429)
+                read.assert_not_called()
+
+    def test_quote_rechecks_export_service_and_time_on_both_rows(self):
+        reply, url = self.quoted_reply("Preview", "Preview confirmed.")
+        parent = reply.source_document.communication_contexts.get(
+            native_message_id="original"
+        )
+        self.login("viewer")
+        for row in (reply, parent):
+            rows = CommunicationContext.objects.filter(pk=row.pk)
+            for key, value in (
+                ("raw_timestamp", "altered date"),
+                ("account_identifiers", {"service": "altered service"}),
+            ):
+                with self.subTest(row=row.source_row, field=key):
+                    rows.update(**{key: value})
+                    response = self.client.get(url)
+                    self.assertNotIn("altered", response.text)
+                    self.assertNotIn("Partial quotation", response.text)
+                    self.assertEqual(response.status_code, 409 if row == reply else 200)
+                    rows.update(**{key: getattr(row, key)})
+        self.assertContains(self.client.get(url), "Partial quotation")
+
+    def test_secondary_quote_link_follows_primary_export_availability(self):
+        primary, _ = self.quoted_reply("Preview", "Preview one")
+        secondary, url = self.quoted_reply("Preview", "Preview two")
+        self.assertEqual(primary.message_id, secondary.message_id)
+        self.login("viewer")
+        detail = self.url("detail", secondary.message, kind="text-message")
+        params = {"info": 1, "source_context": secondary.pk}
+        self.assertContains(self.client.get(detail, params), url)
+        self.assertContains(self.client.get(url), "Partial quotation")
+        set_evidence_archive(
+            self.users["owner"],
+            self.case.pk,
+            "document",
+            primary.source_document_id,
+            archived=True,
+        )
+        self.assertNotContains(self.client.get(detail, params), url)
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_quoted_reply_rechecks_both_originals_and_case_each_time(self):
+        reply, url = self.quoted_reply("Preview", "Sensitive parent")
+        parent = reply.source_document.communication_contexts.get(
+            native_message_id="original"
+        )
+        self.login("viewer")
+        self.assertContains(self.client.get(url), "Sensitive parent")
+        self.assertEqual(
+            self.client.get(
+                reverse("phone:reply_quote", args=[self.other_case.pk, reply.pk])
+            ).status_code,
+            404,
+        )
+        self.login("outsider")
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(
+            self.client.get(
+                reverse("phone:reply_quote", args=[self.other_case.pk, reply.pk])
+            ).status_code,
+            404,
+        )
+        self.login("viewer")
+        for record in (parent.message, reply.message):
+            old = record.body
+            TextMessageEvidence.objects.filter(pk=record.pk).update(
+                body="private tampering"
+            )
+            withheld = self.client.get(url)
+            self.assertNotIn("private tampering", withheld.text)
+            self.assertNotIn("Sensitive parent", withheld.text)
+            self.assertNotIn("Full match", withheld.text)
+            TextMessageEvidence.objects.filter(pk=record.pk).update(body=old)
+        set_evidence_archive(
+            self.users["owner"],
+            self.case.pk,
+            "text-message",
+            parent.message_id,
+            archived=True,
+        )
+        missing = self.client.get(url)
+        self.assertContains(missing, "Parent unavailable")
+        self.assertNotContains(missing, "Sensitive parent")
+        self.assertNotContains(missing, str(parent.message_id))
+        set_evidence_archive(
+            self.users["owner"],
+            self.case.pk,
+            "text-message",
+            parent.message_id,
+            archived=False,
+        )
+        self.assertContains(self.client.get(url), "Sensitive parent")
+        case_user = CaseMembership.objects.get(
+            case=self.case, user=self.users["viewer"]
+        )
+        case_user.delete()
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.login("editor")
+        (self.media_root / reply.source_document.file.name).write_bytes(b"replaced")
+        unavailable = self.client.get(url)
+        self.assertEqual(unavailable.status_code, 409)
+        self.assertNotIn("Sensitive parent", unavailable.text)
+        self.assertNotIn("Check the announcement.", unavailable.text)
+        self.assertNotIn("Preview", unavailable.text)
 
     def test_preview_retains_exact_decoded_text_spans_and_raw_context(self):
         content = b"\xef\xbb\xbf" + csv_content(

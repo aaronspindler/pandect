@@ -31,7 +31,7 @@ def _pdf_reader(content):
     return PdfReader(io.BytesIO(content), strict=True)
 
 
-def _pdf(content, layout_budget):
+def _pdf(content, layout_budget, booked):
     import pypdf
 
     reader = _pdf_reader(content)
@@ -56,7 +56,7 @@ def _pdf(content, layout_budget):
             raise ParserFailure("extracted_text_limit")
         pages.append({"page": number, "text": text, "native_text": bool(text.strip())})
     if layout_budget is not None:
-        add_statement_layout(content, pages, layout_budget)
+        add_statement_layout(content, pages, layout_budget, booked=booked)
     return {
         "status": "complete",
         "format": "PDF",
@@ -66,12 +66,12 @@ def _pdf(content, layout_budget):
     }
 
 
-def _document(content, layout_budget=None):
+def _document(content, layout_budget=None, *, booked=True):
     if content.startswith(b"%PDF-"):
         from pypdf.errors import LimitReachedError
 
         try:
-            return _pdf(content, layout_budget)
+            return _pdf(content, layout_budget, booked)
         except LimitReachedError:
             raise ParserFailure("document_stream_limit") from None
     try:
@@ -94,7 +94,19 @@ def _document(content, layout_budget=None):
 
 def _preview(content, options):
     if not content.startswith(b"%PDF-"):
-        return _document(content)
+        preview = _document(content)
+        if "calendar" in options and preview.get("format") == "UTF-8":
+            from document.calendar_reader import inspect_calendar
+
+            preview["calendar"] = inspect_calendar(preview["text"], options["calendar"])
+        if options.get("bank_csv") and preview.get("format") == "UTF-8":
+            from document.bank_csv import bank_preview
+
+            if bank := bank_preview(preview["text"]):
+                preview["bank"] = bank
+                if not options.get("bank_text"):
+                    del preview["text"]
+        return preview
     reader = _pdf_reader(content)
     if reader.is_encrypted:
         return {"status": "unsupported", "reason": "encrypted_pdf"}
@@ -140,12 +152,61 @@ def _render_page(document, number, *, max_side, max_scale):
 
 
 def parse(operation, content, options):
-    if options.get("email") is True:
-        from document.email_parser import parse_email
+    # A raw archive can be printable UTF-8. Never route its headers, bodies
+    # or other captures through general text extraction, even if renamed.
+    archive = options.get("archive")
+    if archive or content.lstrip().removeprefix(b"\xef\xbb\xbf").lstrip().startswith(
+        b"WARC/"
+    ):
+        if operation in {"exhibit_inventory", "email_references"}:
+            raise ParserFailure("unsupported_document_format")
+        if operation != "document_preview":
+            return {"status": "unsupported", "reason": "unsupported_document_format"}
+        if archive == "WACZ" or content.startswith(b"PK"):
+            raise ParserFailure("unsupported_wacz")
+        from document.web_archive import inspect_archive
 
-        return parse_email(content)
+        return inspect_archive(content, options.get("warc_record"))
+    if operation == "exhibit_inventory":
+        from document.iped_parser import inventory
+
+        return inventory(content)
+    if operation == "email_references":
+        from document.email_parser import reference_headers
+
+        return reference_headers(content)
+    if options.get("email") is True:
+        from document.email_parser import parse_email, reference_headers
+
+        preview = operation == "document_preview"
+        if preview and options.get("reference_line"):
+            fields = reference_headers(content)["fields"]
+            try:
+                parsed = parse_email(content, preview=True)
+            except ParserFailure:
+                parsed = {}
+            if parsed.get("status") != "complete":
+                parsed = {
+                    "status": "complete",
+                    "format": "Email",
+                    "partial": True,
+                    "coverage": (
+                        "Only reference headers available. "
+                        "Download the original to inspect the full message."
+                    ),
+                }
+            return parsed | {"reference_fields": fields}
+        return parse_email(
+            content,
+            preview=preview,
+            inventory_only=operation == "document_preview"
+            and options.get("inventory_only"),
+            travel=operation == "document_preview" and options.get("travel") is True,
+        )
     return (
         _preview(content, options)
         if operation == "document_preview"
-        else _document(content, options.get("layout_budget"))
+        else _document(
+            content, options.get("layout_budget"), booked=options.get("booked", True)
+        )
     )

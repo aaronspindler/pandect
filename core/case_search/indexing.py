@@ -108,7 +108,20 @@ def refresh_vehicle_trips(case, vehicle_ids):
 
 
 def result_published(result):
-    if result.run.operation in ("evidence_chat", "qr_codes", "image_similarity"):
+    if result.run.operation in (
+        "evidence_chat",
+        "qr_codes",
+        "image_similarity",
+        "email_references",
+        "exhibit_inventory",
+        "email_attachments",
+        "travel_history",
+        "bagit_receipt",
+        "droid_report",
+        "event_notices",
+    ):
+        return
+    if result.run.operation == "source_dependence" and result.run.method_version == "2":
         return
     index_id = (
         HostedSearchIndex.objects.filter(

@@ -12,7 +12,7 @@ Existing broker messages published as `pandect.execute` can still run.
 
 | Queue | Work |
 | --- | --- |
-| `default` | Preparation and follow-up scheduling, deterministic checks, imports, Evidence chat and hosted search |
+| `default` | Preparation and follow-up scheduling, deterministic checks, imports, weekly case digests, Evidence chat and hosted search |
 | `analysis` | New analysis runs that use a configured inference or geographic service, daily conversation reports, Sherlock scans, case transfers, large case deletions, and large admin evidence deletions |
 
 The local Compose `worker` consumes both queues with one Celery prefork pool.
@@ -104,6 +104,29 @@ Interrupted deliveries expire after two hours. **Processing** shows pending and
 running reports, current failures, and completed report history. Open the
 reported pair and date to see its counts and analysis. Owners and editors can
 retry a failed day in [Daily breakdown](evidence.md#daily-breakdown).
+
+## Weekly case digests
+
+[Opt-in](cases.md#weekly-case-digests) schedules one `default` delivery per
+active subscription. The [worker](../cases/digests.py) receives a subscription
+ID and window start through the existing PostgreSQL dispatch. Redis carries
+the delivery UUID and [defers longer waits](#adding-a-future-task). Deploy
+the updated worker before enabling offers.
+
+The worker rechecks the active, verified owner and recipient, exact membership,
+case and pending window before collection and again under the case lock before
+publication. Each topic keeps up to 20 links and one extra reference to detect
+overflow. The digest, cursor advance and next dispatch commit together. A
+unique subscription and cutoff pair guards publication. A late worker catches
+up one window per delivery. Stale deliveries for a closed window or a removed
+subscription have no effect.
+
+An interrupted transaction can be redelivered. A failed or stopped delivery
+and a delay of more than an hour past the later of enqueue and cutoff offer
+**Retry delivery** to the recipient in **Case digests**. Retry keeps the
+original window. Check active accounts and verification, worker health and
+[Redis publication](#recover-dispatch-to-redis) if the problem persists.
+Digest delivery does not control or retry the underlying analysis.
 
 ## Investigator progress and completed imports
 
