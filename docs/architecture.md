@@ -149,6 +149,7 @@ stay with its entry point.
 | Analysis submission, worker execution, and retry | `core.analysis.services`, `core.analysis.worker`, `core.analysis.retries` |
 | Batch submission, preparation and checkpoints | `core.analysis.batch_submission`, `core.analysis.bulk`, `core.analysis.batch_progress` |
 | Analysis input snapshots, source resolution, and result validation | `core.analysis.source_selection`, `core.analysis.source_resolution`, `core.analysis.result_validation` |
+| [Reviewed graph selections](analysis.md#graph-handoffs) and version comparison | `core.analysis.graph_handoff`, `core.analysis.graph_manifest` |
 | Sighting review and address estimate selection | `core.analysis.sightings`, `core.analysis.address_estimates` |
 | Evidence chat submission, retry, and recovery | `core.evidence_chat.services` |
 | Evidence chat delivery, saved progress, and exhaustive review | `core.evidence_chat.jobs`, `core.evidence_chat.checkpoints`, `core.evidence_chat.full_review` |

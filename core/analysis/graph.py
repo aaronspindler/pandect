@@ -296,9 +296,10 @@ def _reader(case, actor, finding, run, sources, source, cache):
     return row
 
 
-def _graph_findings(case):
+def _graph_findings(case, *, history=False):
+    filters = {"history": "all"} if history else {}
     return (
-        finding_queryset(case, {}, case_wide_latest=True)
+        finding_queryset(case, filters, case_wide_latest=True)
         .exclude(result__run__operation="narrative_relationships")
         .annotate(run_id=F("result__run_id"), raw_item=raw_finding_item())
         .only("id", "result_id", "item_index", "label")
@@ -376,6 +377,7 @@ def _shared_originals(request, case):
         "view": "shared",
         "limit": MAX_CHOSEN,
         "chosen": sorted(chosen),
+        "revise": _finding_id(v) if (v := request.GET.get("revise")) else None,
     }
     template = "core/analysis/graph_shared.html"
     if len(chosen) > MAX_CHOSEN:
@@ -472,6 +474,10 @@ def _shared_originals(request, case):
     ordered = sorted(groups.values(), key=lambda g: -g["count"])
     page = Paginator(ordered, FINDINGS_PER_PAGE).get_page(number)
     query = {"view": "shared", "chosen": sorted(chosen), "compare": "1"}
+    if request.GET.get("accepted") == "1":
+        query["accepted"] = "1"
+    if context["revise"]:
+        query["revise"] = context["revise"]
     origin = reverse(
         "core:analysis:graph", args=[case.pk], query=query | {"page": page.number}
     )

@@ -113,6 +113,7 @@ class AdminInspectionTests(TestCase):
             "core.HostedSearchItem",  # Private indexing receipt
             "core.CloudflareSearchRateLimit",  # Automatic shared request budget
             "core.UsageBudget",  # Automatic shared admission counters
+            "core.GraphRevision",  # Case-only graph handoff and history
             "core.NarrativeRelationship",  # Case relationship review
             "core.ChatAnalysisProposal",  # Reviewed in Evidence chat
             "core.ChatSelectionMember",  # Source-bound matching records

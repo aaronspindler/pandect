@@ -67,6 +67,7 @@ start with [investigation workflows](#investigation-workflows).
 - [Search and read reports](analysis.md#reports-and-search),
   [ask a question in Evidence chat](analysis.md#evidence-chat)
   or [read retained synthesis results](synthesis.md).
+- [Review, compare and download graph selections](analysis.md#graph-handoffs).
 - [Prepare an evidence packet](evidence.md#evidence-packets) for selected excerpts.
   To move an investigation between installations, [transfer the case](cases.md#transfer-a-case).
 

@@ -25,7 +25,7 @@ from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
 
-from cases.permissions import case_context
+from cases.permissions import case_context, get_case_for_verified_user
 from core.analysis.errors import AnalysisError
 from core.evidence.queries import active_at_cutoff, scoped_evidence, text_sha256
 from core.evidence.source_clocks import attach_daily_message_clocks
@@ -515,7 +515,9 @@ def _originals(case, kind, rows, citations, targets):
     return records
 
 
-def bounded_graph(request, case, render_page):
+def bounded_graph(
+    request, case, render_page, *, error_template="core/analysis/graph_groups.html"
+):
     if request.method == "HEAD":
         return HttpResponse()
 
@@ -540,13 +542,15 @@ def bounded_graph(request, case, render_page):
                 raise
             cache.set(cooldown, True, timeout=60)
 
+    # The timed transaction may have expired while access was changing.
+    case = get_case_for_verified_user(request.user.pk, case.pk)
     response = render(
         request,
-        "core/analysis/graph_groups.html",
+        error_template,
         case_context(case, request.user)
         | {
             "nav_section": "connections",
-            "view": request.GET["view"],
+            "view": request.GET.get("view", "shared"),
             "unavailable": True,
             "limited": limited,
         },

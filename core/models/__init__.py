@@ -31,7 +31,7 @@ from .search import (
     HostedSearchSource,
 )
 from .search_budget import CloudflareSearchRateLimit
-from .selection import SavedSelection
+from .selection import GraphRevision, SavedSelection
 from .task_delivery import TaskDelivery
 from .usage_budget import UsageBudget
 
@@ -44,6 +44,7 @@ __all__ = [
     "ChatTurn",
     "ChatSource",
     "ChatMatch",
+    "GraphRevision",
     "SavedSelection",
     "Evidence",
     "FileEvidence",

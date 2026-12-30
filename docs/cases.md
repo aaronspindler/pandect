@@ -76,6 +76,8 @@ case and can invite collaborators through normal case settings. External
 services start disabled. Accounts, collaborator access, invitation tokens,
 provider approvals, unfinished work and worker progress timestamps stay
 with the source installation.
+[Graph handoff versions](analysis.md#graph-handoffs) also stay with the
+source case. Download a reviewed table or manifest separately.
 Case transfer rejects packages containing an Evidence chat question longer than
 2,000 characters. Shortening a saved question could change its review scope.
 

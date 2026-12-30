@@ -15,6 +15,7 @@ Choose meaningful states for each affected screen family and follow the
 | [Images and recordings](original-previews.md) | Gallery return, image zoom, unavailable previews, waveform preparation, transcript versions, markers and playback at a cited interval. |
 | [Evidence packets](evidence.md#evidence-packets) | Pending and selected originals, filters, source changes, draft edits, preview and offline download. |
 | Findings, analysis and Processing | Source and method selection, service settings and destinations, queued work and recovery, saved findings, report totals and citation round trips. |
+| [Graph handoffs](analysis.md#graph-handoffs) | Compare findings, inspect references and held counts, save and download a version, then compare it after a correction or loss of access. |
 | [Evidence chat](analysis.md#evidence-chat) | Question scope, pending and failed replies, cited originals, saved chats and read-only access with services off. |
 | Important items | Mark evidence and findings, add and inspect dated notes, remove a mark, and return from the saved source to the appropriate list page. See [Important items](cases.md#important-items). |
 | People, vehicles, maps and chronology | Entity forms and linked records, protected deletion, trip preparation, map and date filters, place editing, and source navigation. |

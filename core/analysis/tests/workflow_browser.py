@@ -1,8 +1,10 @@
 """Synthetic complete-findings and supporting-case-tool browser journeys."""
 
+import json
 import re
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -288,7 +290,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     page.get_by_role("link", name="Change findings").press("Enter")
                     expect(choices.first).to_be_checked()
 
-    def test_graph_shared_photo_keyboard_and_return(self):
+    def _graph_photo(self):
         photo, inputs, items = graph_photo(self.case)
         run = AnalysisRun.objects.create(
             case=self.case,
@@ -303,6 +305,70 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 case=self.case, run=run, data={"items": items}
             )
         )
+        return photo, items
+
+    def test_review_graph_handoff_with_keyboard(self):
+        _, items = self._graph_photo()
+        editor = self.make_user("handoff-editor")
+        CaseMembership.objects.create(case=self.case, user=editor, role="editor")
+        for engine in self.engines:
+            for scripts in (True, False):
+                with (
+                    self.subTest(engine=engine, scripts=scripts),
+                    self.browser_page(engine, java_script_enabled=scripts) as (_, page),
+                ):
+                    self.authenticate(page, self.owner if scripts else editor)
+                    if not scripts:
+                        page.set_viewport_size({"width": 320, "height": 844})
+                    page.goto(
+                        self.url("core:analysis:graph", case_id=self.case.pk)
+                        + "?view=shared"
+                    )
+                    for item in items:
+                        page.get_by_role(
+                            "checkbox", name=re.compile(item["text"])
+                        ).press("Space")
+                    page.get_by_role("button", name="Preview handoff").press("Enter")
+                    expect(
+                        page.get_by_text("1 shared original", exact=True)
+                    ).to_be_visible()
+                    page.get_by_text("Preview JSON manifest", exact=True).press("Enter")
+                    expect(page.locator(".graph-manifest pre")).to_contain_text(
+                        "finding-to-original"
+                    )
+                    page.get_by_role("button", name="Save version 1").press("Enter")
+                    with page.expect_download() as waiting:
+                        page.get_by_role("button", name="Download manifest").press(
+                            "Enter"
+                        )
+                    data = json.loads(Path(waiting.value.path()).read_text())
+                    self.assertEqual(data["coverage"]["shared"], 1)
+                    page.get_by_role(
+                        "link", name="Choose findings for a new version"
+                    ).press("Enter")
+                    choice = page.get_by_role(
+                        "checkbox", name=re.compile(items[0]["text"])
+                    )
+                    expect(choice).to_be_checked()
+                    choice.press("Space")
+                    page.get_by_role("button", name="Preview handoff").press("Enter")
+                    page.get_by_role("button", name="Save version 2").press("Enter")
+                    page.get_by_role("button", name="Compare with version 2").press(
+                        "Enter"
+                    )
+                    expect(
+                        page.get_by_role("heading", name="Citations", exact=True)
+                    ).to_be_visible()
+                    expect(page.get_by_text("Removed", exact=True)).to_have_count(2)
+                    self.assertLessEqual(
+                        page.evaluate(
+                            "document.documentElement.scrollWidth - innerWidth"
+                        ),
+                        1,
+                    )
+
+    def test_graph_shared_photo_keyboard_and_return(self):
+        photo, items = self._graph_photo()
         for engine in self.engines:
             for scripts in (True, False):
                 with (

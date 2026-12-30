@@ -1,0 +1,102 @@
+{% extends 'core/analysis/base.html' %}
+{% load static %}
+{% block title %}Graph handoffs · {{ case.name }}{% endblock %}
+{% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'core/investigation-graph.css' %}">{% endblock %}
+{% block content %}
+{% url 'core:analysis:graph' case.pk as graph %}
+<header class="page-header">
+  <h1>{% if version %}Graph handoff · Version {{ version.number }}{% elif manifest %}Preview handoff{% else %}Saved handoffs{% endif %}</h1>
+  <div class="actions">
+    <a class="record-link" href="{{ graph }}?view=shared">Shared originals</a>
+    {% if manifest or problem or unavailable %}<a class="record-link" href="{% url 'core:analysis:graph_handoff' case.pk %}">Saved handoffs</a>{% endif %}
+  </div>
+</header>
+<div class="graph-workspace">
+{% if unavailable %}
+  <p role="alert">{% if limited %}Graph handoffs are busy. Try again in a minute.{% else %}The source check timed out. Choose fewer findings and try again in a minute.{% endif %}</p>
+{% elif problem %}
+  <p role="alert">{{ problem }}</p>
+{% elif manifest %}
+  <section class="graph-citations" aria-labelledby="disclosure-title">
+    <h2 id="disclosure-title">{% if version %}Selection {{ manifest.selection|slice:":8" }}{% else %}Review version {{ manifest.version }}{% endif %}</h2>
+    {% if version %}
+      <p class="muted">Saved {{ version.created_at }} by {{ version.saved_by }}. Decisions reflect that review. Each visit checks the original sources again.</p>
+    {% else %}
+      <form class="actions" method="get" action="{{ home }}">
+        <input type="hidden" name="preview" value="1">
+        {% for pk in fields.chosen %}<input type="hidden" name="chosen" value="{{ pk }}">{% endfor %}
+        {% if fields.revise %}<input type="hidden" name="revise" value="{{ fields.revise }}">{% endif %}
+        <label><input type="checkbox" name="accepted" value="1"{% if fields.accepted %} checked{% endif %}> Accepted decisions only</label>
+        <button class="button button-secondary">Apply filter</button>
+        <a class="record-link" href="{{ change_url }}">Change findings</a>
+      </form>
+    {% endif %}
+    {% include 'core/analysis/graph_table.html' %}
+    {% if manifest.links %}
+      <details class="graph-manifest">
+        <summary>Preview JSON manifest</summary>
+        <pre>{{ encoded }}</pre>
+      </details>
+      {% if version or can_edit %}
+        <p>{% if version %}Both files contain case identifiers, checksums and the references above. Keep them private.{% else %}Saving makes this version available to case members for download. It excludes original content and review comments.{% endif %}</p>
+        <form class="actions" method="post" action="{{ home }}">
+          {% csrf_token %}
+          <input type="hidden" name="signature" value="{{ signature }}">
+          {% if version %}
+            <input type="hidden" name="version" value="{{ version.pk }}">
+            <button class="button button-primary" name="action" value="html">Download table</button>
+            <button class="button button-secondary" name="action" value="json">Download manifest</button>
+          {% else %}
+            <input type="hidden" name="preview" value="1">
+            <input type="hidden" name="selection" value="{{ fields.selection }}">
+            {% for pk in fields.chosen %}<input type="hidden" name="chosen" value="{{ pk }}">{% endfor %}
+            {% if fields.revise %}<input type="hidden" name="revise" value="{{ fields.revise }}">{% endif %}
+            {% if fields.accepted %}<input type="hidden" name="accepted" value="1">{% endif %}
+            <button class="button button-primary" name="action" value="save">Save version {{ manifest.version }}</button>
+          {% endif %}
+        </form>
+      {% endif %}
+    {% endif %}
+    {% if can_edit and change_url and version %}<p><a class="record-link" href="{{ change_url }}">Choose findings for a new version</a></p>{% endif %}
+  </section>
+  {% if version.number > 1 %}
+  <section class="graph-citations" aria-labelledby="compare-title" id="compare">
+    <h2 id="compare-title">Compare versions</h2>
+    <form class="actions" method="get" action="#compare">
+      <input type="hidden" name="version" value="{{ version.pk }}">
+      <label>Earlier version <input required type="number" name="against" min="1" max="{{ version.number|add:'-1' }}" value="{% if before %}{{ before.version }}{% else %}{{ version.number|add:'-1' }}{% endif %}"></label>
+      <button class="button button-secondary">Compare with version {{ version.number }}</button>
+    </form>
+    {% if before %}
+      <h3>Filters and coverage</h3>
+      <p>Version {{ before.version }} · {{ before.accepted_only|yesno:"Accepted only,All eligible" }} · {{ before.coverage.findings }} finding{{ before.coverage.findings|pluralize }} · {{ before.coverage.links }} link{{ before.coverage.links|pluralize }} · {{ before.coverage.originals }} original{{ before.coverage.originals|pluralize }} · {{ before.coverage.shared }} shared · {{ before.coverage.held }} held ({{ before.coverage.held_ai }} AI)</p>
+      <p>Version {{ manifest.version }} · {{ manifest.accepted_only|yesno:"Accepted only,All eligible" }} · {{ manifest.coverage.findings }} finding{{ manifest.coverage.findings|pluralize }} · {{ manifest.coverage.links }} link{{ manifest.coverage.links|pluralize }} · {{ manifest.coverage.originals }} original{{ manifest.coverage.originals|pluralize }} · {{ manifest.coverage.shared }} shared · {{ manifest.coverage.held }} held ({{ manifest.coverage.held_ai }} AI)</p>
+      {% if before.accepted_only != manifest.accepted_only %}<p>The filters differ. Changes below compare accepted findings in both versions.</p>{% endif %}
+      {% for heading, rows in changes.items %}
+        <h3>{{ heading }}</h3>
+        {% for change in rows %}
+          <p><strong>{{ change.action }}</strong>
+          {% for label, edge in change.sides %}
+            <br>{{ label }} · {{ edge.method }} · Finding {{ edge.number }} ({{ edge.finding|slice:":8" }})
+            {% if heading == 'Review decisions' %} · {{ edge.review|capfirst }}
+            {% elif heading == 'Citations' %} · Source {{ edge.source }} · {% include 'core/analysis/graph_position.html' with anchors=edge.anchors only %}{% if edge.extraction %} · Extraction {{ edge.extraction }}{% endif %}
+            {% else %} cites {{ edge.kind }} {{ edge.original }}{% if edge.attachment %} · Attachment {{ edge.attachment }}{% endif %}{% endif %}
+          {% endfor %}</p>
+        {% empty %}<p>No changes.</p>{% endfor %}
+      {% endfor %}
+    {% endif %}
+  </section>
+  {% endif %}
+{% else %}
+  <section class="graph-citations" aria-label="Saved selections">
+    {% for entry in history %}
+      <p><a class="record-link" href="?version={{ entry.pk }}">Selection {{ entry.selection|stringformat:'s'|slice:':8' }} · Version {{ entry.number }}</a><br>{{ entry.created_at }} · {{ entry.saved_by }}</p>
+    {% empty %}
+      <p>No saved versions yet.</p>
+      {% if can_edit %}<a class="button button-secondary" href="{{ graph }}?view=shared">Choose findings</a>{% endif %}
+    {% endfor %}
+    {% include 'ui/components/pagination.html' with page=history label='Handoff pages' only %}
+  </section>
+{% endif %}
+</div>
+{% endblock %}

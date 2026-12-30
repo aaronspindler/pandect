@@ -319,6 +319,7 @@ OMIT = {
     "core.chatroutingapproval",
     "core.deletionreview",
     "core.gatewayrequest",
+    "core.graphrevision",
     "core.hostedsearchindex",
     "core.hostedsearchitem",
     "core.hostedsearchrecheck",

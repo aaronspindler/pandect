@@ -1,0 +1,17 @@
+{% for anchor in anchors %}
+  {% if not forloop.first %}<br>{% endif %}
+  {% for field, value in anchor.items %}
+    {% if not forloop.first %} · {% endif %}
+    {% if field == 'region' %}Image region {{ value|join:", " }}
+    {% elif field == 'coordinate_space' %}{% if value == 'original_unoriented_pixels' %}Original pixels before rotation{% else %}Oriented image{% endif %}
+    {% elif field == 'source_row' %}Source row {{ value }}
+    {% elif field == 'finding_index' %}Finding {{ value|add:"1" }}
+    {% elif field == 'start_seconds' %}Start {{ value }} s
+    {% elif field == 'end_seconds' %}End {{ value }} s
+    {% elif field == 'start_ms' %}Start {{ value }} ms
+    {% elif field == 'end_ms' %}End {{ value }} ms
+    {% elif field == 'extraction_ranges' %}
+      {% for part in value %}Extraction finding {{ part.finding_index|add:"1" }}{% if part.start != None %}, start {{ part.start }}{% endif %}{% if part.end != None %}, end {{ part.end }}{% endif %}{% if not forloop.last %} · {% endif %}{% endfor %}
+    {% else %}{{ field|capfirst }} {{ value }}{% endif %}
+  {% empty %}Whole original{% endfor %}
+{% empty %}Whole original{% endfor %}

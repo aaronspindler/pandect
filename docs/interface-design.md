@@ -327,6 +327,10 @@ a finding is selected. Show the source reader beside the graph on wide screens
 and below it on narrow screens. **Back to graph** restores focus to the exact
 citation. Closing the preview returns to the finding in the compact graph.
 Keep graph controls and selection usable without scripts or color.
+For [graph handoffs](analysis.md#graph-handoffs), keep the review filter,
+shared count and held count beside the table. Expose the exact manifest
+before saving or downloading. Separate coverage changes from links,
+citations and decisions.
 
 Start an available chat with an editable question box and three example questions
 for finding passages, ordering events and comparing accounts. Selecting an

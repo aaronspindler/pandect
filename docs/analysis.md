@@ -177,6 +177,63 @@ infer dependencies from similar wording. Use source comparison for separate
 review. An unavailable citation blocks the comparison. Choose current findings
 again if access, source eligibility or the latest run changes.
 
+#### Graph handoffs
+
+Only owners and editors can preview and save a new selection. Under
+**Shared originals**, select one to 24 findings and choose **Preview handoff**.
+Open a finding to check its evidence. Review the source references and JSON
+before **Save version**. Anyone with current case access can open **Saved
+handoffs**, compare versions and download the HTML relationship table or
+JSON manifest. Store both files privately. They identify a case and specific
+records. Neither grants access.
+
+By default, the selection includes derived findings with accepted, rejected,
+unresolved or unreviewed decisions. Only accepted AI suggestions qualify.
+**Accepted decisions only** narrows both kinds to accepted items. **Held**
+counts available findings outside the filter and shows how many are AI
+suggestions. Their contents and identifiers stay out of the files.
+A shared original has citations from at least two
+included findings. Each acquisition counts once, with a separate identity for
+each call attachment.
+
+Pandect checks current case access, retained inputs, citations and original file
+checksums before showing or downloading links. It checks serialized calls
+and observations against their retained hashes too. After acquiring the case
+lock, Pandect reloads the account, membership and case activity before saving
+or downloading. It skips an entire finding if a required source is archived,
+missing, changed or inaccessible. These omissions
+have no labels, links or counts, even in older versions. A stale confirmation
+requires another preview. Choose fewer findings for selections exceeding 100
+links or 256 KiB of JSON. Each request checks up to 16 MiB of original files,
+including both sides of a comparison.
+
+`pandect-graph-v1` contains the case and selection UUIDs, version number,
+accepted-only filter, coverage and links. Each `cites` link goes from a
+finding to an original. It identifies the run, result, finding, method, source
+and original, with the decision at save, AI or derived origin, SHA-256 and
+any attachment, audio digest, extraction or supported position. Positions
+can identify character ranges, pages, image regions, time intervals and
+import rows. Files omit evidence contents, filenames, comments, credentials
+and provider settings.
+
+Use **Choose findings for a new version** on the latest version to revise the
+same selection. **Compare versions** follows the idea of
+[historical views in LemonGraph](https://github.com/NationalSecurityAgency/lemongraph#features).
+Pandect keeps reference fingerprints and decisions in its own case database.
+Both versions use currently verifiable references before any totals or
+differences are computed. When filters differ, compare accepted findings in
+both. Links, citations and decisions have separate change lists. A corrected
+citation can replace another only when reprocessing explicitly links the
+runs and the same operation and original identify one unique pair. Otherwise
+the comparison shows additions and removals. Each review appears once,
+including when a finding cites several originals. A split or merge of
+findings keeps separate decisions.
+
+Use [case transfer](cases.md#transfer-a-case) to move original evidence.
+Graph versions stay on the source installation. Pandect has no manifest
+import. A destination preview needs an investigator's handoff example and
+verified mapping of the transferred references first.
+
 #### Case groups and group list
 
 Use **Case groups** for a branching view or **Group list** for compact rows.

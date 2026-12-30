@@ -1,4 +1,4 @@
-"""Ordered case references. Only new working sets have product entry points."""
+"""Ordered working sets and reviewed graph selections within a case."""
 
 import json
 from uuid import uuid4
@@ -65,3 +65,39 @@ class SavedSelection(models.Model):
             .exists()
         ):
             raise ValidationError("Selections cannot move between cases.")
+
+
+class GraphRevision(models.Model):
+    """Case-local record of the finding versions and decisions reviewed together."""
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    case = models.ForeignKey(
+        "cases.Case", on_delete=models.CASCADE, related_name="graph_revisions"
+    )
+    selection = models.UUIDField(default=uuid4, editable=False)
+    number = models.PositiveIntegerField()
+    saved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    accepted_only = models.BooleanField()
+    references = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["case", "selection", "number"], name="graph_revision_unique"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(number__gte=1), name="graph_revision_positive"
+            ),
+        ]
+
+    def __str__(self):
+        return f"Graph {self.selection} · Version {self.number}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError("Save a new graph version instead.")
+        kwargs["force_insert"] = True
+        return super().save(*args, **kwargs)
