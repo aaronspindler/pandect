@@ -11,7 +11,7 @@ Choose meaningful states for each affected screen family and follow the
 | Shared navigation and search | All cases, Case overview, Evidence, Processing, Menu and Account. Check every destination at both widths, theme switching, filtered and empty results, keyboard return, and access loss. |
 | Cases and collaboration | Creation, rename conflicts, invitation delivery and recovery, role changes, and the case deletion inventory. |
 | [Case transfer](cases.md#transfer-a-case) | Export inventory, recovery code, resumable upload, verification, import receipt and access to the new case. |
-| Evidence intake and reading | File and manual entry, archived records, source metadata, originals and previews, validation and retries, and evidence deletion. |
+| Evidence intake and reading | File and manual entry, archived records, source metadata, originals and previews, [supplied Assemblyline reports](original-previews.md#review-a-supplied-assemblyline-report), validation and retries, and evidence deletion. |
 | [Images and recordings](original-previews.md) | Gallery return, image zoom, unavailable previews, waveform preparation, transcript versions, markers and playback at a cited interval. |
 | [Evidence packets](evidence.md#evidence-packets) | Pending and selected originals, filters, source changes, draft edits, preview and offline download. |
 | Findings, analysis and Processing | Source and method selection, service settings and destinations, queued work and recovery, saved findings, report totals and citation round trips. |

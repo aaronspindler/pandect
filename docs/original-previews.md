@@ -73,6 +73,84 @@ Encrypted or malformed PDFs, invalid pages and exhausted limits offer
 **Download original**. Missing files or integrity failures ask for an
 administrator's storage check.
 
+### Review a supplied Assemblyline report
+
+To check which retained document a report describes, add the supplied `.json`
+and the original as separate Documents. Only use material the case may retain
+and share with its members. Open the report and choose **Review Assemblyline
+report**. The link appears on active text previews containing `"api_response"`.
+Search by title or filename, then select another active document in this case.
+Viewers can inspect the pair. **Choose another document** keeps the search.
+Open either source and use **Back to report check** to repeat the comparison.
+
+Pandect verifies both stored lengths and SHA-256 checksums on each read. The
+only candidate is `/api_response/files/0/sha256`, a lowercase SHA-256 for exactly
+one submitted file. A different root, missing digest, multiple submissions or
+conflicting root references withhold the comparison. A matching child, filename
+or service key cannot substitute. A match establishes neither the report's
+authenticity nor compromise. Check the report's claimed file size, submission
+ID, submitted and completed times, and each result's creation time against the
+originals and their separate collection dates. Missing values stay visible.
+
+- **Reported files** follows digest keys and children in the supplied tree.
+  **Service observations** keeps each result or error separate, including
+  contradictory titles. Expand references for JSON pointers and relative paths.
+  An extracted output links to a file only along its reported parent edge.
+  Conflicting child metadata leaves that branch unlinked. Missing metadata
+  is flagged separately. Supplementary outputs are separate references.
+  Neither creates evidence.
+- **Coverage gaps** includes incomplete branches, duplicates, cycles, missing
+  records, uncertain service identity, partial results and errors. Counts cover
+  attributable records shown. Selection and exclusion can name categories.
+  Filters can remove records. A missing result cannot prove a service ran,
+  skipped a file or found nothing. Check the retained JSON for full details.
+  The comparison omits section bodies, scores, diagnostics and embedded links.
+
+#### Supported export and limits
+
+This pilot reads a sanitized UTF-8 [full submission response](https://github.com/CybercentreCanada/assemblyline-ui/blob/83bc8dc9d2abd81a5d79d83e6efcd1249ecd03fe/assemblyline_ui/api/v4/submission.py#L372-L414)
+in the successful [API envelope](https://github.com/CybercentreCanada/assemblyline-ui/blob/83bc8dc9d2abd81a5d79d83e6efcd1249ecd03fe/assemblyline_ui/api/base.py#L289-L307)
+with [v4 server version](https://github.com/CybercentreCanada/assemblyline-base/blob/4fe9c3fa982a4423d0187fe05c78e992fccf878c/assemblyline/common/version.py),
+status 200 and empty error message. Keep the [submitted files and times](https://github.com/CybercentreCanada/assemblyline-base/blob/4fe9c3fa982a4423d0187fe05c78e992fccf878c/assemblyline/odm/models/submission.py#L137-L155),
+[digest tree](https://github.com/CybercentreCanada/assemblyline-base/blob/4fe9c3fa982a4423d0187fe05c78e992fccf878c/assemblyline/datastore/helper.py#L590-L642),
+and the [full response's keyed records](https://github.com/CybercentreCanada/assemblyline-ui/blob/83bc8dc9d2abd81a5d79d83e6efcd1249ecd03fe/assemblyline_ui/api/v4/submission.py#L446-L468)
+for [results](https://github.com/CybercentreCanada/assemblyline-base/blob/4fe9c3fa982a4423d0187fe05c78e992fccf878c/assemblyline/odm/models/result.py#L112-L168)
+and [errors](https://github.com/CybercentreCanada/assemblyline-base/blob/4fe9c3fa982a4423d0187fe05c78e992fccf878c/assemblyline/odm/models/error.py#L20-L47).
+Preserve keys, corresponding file hashes, service names and versions when
+redacting. A list of result keys alone is insufficient. The report reflects
+the exporter’s access and [filtering](https://github.com/CybercentreCanada/assemblyline-ui/blob/83bc8dc9d2abd81a5d79d83e6efcd1249ecd03fe/assemblyline_ui/helper/result.py#L109-L124)
+at export time. No refresh or cross-installation coverage is implied.
+
+Allow 1 MiB for the report and 16 MiB for the original, with a shared
+three-second storage budget. The isolated reader allows 20 seconds wall time,
+15 CPU seconds, 24 levels and 12,000 JSON values including ignored content.
+It rejects repeated JSON keys and unknown formats. Other limits are 100 tree
+files, 100 entries per inspected list or service map, 512 characters per label,
+500 titles and output references combined and 250 parser warnings. Busy or
+unavailable readers can be retried. For changed evidence, reopen the sources
+and check integrity. For oversize or unsupported input, inspect the original
+manually. The comparison allows 10 requests per user and 30 per case per minute.
+
+This is a transient preview. It saves no association or analysis and runs no
+reported file. It works with local storage offline and uses no Assemblyline
+installation, lookup, model, API quota or provider storage. Normal evidence
+retention and optional [request history](request-activity.md) still apply.
+
+#### Pilot decision
+
+Proceed with this read-only format for checking the submitted root and finding
+coverage gaps. In eight generated pairs, a scripted field-by-field check from
+the text reader and the comparison each made zero root errors. Looking for a
+checksum anywhere in the JSON gave three false matches. Median time from an
+open report to the decision was 192 versus 138 ms in Chromium and 204 versus
+160 ms in WebKit. These measure local navigation and scripted extraction.
+A separate AI reading exercise on six raw and six rendered examples made no
+root or output-count errors in either group. It provides no human timing
+evidence. Recheck the pinned export shape against authorized deployment
+samples and measure investigator performance before expanding support.
+Defer automatic imports, other formats and live retrieval. Maintaining the
+reader requires checking changes to the envelope, filtering and service keys.
+
 ## Recordings
 
 Audio evidence and call recordings offer native playback without prior analysis.

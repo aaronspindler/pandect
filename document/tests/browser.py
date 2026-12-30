@@ -1,5 +1,7 @@
 """Read synthetic originals and seek recordings in both supported browsers."""
 
+import json
+import re
 from itertools import product
 from urllib.parse import parse_qs, urljoin, urlsplit
 
@@ -59,6 +61,92 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
         return self.url(
             "core:evidence:detail", case_id=self.case.pk, kind=kind, evidence_id=item.pk
         )
+
+    def test_assemblyline_report_by_keyboard_and_return_to_verified_pair(self):
+        from document.tests.assemblyline_fixtures import (
+            FIRST,
+            ORIGINAL,
+            ROOT,
+            submission,
+        )
+
+        data = submission()
+        full = data["api_response"]
+        full["file_tree"][ROOT]["truncated"] = True
+        full["results"][FIRST]["result"]["sections"][0]["title_text"] = (
+            '<img src="https://ignored.invalid/frame"> Printed copy'
+        )
+        report = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Dispatch record",
+            file=ContentFile(json.dumps(data).encode(), name="report.json"),
+        )
+        original = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Supply list",
+            file=ContentFile(ORIGINAL, name="supplies.txt"),
+        )
+        viewer = self.make_user("file-reader")
+        CaseMembership.objects.create(case=self.case, user=viewer, role="viewer")
+        remote = []
+
+        def block(route):
+            remote.append(route.request.url)
+            route.abort()
+
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.authenticate(page, viewer)
+                page.route("https://ignored.invalid/**", block)
+                page.goto(self.detail_url(report))
+                page.get_by_role("link", name="Review Assemblyline report").press(
+                    "Enter"
+                )
+                search = page.get_by_role(
+                    "searchbox", name="Find a document", exact=True
+                )
+                search.fill("supplies.txt")
+                search.press("Enter")
+                expect(page).to_have_url(re.compile(r"\?q=supplies\.txt$"))
+                page.get_by_role("link", name=original.title, exact=True).press("Enter")
+                expect(
+                    page.get_by_role("heading", name="Root checksum matches")
+                ).to_be_visible()
+                pair = page.url
+                page.get_by_text("Coverage gaps", exact=False).press("Enter")
+                expect(
+                    page.get_by_text("Truncated or unconfirmed", exact=False)
+                ).to_be_visible()
+                page.get_by_text("Report references", exact=True).first.press("Enter")
+                expect(
+                    page.get_by_text("response/supplementary/0", exact=False)
+                ).to_be_visible()
+                expect(page.get_by_text("Printed copy", exact=False)).to_be_visible()
+                expect(page.locator("main img[src*='ignored.invalid']")).to_have_count(
+                    0
+                )
+                self.assert_viewport_reflow(page, engine, "report")
+                page.get_by_role("link", name="File 2", exact=True).first.press("Enter")
+                expect(page.locator("#report-file-2")).to_be_focused()
+                page.get_by_role("link", name=original.title, exact=True).press("Enter")
+                expect(
+                    page.get_by_text("3 sets of hinges", exact=False)
+                ).to_be_visible()
+                page.get_by_role("link", name="Back to report check", exact=True).press(
+                    "Enter"
+                )
+                expect(page).to_have_url(pair)
+                expect(
+                    page.get_by_role("heading", name="Root checksum matches")
+                ).to_be_visible()
+                page.get_by_role("link", name="Choose another document").press("Enter")
+                expect(search).to_have_value("supplies.txt")
+        self.assertEqual(remote, [])
 
     def test_email_inspection_uses_inert_keyboard_disclosures(self):
         from document.tests.test_email import manifest_email

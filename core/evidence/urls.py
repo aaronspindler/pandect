@@ -6,6 +6,7 @@ from core.evidence import intake_views, record_views, workspace_views
 from core.evidence.chronology import chronology
 from core.evidence.date_review import date_review
 from core.evidence.packet import packet_picker, packet_review
+from document.report_review import assemblyline
 from document.views import page as document_page
 
 app_name = "evidence"
@@ -22,6 +23,9 @@ urlpatterns = [
     ),
     path("packet/", packet_picker, name="packet"),
     path("packet/review/", packet_review, name="packet_review"),
+    path(
+        "document/<uuid:evidence_id>/assemblyline/", assemblyline, name="assemblyline"
+    ),
     path(
         "document/<uuid:evidence_id>/pages/<int:page>/",
         document_page,

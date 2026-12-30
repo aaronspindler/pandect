@@ -2,6 +2,9 @@
   {% if error %}<p class="notice">{{ error }}{% if source_problem %} Ask your administrator to check the retained original and storage.{% endif %}</p>
     {% if page_error %}<a class="button button-secondary" href="{{ first_page_url }}">Open first page</a>{% endif %}
   {% elif preview.format == 'UTF-8' %}
+    {% if not item.is_archived and item.original_filename|lower|slice:"-5:" == ".json" and '"api_response"' in preview.text %}
+      <p><a class="record-link" href="{% url 'core:evidence:assemblyline' case.pk item.pk %}">Review Assemblyline report</a></p>
+    {% endif %}
     {% if preview.bom %}<p class="muted">Byte-order mark omitted from preview.</p>{% endif %}
     <div class="original-text" tabindex="0" role="region" aria-label="Decoded document text">{{ preview.text }}</div>
   {% elif preview.format == 'Email' %}
