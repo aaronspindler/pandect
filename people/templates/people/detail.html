@@ -58,6 +58,7 @@
   {% else %}<p class="muted">No social accounts recorded.</p>{% endif %}
   </details>
 </section>
+{% include "socialmedia/telegram_links.html" %}
 <section aria-labelledby="poi-list">
   <details class="disclosure"{% if poi_page %} open{% endif %}>
     <summary id="poi-list" data-workspace-anchor-focus><h2>Points of interest{% if poi_page %} <span class="profile-count" aria-hidden="true">{{ poi_page.paginator.count }}</span>{% endif %}</h2></summary>

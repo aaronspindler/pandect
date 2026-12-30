@@ -14,7 +14,12 @@ from core.analysis.errors import AnalysisError
 from .transfer_archive import MAX_FILES, MAX_MANIFEST, MAX_RECORDS, TransferError
 from .transfer_attribution import actor_records
 from .transfer_graph_schema import FIELDS
-from .transfer_integrity import check_relationships, check_sherlock
+from .transfer_integrity import (
+    check_relationships,
+    check_sherlock,
+    check_telegram,
+    check_telegram_files,
+)
 from .transfer_large_archive import MAX_LARGE_RECORDS
 from .transfer_large_records import DiskRecords
 from .transfer_records import (
@@ -414,11 +419,16 @@ def validated_instances(graph):
     records = graph["records"]
     review_keys = (
         records.validation_keys()
-        if disk and "socialmedia.sherlockreview" in records
+        if disk
+        and (
+            "socialmedia.sherlockreview" in records
+            or "socialmedia.telegramreview" in records
+        )
         else nullcontext({})
     )
     with review_keys as reviewed_results:
         check_sherlock(instances, reviewed_results)
+        check_telegram(instances, reviewed_results)
     relationship_keys = (
         records.validation_keys()
         if disk
@@ -454,6 +464,13 @@ def validate_files(graph, open_file):
     from core.analysis.artifacts import MAX_ARTIFACT_BYTES, decode_artifact
 
     records = graph["records"]
+    if "socialmedia.telegramreview" in records:
+        with (
+            records.validation_keys()
+            if isinstance(records, DiskRecords)
+            else nullcontext({}) as pending
+        ):
+            check_telegram_files(records, open_file, pending)
     artifacts = records.get(ARTIFACT, ())
     if not artifacts:
         return

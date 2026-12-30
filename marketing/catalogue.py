@@ -16,6 +16,7 @@ from core.parser_contract import (
     MAX_TRANSCRIPTION_SOURCE_BYTES,
 )
 from phone import call_history, instagram_parser
+from socialmedia import telegram
 
 MIB = 1024 * 1024
 
@@ -1139,6 +1140,29 @@ IMPORTS = {
             "senders remain in the source."
         ),
         "kinds": ("document", "image", "text-message"),
+        "requirement": INCLUDED,
+    },
+    "telegram_channel": {
+        "label": "Review public Telegram posts",
+        "description": (
+            "Compare posts from two supplied channel exports and check the original "
+            "JSON before linking a post to a person."
+        ),
+        "example": (
+            "A ferry notice changed from Pier 2 to Pier 4. Match the post ID "
+            "across captures and check the reported edit time."
+        ),
+        "setup": (
+            "Included. Use local storage with external services off. Supply one "
+            "permitted public channel export from Telegram Desktop at a time, "
+            f"up to {telegram.MAX_BYTES // 1024} KiB "
+            f"and {telegram.MAX_ENTRIES} entries."
+        ),
+        "limit": (
+            "The file covers only the exporting user’s messages. A missing post "
+            "does not prove deletion."
+        ),
+        "kinds": ("document",),
         "requirement": INCLUDED,
     },
     "screenshot_messages": {

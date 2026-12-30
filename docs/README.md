@@ -49,6 +49,7 @@ start with [investigation workflows](#investigation-workflows).
   [HTML](analysis-communications.md#message-html-imports),
   [Instagram](analysis-communications.md#instagram-message-imports)
   or [screenshots](analysis-communications.md#message-screenshot-imports).
+- [Review a supplied public Telegram channel](telegram.md) and compare posts.
 - [Import call history](evidence.md#call-history-csv-import),
   [attach call material](evidence.md#retained-call-material)
   or [read and compare conversations](evidence.md#reading-conversations).

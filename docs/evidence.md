@@ -209,8 +209,9 @@ location, Text message, Phone call, FaceTime and
 **Import records** offers vehicle locations, [call history CSVs](#call-history-csv-import),
 [message CSVs](analysis-communications.md#message-csv-imports),
 [HTML conversations and attachments](analysis-communications.md#message-html-imports),
-[Instagram messages and attachments](analysis-communications.md#instagram-message-imports), and
-[message screenshots](analysis-communications.md#message-screenshot-imports).
+[Instagram messages and attachments](analysis-communications.md#instagram-message-imports),
+[message screenshots](analysis-communications.md#message-screenshot-imports) and
+[public Telegram channel exports](telegram.md).
 On a retained document, **More** suggests message imports for CSV and HTML
 filenames. For unusual filenames, expand **Other imports** and explicitly
 choose the format.
@@ -302,6 +303,12 @@ applies. **Info → Public material at intake** preserves the reported author,
 publication time, collection time, original address and optional Sherlock lead
 even if an editor later corrects the general source fields. The person reviewing
 the account makes a separate association decision.
+
+For [one supplied public Telegram channel](telegram.md), use **Import records →
+Telegram channel export** to check its format before retention. A retained
+public document with a matching address and JSON filename also offers
+**Review Telegram channel** in **Info**. Each review refers to an entry in its
+original document.
 
 A case package with public captures requires a version that supports them.
 Permanent deletion of the original removes its intake record. The Sherlock
@@ -845,6 +852,10 @@ transcript time. A shared attachment retains its remaining source links. Deletin
 the last attachment of an attachment-only message also includes that message in
 the confirmation inventory. Archiving an attachment hides it from the active
 transcript. Restoring it makes it visible again.
+
+Deleting a public Telegram channel document removes its post decisions,
+including earlier person links. Other captures and separately retained media
+keep their own records.
 
 Deleting an Instagram message or source page also removes pending supplements
 for its thread. The confirmation includes staged uploads and any reserved

@@ -371,6 +371,10 @@ def outside_case(rows, case_id):
             .exists()
             for kind in ("image", "audio", "document")
         )
+    if label == "socialmedia.telegramreview":
+        return (
+            rows.filter(person__isnull=False).exclude(person__case_id=case_id).exists()
+        )
     if label == "socialmedia.publiccapture":
         return any(
             rows.filter(**{f"{relation}__isnull": False})

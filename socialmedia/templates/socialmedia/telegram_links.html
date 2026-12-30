@@ -1,0 +1,15 @@
+{% if telegram_reviews %}
+<section aria-labelledby="telegram-reviews">
+  <h2 id="telegram-reviews" tabindex="-1">Telegram post decisions</h2>
+  <p class="muted">Investigators linked these entries to this person. A later decision may change a link.</p>
+  <ul class="record-list">
+    {% for review in telegram_reviews %}
+      <li class="record-row"><div>
+        <a class="record-link" href="{% url 'core:evidence:telegram_post' case.pk review.capture.document_id review.source_row %}">{{ review.capture.document.title }} · Post {{ review.post_id }} · Entry {{ review.source_row }}</a>
+        <small>{% if review.superseded %}Earlier link{% else %}Current link{% endif %} · {{ review.reviewed_at|date:"j M Y, H:i T" }}{% if review.capture.document.is_archived %} · Archived source{% endif %}</small>
+      </div></li>
+    {% endfor %}
+  </ul>
+  {% include "ui/components/pagination.html" with page=telegram_reviews query=request.GET parameter="telegram_page" anchor="telegram-reviews" label="Linked post decisions" only %}
+</section>
+{% endif %}

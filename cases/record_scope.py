@@ -117,6 +117,11 @@ CASE_PATHS = {
     "phone.screenshotimportreview": ("run__case_id",),
     "phone.screenshotmessagecontext": ("case_id", "message__case_id"),
     "phone.screenshotmessagesource": ("case_id", "message__case_id", "image__case_id"),
+    "socialmedia.telegramreview": (
+        "case_id",
+        "capture__case_id",
+        "capture__document__case_id",
+    ),
     "socialmedia.socialaccount": ("person__case_id",),
     "socialmedia.sherlockscan": ("person__case_id",),
     "socialmedia.sherlockcandidate": ("person__case_id",),

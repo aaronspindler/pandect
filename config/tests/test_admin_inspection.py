@@ -150,6 +150,7 @@ class AdminInspectionTests(TestCase):
             "phone.ScreenshotMessageContext",  # Conversation source and time details
             "phone.ScreenshotMessageSource",  # Private linked image regions
             "socialmedia.PublicCapture",  # Supplied material in the evidence reader
+            "socialmedia.TelegramReview",  # Case post decisions and person history
             "socialmedia.SherlockScan",  # Person scan history and Processing
             "socialmedia.SherlockCandidate",  # Person profile review
             "socialmedia.SherlockSiteResult",  # Scoped scan coverage

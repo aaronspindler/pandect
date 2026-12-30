@@ -403,6 +403,7 @@ class MarketingPageTests(TestCase):
             "phone:imessage_upload": "imessage_import",
             "phone:imessage_html_upload": "imessage_import",
             "phone:instagram_start": "instagram_messages",
+            "core:evidence:create": "telegram_channel",
             "phone:screenshot_upload": "screenshot_messages",
             "phone:call_history_upload": "call_history",
             "geo:vehicle_import_upload": "vehicle_locations",

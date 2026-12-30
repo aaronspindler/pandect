@@ -45,6 +45,7 @@ BROWSER_GROUP_2 = \
 	phone.tests.call_history_browser \
 	phone.tests.conversation_browser \
 	socialmedia.tests.sherlock_browser \
+	socialmedia.tests.telegram_browser \
 	text.tests.claim_comparison_browser \
 	text.tests.writing_browser
 

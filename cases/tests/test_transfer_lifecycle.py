@@ -347,6 +347,57 @@ class CaseTransferLifecycleTests(TransactionTestCase):
         ) as original:
             self.assertEqual(original.read(), video_bytes)
 
+    def test_telegram_links_survive_encrypted_transfer_with_their_original(self):
+        from socialmedia.models import PublicCapture, TelegramReview
+        from socialmedia.tests.telegram_fixtures import ORIGIN, changed, export
+
+        raw = export(changed())
+        doc = DocumentEvidence.objects.create(
+            case=self.source,
+            uploaded_by=self.source_editor,
+            title="Ferry posts",
+            file=SimpleUploadedFile(
+                "result.json", raw, content_type="application/json"
+            ),
+        )
+        PublicCapture.objects.create(
+            case=self.source,
+            document=doc,
+            source_url=ORIGIN,
+            collected_at=timezone.now(),
+        )
+        person = Person.objects.create(case=self.source, first_name="Riley")
+        url = reverse("core:evidence:telegram_post", args=[self.case_id, doc.pk, 1])
+        self.client.force_login(self.source_editor)
+        for selected in (person.pk, ""):
+            page = self.client.get(url)
+            self.assertEqual(
+                self.client.post(
+                    url,
+                    {
+                        "revision": page.context["form"].initial["revision"],
+                        "person": selected,
+                        "confirm": "on",
+                        "reason": "Reviewed the ferry change.",
+                    },
+                ).status_code,
+                302,
+            )
+        _, code, ciphertext = self._export()
+        delete_case_record(self.source, self.case_id)
+        self._assert_fresh_attempt_can_import(ciphertext, code)
+        self.client.force_login(self.importer)
+        page = self.client.get(url)
+        self.assertContains(page, "Pier 4")
+        self.assertContains(page, "Reviewed the ferry change.", count=2)
+        self.assertContains(page, "Riley")
+        self.assertIsNone(page.context["latest"].person_id)
+        self.assertEqual(TelegramReview.objects.get(revision=1).person_id, person.pk)
+        with page.context["capture"].document.file.open("rb") as source:
+            self.assertEqual(source.read(), raw)
+        self.client.force_login(self.source_editor)
+        self.assertEqual(self.client.get(url).status_code, 404)
+
     def test_encrypted_round_trip_with_wrong_key_and_idempotent_retry(self):
         _export, code, ciphertext = self._export()
         self._assert_package_header(ciphertext, code, MAGIC)

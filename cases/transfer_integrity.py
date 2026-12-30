@@ -1,6 +1,7 @@
 """Check the meaning and consistency of retained records before publication."""
 
 import hashlib
+from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.core.exceptions import ValidationError
@@ -17,8 +18,16 @@ from phone.instagram_parser import (
 )
 from phone.models import CallHistoryRow, CallPersonLink
 from socialmedia.captures import validate_public_url
+from socialmedia.telegram import (
+    MAX_BYTES,
+    MAX_ENTRIES,
+    ChannelError,
+    public_address,
+    read_channel,
+)
 
 from .transfer_counts import check_count
+from .transfer_large_records import DiskRecords
 from .transfer_records import (
     CALL_EVIDENCE,
     EVIDENCE,
@@ -627,6 +636,76 @@ def _check_citation(citation):
         or citation["end"] - citation["start"] != len(citation["quote"])
     ):
         raise GraphError("Invalid saved reply citation.")
+
+
+def check_telegram(instances, revisions):
+    def key(review, number):
+        return (
+            review.capture_id.bytes + review.source_row.to_bytes(4) + number.to_bytes(4)
+        )
+
+    reviews = instances["socialmedia.telegramreview"]
+    for review in reviews.values():
+        capture = review.capture
+        if (
+            not capture.document_id
+            or not public_address(capture.source_url)
+            or not capture.document.original_filename.lower().endswith(".json")
+            or not 1 <= review.source_row <= MAX_ENTRIES
+            or not review.revision
+            or not review.reason.strip()
+            or review.reviewed_at < capture.document.created_at
+            or (review.person_id and review.reviewed_at < review.person.created_at)
+            or key(review, review.revision) in revisions
+        ):
+            raise GraphError("Invalid Telegram review.")
+        revisions[key(review, review.revision)] = (
+            review.reviewed_at.isoformat().encode()
+        )
+    # Transfers can present revisions in any order.
+    for review in reviews.values():
+        if review.revision == 1:
+            continue
+        previous = revisions.pop(key(review, review.revision - 1), None)
+        if (
+            not previous
+            or datetime.fromisoformat(previous.decode()) > review.reviewed_at
+        ):
+            raise GraphError("Invalid Telegram decision history.")
+
+
+def check_telegram_files(records, open_file, pending):
+    """Read each reviewed export once, even when many decisions cite it."""
+    for review in records["socialmedia.telegramreview"]:
+        capture_id = record_uuid(review["capture_id"]).bytes
+        pending.setdefault(capture_id, b"")
+        key = capture_id + review["source_row"].to_bytes(4)
+        identity = f"{review['channel_id']}:{review['post_id']}".encode()
+        if pending.pop(key, identity) != identity:
+            raise GraphError("Two reviews disagree about the source post.")
+        pending[key] = identity
+    documents = records["document.documentevidence"]
+    if not isinstance(records, DiskRecords):
+        documents = {row["id"]: row for row in documents}
+    for capture in records["socialmedia.publiccapture"]:
+        key = record_uuid(capture["id"]).bytes
+        if pending.pop(key, None) is None:
+            continue
+        document = documents.get(capture["document_id"])
+        with open_file(document["file"]) as original:
+            try:
+                channel = read_channel(original.read(MAX_BYTES + 1))
+            except ChannelError:
+                raise GraphError("Invalid Telegram export.") from None
+        for entry in channel.entries:
+            expected = pending.pop(key + entry.row.to_bytes(4), None)
+            if expected is not None and (
+                not entry.reviewable
+                or expected != f"{channel.id}:{entry.data['id']}".encode()
+            ):
+                raise GraphError("A Telegram review has a different source post.")
+    if pending:
+        raise GraphError("A reviewed Telegram post is missing.")
 
 
 def check_sherlock(instances, reviewed_results):

@@ -35,6 +35,7 @@
         <div><dt>Published at</dt><dd>{{ public_capture.published_at|date:'d M Y, H:i T'|default:"Not recorded" }}</dd></div>
         <div><dt>Collected at</dt><dd>{{ public_capture.collected_at|date:'d M Y, H:i T' }}</dd></div>
       </dl>
+      {% if public_capture.telegram %}<a class="record-link" data-workspace-document href="{% url 'core:evidence:telegram' case.pk item.pk %}">Review Telegram channel</a>{% endif %}
       {% if public_capture.history_url %}<a class="record-link" href="{{ public_capture.history_url }}">Sherlock lead and review history</a>{% endif %}
       <p>Supplied by the investigator. Account ownership is a separate decision.</p>
     </section>

@@ -39,6 +39,10 @@ FIELDS = {
         "id case_id hit_id text_id image_id document_id source_url collected_at "
         "claimed_author published_at"
     ),
+    "socialmedia.telegramreview": (
+        "id case_id capture_id source_row channel_id post_id revision person_id "
+        "reason reviewed_by_id reviewed_at"
+    ),
     "audio.audioevidence": (
         "id case_id uploaded_by_id created_at edited_at title description source "
         "source_url source_description collected_at sha256 submission_id "

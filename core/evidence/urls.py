@@ -7,6 +7,7 @@ from core.evidence.chronology import chronology
 from core.evidence.date_review import date_review
 from core.evidence.packet import packet_picker, packet_review
 from document.views import page as document_page
+from socialmedia import telegram_views
 
 app_name = "evidence"
 
@@ -26,6 +27,16 @@ urlpatterns = [
         "document/<uuid:evidence_id>/pages/<int:page>/",
         document_page,
         name="document_page",
+    ),
+    path(
+        "document/<uuid:evidence_id>/telegram/",
+        telegram_views.channel,
+        name="telegram",
+    ),
+    path(
+        "document/<uuid:evidence_id>/telegram/<int:row>/",
+        telegram_views.post,
+        name="telegram_post",
     ),
     path("audio/<uuid:evidence_id>/play/", audio_play, name="audio_play"),
     path(

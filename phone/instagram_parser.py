@@ -1,10 +1,11 @@
 """Read bounded Instagram message pages without resolving any external resources."""
 
-import json
 import re
 from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+
+from core import message_json
 
 PARSER_VERSION = "instagram-json-1"
 MAX_PAGE_BYTES = 16 * 1024 * 1024
@@ -16,8 +17,6 @@ MAX_PARTS = 512
 MAX_LABELS = 100
 MAX_MESSAGE_BYTES = 1024 * 1024
 MAX_PATH_BYTES = 1024
-MAX_JSON_DEPTH = 48
-MAX_JSON_TOKENS = 1_000_000
 
 _PAGE_FILE = re.compile(r"message_([1-9][0-9]{0,5})\.json\Z")
 _COLLECTIONS = {"inbox", "archived_threads", "message_requests", "filtered_threads"}
@@ -28,8 +27,6 @@ _ENCODED_PATH_SYNTAX = re.compile(r"%(?:00|2e|2f|3a|5c)", re.IGNORECASE)
 _MOJIBAKE = re.compile(
     r"[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}"
 )
-_JSON_SYNTAX = re.compile(r'["\\{}\[\],]')
-_WHITESPACE = re.compile(r"[ \t\r\n]*")
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -147,78 +144,6 @@ def _attachment_path(uri, kind, parent, reported_thread):
     path = "/".join((*parent, *relative))
     _path_parts(path)
     return path
-
-
-def _reject_constant(_token):
-    raise InstagramImportError("The export contains an invalid JSON value.")
-
-
-def _unique_object(items):
-    result = {}
-    for key, value in items:
-        if key in result:
-            raise InstagramImportError("The export contains an ambiguous JSON object.")
-        result[key] = value
-    return result
-
-
-def _decode(raw):
-    if not isinstance(raw, bytes) or len(raw) > MAX_PAGE_BYTES:
-        raise InstagramImportError("The Instagram message page exceeds its size limit.")
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeError:
-        raise InstagramImportError("The message page must use UTF-8 JSON.") from None
-    _check_json_shape(text)
-    return text
-
-
-def _check_json_shape(text):
-    # Bound object amplification and nesting before the JSON decoder allocates
-    # the full structure. Only count punctuation outside quoted strings.
-    quoted = False
-    escaped_index = -1
-    tokens = depth = 0
-    for match in _JSON_SYNTAX.finditer(text):
-        index = match.start()
-        if index == escaped_index:
-            continue
-        char = match.group()
-        if quoted:
-            if char == "\\":
-                escaped_index = index + 1
-            elif char == '"':
-                quoted = False
-            continue
-        if char == '"':
-            quoted = True
-        elif char in "[{":
-            depth += 1
-            tokens += 1
-        elif char in "]}":
-            depth -= 1
-        else:
-            tokens += 1
-        if depth > MAX_JSON_DEPTH or tokens > MAX_JSON_TOKENS:
-            raise InstagramImportError(
-                "The JSON structure exceeds its complexity limit."
-            )
-
-
-def _document(raw):
-    try:
-        result = json.loads(
-            _decode(raw),
-            object_pairs_hook=_unique_object,
-            parse_constant=_reject_constant,
-        )
-    except InstagramImportError:
-        raise
-    except RecursionError, ValueError:
-        raise InstagramImportError("The message page is not valid JSON.") from None
-    if not isinstance(result, dict) or not isinstance(result.get("messages"), list):
-        raise InstagramImportError("The JSON page does not contain Instagram messages.")
-    return result
 
 
 def _label(value):
@@ -349,7 +274,10 @@ def parse_instagram_page(raw, path):
     """Interpret one export page. The caller retains its exact original bytes."""
     parent = _path_parts(instagram_page_path(path))[:-1]
     number = int(_PAGE_FILE.fullmatch(path.rsplit("/", 1)[-1])[1])
-    document = _document(raw)
+    try:
+        document = message_json.read_page(raw, max_bytes=MAX_PAGE_BYTES)
+    except message_json.MessagePageError as error:
+        raise InstagramImportError(str(error)) from None
     thread_path = document.get("thread_path")
     thread = _thread_parts(_path_parts(thread_path))
     _validate_parent(parent, thread)
@@ -423,39 +351,11 @@ def instagram_page_gaps(numbers):
 
 
 def instagram_source_row(raw, source_row):
-    """Extract a lexical JSON value, keeping its original spacing and escapes."""
     if type(source_row) is not int or not 1 <= source_row <= MAX_MESSAGES:
         raise InstagramImportError("The source row is unavailable.")
-    text = _decode(raw)
-    decoder = json.JSONDecoder(
-        object_pairs_hook=_unique_object, parse_constant=_reject_constant
-    )
-
-    def skip_whitespace(index):
-        return _WHITESPACE.match(text, index).end()
-
-    def consume(index, token):
-        index = skip_whitespace(index)
-        if not text.startswith(token, index):
-            raise InstagramImportError("The source row is unavailable.")
-        return skip_whitespace(index + len(token))
-
     try:
-        index = consume(0, "{")
-        while True:
-            key, end = decoder.raw_decode(text, index)
-            index = consume(end, ":")
-            if key == "messages":
-                break
-            _, end = decoder.raw_decode(text, index)
-            index = consume(end, ",")
-        index = consume(index, "[")
-        for ordinal in range(1, source_row + 1):
-            _, end = decoder.raw_decode(text, index)
-            if ordinal == source_row:
-                return text[index:end]
-            index = consume(end, ",")
-    except InstagramImportError:
-        raise
-    except RecursionError, ValueError:
-        raise InstagramImportError("The source row is unavailable.") from None
+        return message_json.message_source_row(
+            raw, source_row, max_bytes=MAX_PAGE_BYTES
+        )
+    except message_json.MessagePageError as error:
+        raise InstagramImportError(str(error)) from None

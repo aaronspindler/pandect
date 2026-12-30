@@ -1,10 +1,16 @@
 {% extends "ui/base.html" %}
 {% load evidence_processing %}
-{% block title %}{% if editing %}Edit evidence details{% else %}Add {{ kind_label|lower }}{% endif %} · {{ case.name }}{% endblock %}
+{% block title %}{% if telegram_intake %}Import Telegram channel{% elif editing %}Edit evidence details{% else %}Add {{ kind_label|lower }}{% endif %} · {{ case.name }}{% endblock %}
 {% block content %}
 <div class="page-content">
   <a class="back-link" href="{% if editing %}{{ cancel_url }}{% else %}{{ intake_url }}{% endif %}">{% if editing %}Back to evidence{% else %}{{ intake_back_label|default:'Back to add evidence' }}{% endif %}</a>
-  {% if public_material %}
+  {% if telegram_intake %}
+    <header class="page-header"><div><h1>Import Telegram channel</h1>
+      <p class="prose">Keep one authorized public channel export from Telegram Desktop. The whole file becomes evidence. Check individual posts before linking people.</p>
+      <p class="prose">Exclude account archives, groups and private chats. Later changes to external services can affect saved material.</p>
+      {% if audit_enabled %}<p class="prose">Request history can retain an upload even if the import fails.</p>{% endif %}
+    </div></header>
+  {% elif public_material %}
     <header class="page-header"><div><h1>Preserve a public profile or post</h1>
       {% if hit %}<p>Sherlock lead · {{ hit.site }} · {{ hit.candidate.username }}. Saving keeps the profile decision unchanged.</p>{% endif %}
       <p>Supply the excerpt or snapshot you collected. A URL or search snippet alone is insufficient. Record the author and publication time only if shown.</p>
@@ -36,7 +42,9 @@
     {% if duplicates.has_more %}<p>Showing the first 10 matches. <a href="{{ duplicates.all_matches_url }}" target="_blank" rel="noopener">Review all matches (opens in a new tab)</a></p>{% endif %}
     {% if is_file %}<p>Select the original file again below to add a duplicate. Your other details are preserved.</p>{% endif %}
   </section>{% endif %}
-  {% if editing or form.is_bound or is_communication or has_people and has_vehicles %}
+  {% if form.telegram_problem %}
+    <p class="notice" role="alert">{{ form.telegram_problem }}</p>
+  {% elif editing or form.is_bound or is_communication or has_people and has_vehicles %}
   <form method="post" enctype="multipart/form-data" class="form-layout{% if is_communication %} communication-form{% endif %}" id="evidence-create-form" data-unsaved-form>
     {% csrf_token %}
     {% include 'ui/components/form_errors.html' with form=form %}
@@ -52,7 +60,7 @@
       {% endif %}
       {% processing_notice case kind %}
     {% endif %}
-    <div class="actions form-actions"><button class="button button-primary" type="submit"{% if duplicates %} name="duplicate_confirmation" value="{{ duplicates.confirmation }}"{% endif %}>{% if saved_submission %}Check submission again{% elif duplicates %}Add duplicate anyway{% elif conflict %}Save reviewed changes{% elif editing %}Save changes{% elif is_communication %}Save {{ kind_label|lower }}{% elif kind == 'text' %}Save text{% elif is_file %}Upload file{% else %}Save location{% endif %}</button><a data-dialog-cancel class="button button-secondary" href="{{ cancel_url }}">Cancel</a></div>
+    <div class="actions form-actions"><button class="button button-primary" type="submit"{% if duplicates %} name="duplicate_confirmation" value="{{ duplicates.confirmation }}"{% endif %}>{% if saved_submission %}Check submission again{% elif duplicates %}Add duplicate anyway{% elif conflict %}Save reviewed changes{% elif editing %}Save changes{% elif is_communication %}Save {{ kind_label|lower }}{% elif kind == 'text' %}Save text{% elif telegram_intake %}Retain and review{% elif is_file %}Upload file{% else %}Save location{% endif %}</button><a data-dialog-cancel class="button button-secondary" href="{{ cancel_url }}">Cancel</a></div>
   </form>
   {% endif %}
   {% endpartialdef %}
