@@ -70,6 +70,10 @@ supplied dataset timestamp. Results link snapshot and feature IDs to
 observations. Reruns preserve responses and the exact estimates used. Viewer
 downloads verify current case and source access and the checksum.
 
+For a worked comparison of dated shop labels and aerial coverage, see the
+[offline venue study](venue-history.md). It uses synthetic sources and
+leaves the original case workflow unchanged.
+
 ## Operator configuration
 
 Use identical web/worker settings:

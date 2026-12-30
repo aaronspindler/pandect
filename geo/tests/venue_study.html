@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>Quay shops · Venue history exercise</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --ink: light-dark(#151e31, #edf1fa);
+    --paper: light-dark(#fff, #151a25);
+    --muted: light-dark(#526079, #b6c2d6);
+    --line: light-dark(#d7dfeb, #3a4559);
+    --border: light-dark(#808aa1, #7b8ba7);
+    --accent: light-dark(#354bd1, #aabaff);
+    --tint: light-dark(#eff3ff, #253154);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: auto; max-width: 68rem; padding: 1.5rem clamp(1rem, 5vw, 4rem) 3rem;
+    color: var(--ink); background: var(--paper); font: 1rem/1.5 system-ui, sans-serif;
+    overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+  }
+  [hidden] { display: none !important; }
+  header, .bar { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
+  header, .spread { justify-content: space-between; }
+  header, small, dt, footer { color: var(--muted); font-size: .92rem; }
+  header, label, small { font-weight: 600; }
+  p { margin: .35rem 0; max-width: 78ch; }
+  h1 { margin: 1.6rem 0 .5rem; font-size: clamp(1.9rem,4vw,2.55rem); line-height: 1.1; letter-spacing: -.04em; }
+  h2 { margin: 0; font-size: 1.3rem; line-height: 1.25; }
+  h3 { margin: 0; font-size: 1.08rem; }
+  section, footer, details { margin-top: 1rem; border-top: 1px solid var(--line); }
+  section, footer { padding-top: 1.2rem; }
+  .pair { display: grid; gap: 1.15rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); margin: 1rem 0; }
+  label { position: relative; display: block; align-self: start; font-size: .95rem; }
+  label::after {
+    content: ""; position: absolute; pointer-events: none; inset-inline-end: 1rem; bottom: 1.2rem;
+    width: .48rem; height: .48rem; transform: rotate(45deg); border: solid currentColor; border-width: 0 2px 2px 0;
+  }
+  select, button {
+    max-width: 100%; min-width: 0; min-height: 2.75rem; border-radius: .4rem;
+    font: inherit; cursor: pointer; color: var(--ink); padding: .55rem .8rem;
+    border: 1px solid var(--border); background: var(--paper);
+  }
+  select { appearance: none; padding-inline-end: 2.3rem; width: 100%; margin-top: .25rem; font-weight: 450; }
+  button { font-weight: 600; }
+  button:disabled { color: var(--muted); border-color: var(--line); cursor: default; }
+  button:enabled:hover { background: var(--tint); }
+  a, summary, button:enabled { color: var(--accent); }
+  a { text-underline-offset: .14em; }
+  summary, .links a { padding: .65rem 0; min-height: 2.75rem; font-weight: 600; cursor: pointer; }
+  summary:focus-visible, :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  .note { background: var(--tint); padding: .8rem 1rem; border-radius: .45rem; margin: .9rem 0; }
+  article { border-left: 3px solid var(--line); padding-left: .9rem; }
+  dl { margin: .55rem 0 0; }
+  dt { font-weight: 550; }
+  dd { margin: 0 0 .35rem; }
+  code { font-size: .9em; }
+  ol { padding-left: 1.35rem; }
+  li { margin-bottom: .55rem; }
+  figure { margin: 0; }
+  .crop {
+    position: relative; aspect-ratio: 3/2; overflow: hidden; margin: .55rem 0;
+    border-radius: .35rem; background: repeating-linear-gradient(45deg,var(--line) 0 3px,var(--paper) 3px 10px);
+  }
+  .crop::after { content:""; position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+    border:2px solid white; outline:1px solid black; border-radius:100%; width:1.45rem; height:1.45rem; }
+  img { position: absolute; width: 400%; max-width: none; height: 400%; }
+  .links { gap: 1.25rem; }
+  @media (max-width: 30rem) { button { flex: auto; } .links { gap: .8rem; } }
+  @media print { :root { color-scheme: light; } section, article, figure { break-inside: avoid; } }
+</style>
+<header><span>Pandect · Offline exercise</span><span>Quay · Fictional records</span></header>
+<main>
+  <h1>What changed on the quay?</h1>
+  <p>Compare two dated maps of the same shopping street. A map feature can keep its ID through a change of tenant. A map edit cannot establish occupancy or a visit.</p>
+  <noscript>Enable local scripts to compare features. The original map downloads remain available below.</noscript>
+  {% if review.issue %}
+    <div class="note"><strong>Comparison withheld.</strong> {{ review.issue }} Check the retained maps and coverage below.</div>
+  {% else %}
+  <div id="compare" hidden>
+    <div class="pair">
+      <label>Shop on Map A
+        <select id="shop">
+          {% for row in review.before %}
+            <option value="{{ row.ref }}">{{ row.name }} · {{ row.ref }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>How to compare
+        <select id="method">
+          <option value="ranked">Nearby + tags</option>
+          <option value="id">Typed ID only</option>
+          <option value="manual">All map labels</option>
+        </select>
+      </label>
+    </div>
+    <div class="bar spread">
+      <strong id="count" role="status"></strong>
+      <div class="bar">
+        <button id="previous">Previous</button><button id="next">Next</button>
+      </div>
+    </div>
+    <div class="pair">
+      <article><small>Map A · 1 February 2024</small><div id="before"></div></article>
+      <article><small>Map B · 1 February 2025</small><div id="after"></div></article>
+    </div>
+    <div class="note" id="why"></div>
+    <div class="bar">
+      <button id="apart">Keep separate</button>
+      <button id="open">Leave open</button>
+      <span id="saved" role="status"></span>
+    </div>
+    <details>
+      <summary>Review history (<span id="total">0</span>)</summary>
+      <p>Each choice adds a revision. Download the record before leaving this page. The maps stay unchanged.</p>
+      <ol id="history"></ol>
+      <button id="export" disabled>Download review JSON</button>
+    </details>
+    <details>
+      <summary>How the shortlist works</summary>
+      <p>Same source, element type and ID come first. For a different ID the centres must be within 25 m. Matching unit adds 3, name adds 2, address and category add 1 each. Conflicts subtract the same weight. Missing fields score zero. Shorter distance to the nearest metre breaks ties in points.</p>
+      <p>Inspect up to three candidates, or switch to all later features. A moved label, a new ID or a split outline can leave the shortlist incomplete. Equal ranks stay visible.</p>
+    </details>
+  </div>
+  {% endif %}
+  <details id="sources">
+    <summary>Retained maps, coverage and observation</summary>
+    <p id="observation"><strong>Observation L-17</strong> · 43.65° N, 79.38° W. Both maps use the same 500 m search at this point. Large outlines or missing tags may fall outside a query. An absent label cannot establish closure.</p>
+    <div class="pair">
+      {% for map in maps %}
+        <article>
+          <h3>{{ map.metadata.label }} · {% if map.metadata.complete %}Complete run{% else %}Partial run{% endif %}</h3>
+          <p>{{ map.metadata.source_name }} · {{ map.metadata.reference_version }}</p>
+          <p>{{ map.metadata.attribution }}</p>
+          <dl>
+            <dt>Requested</dt><dd>{{ map.metadata.requested_as_of }}</dd>
+            <dt>Dataset</dt><dd>{{ map.metadata.dataset_timestamp }}</dd>
+            <dt>Retrieved</dt><dd>{{ map.metadata.retrieved_at }}</dd>
+            <dt>SHA-256</dt><dd><code>{{ map.metadata.sha256 }}</code></dd>
+            <dt>Endpoint</dt><dd><code>{{ map.metadata.endpoint }}</code></dd>
+          </dl>
+          <p><a href="#observation">Observation L-17</a></p>
+          <a download="map-{{ forloop.counter }}.json" href="data:application/json;base64,{{ map.raw }}">Download {{ map.metadata.label }} JSON</a>
+          <details><summary>Exact query</summary><code>{{ map.metadata.query }}</code></details>
+        </article>
+      {% endfor %}
+    </div>
+  </details>
+  {% if rasters %}
+    <section id="surveys" hidden>
+      <h2>Look for a physical change</h2>
+      <p>Both generated surveys cover the Lantern Books entrance at L-17. The ground stays fixed when you compare other shops above.</p>
+      <div class="pair">
+        <label>Compare the same ground
+          <select id="focus">
+            {% for item in review.focuses %}<option value="{{ forloop.counter0 }}">{{ item.label }}</option>{% endfor %}
+          </select>
+        </label>
+        <p>North up · 24 × 16 m in each view<br><small id="point"></small></p>
+      </div>
+      <div class="pair">
+        {% for image in rasters %}
+          <figure>
+            <strong>{{ image.credit }}</strong>
+            <div class="crop">
+              <img data-west="{{ image.extent.0 }}" src="data:image/png;base64,{{ image.original }}" alt="Generated survey {{ image.label }}">
+            </div>
+            <figcaption>
+              <strong class="window"></strong>
+              <p>Mosaic published {{ image.published }}</p>
+              <p>{{ image.resolution_m }} m per pixel · Alignment ±{{ image.alignment_m }} m</p>
+              <small>Footprint in metres from L-17<br>East {{ image.extent.0 }} to {{ image.extent.2 }} · North −32 to 32</small>
+              <div class="bar links">
+                <a href="data:image/png;base64,{{ image.original }}" download="survey-{{ image.label }}.png">PNG {{ image.label }}</a>
+                <a href="data:text/plain;base64,{{ image.world_file }}" download="survey-{{ image.label }}.pgw">World file</a>
+                <a href="data:application/json;base64,{{ image.manifest }}" download="survey-{{ image.label }}.json">Tile dates</a>
+              </div>
+              <details><summary>Original SHA-256</summary><code>{{ image.sha256 }}</code></details>
+            </figcaption>
+          </figure>
+        {% endfor %}
+      </div>
+      <p class="note" id="insight" role="status"></p>
+      <p>The ring marks the selected position. Dates apply there. Hatched areas have no imagery. Keep each original beside its world file and tile metadata.</p>
+    </section>
+  {% endif %}
+</main>
+<footer>{{ review.method }} · Synthetic study with no case connection, external tiles or automatic links.</footer>
+{{ review|json_script:"data" }}
+<script>
+  const byId = id => document.getElementById(id);
+  const data = JSON.parse(byId("data").textContent);
+  const add = (parent, tag, text) => {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    parent.append(node);
+    return node;
+  };
+  function display(panel, row) {
+    panel.replaceChildren();
+    if (!row) {
+      add(panel, "p", "No candidate in this comparison.");
+      return;
+    }
+    add(panel, "h2", row.name);
+    add(panel, "p", row.ref + " · " + row.category);
+    add(panel, "p", row.address + " · Unit " + (row.unit || "unknown"));
+    add(panel, "small", row.outline + " · " + row.center.map(n => n.toFixed(6)).join(", "));
+  }
+  if (!data.issue) {
+    const shop = byId("shop"), method = byId("method");
+    const revisions = [];
+    let cursor, current;
+    function show(index = 0) {
+      const left = data.before.find(r => r.ref === shop.value);
+      const options = data.comparisons[left.ref];
+      const ranked = method.value === "ranked";
+      const ids = method.value === "manual" ? data.after.map(r => r.ref)
+        : ranked ? options.ranked.map(r => r.ref) : options.id;
+      const match = ranked && options.ranked[index];
+      const right = data.after.find(r => r.ref === ids[index]);
+      const tied = match && options.ranked.filter(r => r.rank === match.rank).length > 1;
+      current = {method: method.value, before: left.ref, after: right?.ref ?? null};
+      cursor = index;
+      display(byId("before"), left);
+      display(byId("after"), right);
+      const focus = document.activeElement;
+      byId("previous").disabled = cursor === 0;
+      byId("next").disabled = cursor + 1 >= ids.length;
+      if (focus === byId("next") && focus.disabled) byId("previous").focus();
+      if (focus === byId("previous") && focus.disabled) byId("next").focus();
+      byId("apart").disabled = !right;
+      byId("saved").textContent = "";
+      let count = right ? "Map B · " + (cursor + 1) + " of " + ids.length : "No candidate";
+      if (match) count += " · Rank " + match.rank + (tied ? " (tie)" : "");
+      if (ranked && options.omitted) count += " · " + options.omitted + " omitted" + (options.cut_tie ? " including a tie" : "");
+      byId("count").textContent = count;
+      byId("why").textContent = !right ? "Check all later features and source coverage. Leave the question open."
+        : match ? match.distance_m + " m apart · " + match.reasons.join(" · ")
+        : method.value === "id" ? "The typed map ID persists. Check the tags and outline separately."
+        : "Source order. Compare names, coordinates and address units manually.";
+    }
+    byId("previous").onclick = () => show(cursor - 1);
+    byId("next").onclick = () => show(cursor + 1);
+    for (const field of [shop, method]) field.onchange = () => show();
+    for (const id of ["apart","open"]) {
+      byId(id).onclick = () => {
+        const entry = {...current, revision: revisions.length + 1,
+          decision: byId(id).textContent, at: new Date().toISOString()};
+        revisions.push(entry);
+        const text = [entry.before, entry.after ?? "No candidate", entry.decision, entry.at].join(" · ");
+        add(byId("history"), "li", text);
+        byId("total").textContent = entry.revision;
+        byId("saved").textContent = "Recorded in this page · " + entry.decision;
+        byId("export").disabled = false;
+      };
+    }
+    byId("export").onclick = () => {
+      const file = new Blob([JSON.stringify({...data, revisions}, null, 2)], {type:"application/json"});
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(file);
+      link.download = "quay-review.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    };
+    show();
+    byId("compare").hidden = false;
+  }
+  if (data.focuses) {
+    const focus = byId("focus");
+    const draw = () => {
+      const spot = data.focuses[focus.selectedIndex];
+      document.querySelectorAll(".crop img").forEach((image, index) => {
+        image.style.left = ((Number(image.dataset.west) - spot.x + 12) * 100 / 24) + "%";
+        image.style.top = ((spot.y + 8 - 32) * 100 / 16) + "%";
+        image.alt = spot.label + " in generated survey " + (index ? "B" : "A");
+        document.querySelectorAll(".window")[index].textContent = "Capture · " + spot.dates[index];
+      });
+      byId("point").textContent = spot.point.map(n => n.toFixed(6)).join(", ");
+      byId("insight").textContent = spot.note;
+    };
+    focus.onchange = draw;
+    draw();
+    byId("surveys").hidden = false;
+  }
+</script>
+</html>
