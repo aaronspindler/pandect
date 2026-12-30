@@ -307,6 +307,10 @@ A case package with public captures requires a version that supports them.
 Permanent deletion of the original removes its intake record. The Sherlock
 result and its independent review history remain.
 
+For a changed public program, [check an organizer’s recording](organizer-recordings.md)
+against the supplied notice. Keep the player position separate from the
+event and publication times. A link by itself remains a lead.
+
 ### Duplicate checks
 
 Document, Image, Audio, and captured Text intake compares SHA-256 against active
