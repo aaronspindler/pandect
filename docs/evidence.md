@@ -536,6 +536,54 @@ not offer this shortcut.
 The [case-wide writing search](analysis-communications.md#find-similar-writers)
 ranks other case people using writing from outside the studied conversations.
 
+#### Estimate SMS cost
+
+Owners and editors can open **Conversations → Estimate SMS cost**. Check
+that **Sender and route** matches the limits for the sender you plan to use.
+Once the page opens, calculations work offline. The text, names, link and
+rate stay in the tab, including when external services are disabled.
+The page never requests a recipient number, opens a link, authorizes contact
+or sends a message. **Clear estimate** or leaving the page clears the draft.
+The normal [request audit](request-activity.md) can record the page visit.
+
+1. Enter the wording exactly as intended. Optionally use `{name}` and enter
+   one replacement per line, up to 20 lines of 120 UTF-16 units each.
+   Use `{link}` for the final link. A space or line break in the link stops
+   the estimate until you correct it. Other braces and inserted text are
+   literal. The original wording stays editable. The browser uses one line
+   feed per line break. Automatic substitutions are off.
+2. For an amount, enter a rate per segment, a three-letter currency code and
+   optionally the plan or quote that supplied the rate. Use a decimal point
+   and up to eight decimal places. The cost multiplies whole segments by
+   the entered rate without rounding to cents. Carrier fees, taxes and
+   number rental are excluded. Changing the route clears the rate and its
+   source. A missing or invalid rate leaves segment counts available.
+3. Inspect each final text. With several names, mark the messages you have
+   reviewed to include them in the total. Each line represents one estimate,
+   even if a name repeats. Editing the inputs clears the review.
+
+The [Twilio SMS limits](https://www.twilio.com/docs/glossary/what-sms-character-limit)
+give these examples. A longer message uses the multipart capacity from the
+first part. For example, 306 ordinary letters take two standard segments
+and three toll-free segments to the US or Canada.
+
+| Encoding | One part | Standard multipart | US or Canada toll-free multipart | Estimate limit |
+| --- | ---: | ---: | ---: | ---: |
+| GSM-7 septets | 160 | 153 | 152 | 1,600 |
+| Unicode UTF-16 units | 70 | 67 | 66 | 700 |
+
+A [GSM-7](https://www.twilio.com/docs/glossary/what-is-gsm-7-character-encoding)
+extension such as `[` costs two units. A single character outside that
+alphabet switches the entire message to Unicode, where `[` takes one unit.
+Pandect groups combined characters like the
+[provider’s calculator](https://github.com/TwilioDevEd/message-segment-calculator/blob/e33012a18fc5acf6819f942c4b47b2af0b221779/tests/index.test.js#L69-L107).
+For instance, a two-unit emoji after 66 ordinary letters moves to the next
+standard Unicode part if the message is multipart. Unused space can add a
+segment. Use **Count segments manually** without JavaScript or browser
+support for Unicode character grouping. Confirm actual billing with your
+provider. Other routes, automatic rewriting and messages outside these
+limits need a separate check.
+
 #### Compare two conversations
 
 On a wide desktop, choose **Compare with…** in the Messages reader to open

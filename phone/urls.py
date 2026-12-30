@@ -28,6 +28,11 @@ urlpatterns = [
         "conversations/", conversation_views.conversation_list, name="conversation_list"
     ),
     path(
+        "conversations/sms-estimate/",
+        conversation_views.sms_estimate,
+        name="sms_estimate",
+    ),
+    path(
         "instagram/new/", instagram_intake_views.instagram_start, name="instagram_start"
     ),
     path(

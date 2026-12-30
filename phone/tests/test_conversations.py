@@ -106,6 +106,30 @@ class ConversationViewTests(EvidenceViewTestMixin, TestCase):
     def list_url(self):
         return reverse("phone:conversation_list", kwargs={"case_id": self.case.pk})
 
+    def test_local_sms_estimator_needs_current_edit_access(self):
+        url = reverse("phone:sms_estimate", args=[self.case.pk])
+        for role in ("owner", "editor"):
+            self.login(role)
+            self.assertContains(self.client.get(self.list_url()), url)
+            page = self.client.get(
+                url, {"page": "3", "instagram_page": "2", "body": "hidden-marker"}
+            )
+            self.assertContains(page, "Estimate SMS cost")
+            self.assertContains(page, self.list_url() + "?page=3&amp;instagram_page=2")
+            self.assertNotContains(page, "hidden-marker")
+            self.assertIn("no-store", page["Cache-Control"])
+            self.assertEqual(self.client.post(url).status_code, 405)
+            foreign = reverse("phone:sms_estimate", args=[self.other_case.pk])
+            self.assertEqual(self.client.get(foreign).status_code, 404)
+        self.login("viewer")
+        self.assertNotContains(self.client.get(self.list_url()), url)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.login("editor")
+        CaseMembership.objects.filter(
+            case=self.case, user=self.users["editor"]
+        ).delete()
+        self.assertEqual(self.client.get(url).status_code, 404)
+
     def compare_url(self, first=None, second=None):
         return reverse(
             "phone:conversation_compare_pane",

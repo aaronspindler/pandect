@@ -18,7 +18,7 @@ Choose meaningful states for each affected screen family and follow the
 | [Evidence chat](analysis.md#evidence-chat) | Question scope, pending and failed replies, cited originals, saved chats and read-only access with services off. |
 | Important items | Mark evidence and findings, add and inspect dated notes, remove a mark, and return from the saved source to the appropriate list page. See [Important items](cases.md#important-items). |
 | People, vehicles, maps and chronology | Entity forms and linked records, protected deletion, trip preparation, map and date filters, place editing, and source navigation. |
-| Conversations, calls and imports | Exact message and call source links, saved sessions, attachments, timezone and participant or vehicle interpretation, import review, and stopped work. |
+| Conversations, calls and imports | Exact message and call source links, saved sessions, attachments, timezone and participant or vehicle interpretation, import review, and stopped work. Check [local SMS estimates](evidence.md#estimate-sms-cost), batch totals, sender changes, manual limits and clearing on exit. |
 | [Request activity](request-activity.md) | Superuser access, filtered history, body availability and capture warnings. |
 | Accounts, public and operator screens | Sign-in and sign-out, verification and recovery, public capability pages, permission errors, unavailable content, and scoped Django admin. |
 

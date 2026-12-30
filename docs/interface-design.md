@@ -192,6 +192,12 @@ selectable message preview. Preserve whitespace and link longer messages to
 their full originals. Use the display timezone for date separators and retain
 the reported calendar date when an original supplies a date alone.
 
+The [SMS estimator](evidence.md#estimate-sms-cost) is a separate local
+tool for owners and editors. Keep the written message beside the final
+wording and the segment count. On narrow screens show the current total
+above the inputs. Keep all draft fields out of requests. Without scripts
+show the limits and manual steps.
+
 In a conversation between two people, give owners and editors **Add voice note**.
 Let them confirm the sender and recipient, supply the original audio file, and
 leave the sent time blank when unknown. Label each voice note with both reported
