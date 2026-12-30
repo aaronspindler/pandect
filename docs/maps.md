@@ -205,6 +205,19 @@ preserves original observations and trip segmentation.
 When the operator switches back to a previous register release, Pandect reuses
 its matching retained check if available, including any saved review.
 
+### Reading the address match
+
+In **Trip address check**, compare **Register address match** with
+**Register position**. A confirmed unit can share a building or access
+point with other units. If the report omits the unit, a shared location can
+still support an estimate. It cannot establish which unit was involved.
+An unknown unit stays in the original address. Open the original geocoder
+result to see its alternatives. Earlier checks show only the details they saved.
+
+For “Oak Street between Elm and Pine”, a street point alone leaves a gap.
+Keep the report with its source. The [local road study](address-precision.md)
+shows what additional reference data could establish.
+
 ## Observation maps in findings
 
 **Selected observation positions** loads configured background tiles when

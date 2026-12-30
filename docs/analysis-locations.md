@@ -245,6 +245,14 @@ If the register supplies a point without a postal code, a conflicting reported
 and geocoder code still needs review. Ambiguity about which building matches the
 reported address remains unresolved.
 
+A supplied unit must match exactly after normalization. Omitting it can
+produce a building estimate only when all matching rows share a location.
+With no unit supplied, a postal match needs one explicitly unitless record.
+New checks save
+the compared unit with the register details so the
+[review](maps.md#reading-the-address-match) can distinguish those outcomes
+without consulting a replacement index.
+
 The building point can represent a driveway or road access. The check retains
 the original lookup, register release and records, and register coordinates. If
 geocoder results match the civic address, it shows the distance to the
