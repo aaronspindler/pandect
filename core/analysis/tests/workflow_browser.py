@@ -446,21 +446,28 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 ):
                     self.db(process_run, run_id)
                 page.reload()
+                finding = page.get_by_role("article", name="Potentially supporting")
+                expect(finding).to_be_visible()
+                expect(finding.get_by_text(response_quote, exact=True)).to_be_visible()
                 expect(
-                    page.get_by_text("Potentially supporting", exact=True).first
+                    finding.get_by_role("paragraph").filter(has_text="AI suggestion")
                 ).to_be_visible()
+                passages = page.locator("#claim-passages")
+                toggle = passages.get_by_text("Compare passages", exact=False)
+                toggle.press("Enter")
+                highlight = passages.get_by_text(response_quote, exact=True)
+                expect(highlight).to_be_visible()
                 expect(
-                    page.get_by_text(response_quote, exact=True).first
-                ).to_be_visible()
-                expect(
-                    page.get_by_text("AI suggestion", exact=True).first
-                ).to_be_visible()
+                    passages.locator("blockquote").filter(has_text=response_quote)
+                ).to_have_text(comparison.body)
+                toggle.press("Enter")
+                expect(highlight).to_be_hidden()
                 self.capture_layouts(page, engine, "claim-comparison-result")
                 page.emulate_media(color_scheme="dark", reduced_motion="reduce")
                 self.capture(page, engine, "claim-comparison-result-dark")
                 page.emulate_media(color_scheme="light", forced_colors="active")
                 self.capture(page, engine, "claim-comparison-result-forced-colors")
-                page.get_by_role("link", name=comparison.title, exact=True).first.press(
+                finding.get_by_role("link", name=comparison.title, exact=True).press(
                     "Enter"
                 )
                 expect(page.get_by_text(comparison.body, exact=True)).to_be_visible()
