@@ -121,11 +121,14 @@ class BriefHistoryBrowserTests(CaseBrowserTestCase):
                     original.focus()
                     expect(original).to_be_focused()
                     original.press("Enter")
-                    expect(page.locator("#cited-passage")).to_contain_text(
-                        "Handover at 18:00."
-                    )
+                    page.wait_for_url("**#cited-passage")
+                    passage = page.locator("#cited-passage")
+                    expect(passage).to_contain_text("Handover at 18:00.")
+                    expect(passage).to_be_focused()
                     page.get_by_role("link", name="Back to review").press("Enter")
-                    expect(page.locator("#exhibit-2-2")).to_be_visible()
+                    exhibit = page.locator("#exhibit-2-2")
+                    expect(exhibit).to_be_visible()
+                    expect(exhibit).to_be_focused()
                     page.get_by_role("link", name="Show earlier review only").press(
                         "Enter"
                     )

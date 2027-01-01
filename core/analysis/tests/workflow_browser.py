@@ -412,6 +412,9 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     if scripts:
                         self.capture_layouts(page, engine, "graph-lead")
                     lead.press("Enter")
+                    # Native fragment focus can take Enter from the next control.
+                    citation = page.locator("#citation")
+                    expect(citation).to_be_focused()
                     reader = page.locator(".graph-reader")
                     expect(reader).to_contain_text("Denied · Awaiting review")
                     expect(reader.locator("blockquote")).to_have_text(quote)
@@ -421,29 +424,32 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                             page, engine, "graph-lead-reader", section=reader
                         )
                     reader.get_by_role("link", name="Open original").press("Enter")
-                    expect(page.locator("mark#cited-passage")).to_have_text(quote)
+                    page.wait_for_url("**#cited-passage")
+                    passage = page.locator("mark#cited-passage")
+                    expect(passage).to_have_text(quote)
+                    expect(passage).to_be_focused()
                     page.get_by_role("link", name="Back to graph").press("Enter")
                     expect(lead).to_be_focused()
                     review = page.get_by_role("link", name="Review relationship")
                     review.press("Enter")
-                    expect(page.locator(".relationship-list blockquote")).to_have_text(
-                        quote
-                    )
+                    review_row = page.locator(".relationship-list > li")
+                    expect(review_row).to_be_focused()
+                    expect(review_row.locator("blockquote")).to_have_text(quote)
                     page.get_by_role("button", name="Accept lead").press("Enter")
-                    expect(page.locator(".relationship-list")).to_contain_text(
-                        "Denied · Accepted"
-                    )
+                    expect(review_row).to_contain_text("Denied · Accepted")
+                    expect(review_row).to_be_focused()
                     page.get_by_role("link", name="Back to graph").press("Enter")
                     expect(toggle).to_be_checked()
                     toggle.press("Enter")
                     expect(toggle).not_to_be_checked()
                     expect(lead).to_contain_text("Denied · Accepted")
                     lead.press("Enter")
+                    expect(citation).to_be_focused()
                     review.press("Enter")
+                    expect(review_row).to_be_focused()
                     page.get_by_role("button", name="Reject lead").press("Enter")
-                    expect(page.locator(".relationship-list")).to_contain_text(
-                        "Denied · Rejected"
-                    )
+                    expect(review_row).to_contain_text("Denied · Rejected")
+                    expect(review_row).to_be_focused()
                     page.get_by_role("link", name="Back to graph").press("Enter")
                     expect(toggle).not_to_be_checked()
                     toggle.press("Space")
